@@ -81,6 +81,7 @@
       editing: false,
       draft: "",
       search: { query: "", matches: [], filesScanned: 0, truncated: false, busy: false },
+      preview: false,
     },
     knownNotifications: new Set(),
     drawer: null,
@@ -1658,6 +1659,10 @@
     return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
   }
 
+  function isMarkdownPath(path) {
+    return /\.(md|markdown|mdx)$/i.test(String(path));
+  }
+
   function renderWorkspaceDrawer() {
     const ws = state.workspace;
     const parts = ws.path ? ws.path.split("/").filter(Boolean) : [];
@@ -1709,6 +1714,7 @@
               <div class="ws-file-head">
                 <strong>${escapeHtml(ws.file.path)}</strong>
                 <span class="ws-file-actions">
+                  ${isMarkdownPath(ws.file.path) && !ws.editing ? `<button class="btn small" id="wsFilePreview">${ws.preview ? "原文" : "预览"}</button>` : ""}
                   <button class="btn small" id="wsFileEdit">${ws.editing ? "取消" : "编辑"}</button>
                   ${ws.editing ? '<button class="btn small primary" id="wsFileSave">保存</button>' : ""}
                   <button class="btn small" id="wsFileClose">关闭</button>
@@ -1718,7 +1724,9 @@
               ${
                 ws.editing
                   ? `<textarea class="ws-file-body ws-editor" id="wsFileText" spellcheck="false">${escapeHtml(ws.draft)}</textarea>`
-                  : `<pre class="ws-file-body">${escapeHtml(ws.file.text)}</pre>`
+                  : ws.preview && isMarkdownPath(ws.file.path)
+                    ? `<div class="ws-file-body ws-preview prose">${renderMarkdown(ws.file.text)}</div>`
+                    : `<pre class="ws-file-body">${escapeHtml(ws.file.text)}</pre>`
               }
             </div>`
           : ""
@@ -1748,10 +1756,16 @@
       state.workspace.file = null;
       state.workspace.editing = false;
       state.workspace.draft = "";
+      state.workspace.preview = false;
+      renderWorkspaceDrawer();
+    });
+    $("#wsFilePreview", els.drawerBody)?.addEventListener("click", () => {
+      state.workspace.preview = !state.workspace.preview;
       renderWorkspaceDrawer();
     });
     $("#wsFileEdit", els.drawerBody)?.addEventListener("click", () => {
       state.workspace.editing = !state.workspace.editing;
+      if (state.workspace.editing) state.workspace.preview = false;
       state.workspace.draft = state.workspace.editing ? state.workspace.file?.text || "" : "";
       renderWorkspaceDrawer();
       if (state.workspace.editing) $("#wsFileText", els.drawerBody)?.focus();
@@ -1806,6 +1820,7 @@
         editing: false,
         draft: "",
         search: { query: "", matches: [], filesScanned: 0, truncated: false, busy: false },
+        preview: false,
       };
     } catch (error) {
       state.workspace.busy = false;
@@ -1821,6 +1836,7 @@
       state.workspace.file = file;
       state.workspace.editing = false;
       state.workspace.draft = "";
+      state.workspace.preview = isMarkdownPath(file.path);
       renderWorkspaceDrawer();
       $(".ws-file", els.drawerBody)?.scrollIntoView({ block: "nearest" });
     } catch (error) {
@@ -1843,6 +1859,7 @@
       state.workspace.file = { path: saved.file.path, text: area.value, bytes: saved.file.bytes, truncated: false };
       state.workspace.editing = false;
       state.workspace.draft = "";
+      state.workspace.preview = isMarkdownPath(saved.file.path);
       renderWorkspaceDrawer();
       toast("已保存", saved.file.path, "info");
     } catch (error) {

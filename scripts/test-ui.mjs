@@ -230,6 +230,19 @@ try {
   );
   check("a workspace search lists its matches", searched, 1);
 
+  const previewed = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#wsFileClose").click();
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      document.querySelector('[data-ws-open="smoke.md"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const preview = document.querySelector(".ws-preview");
+      return preview ? preview.querySelector("h1")?.textContent || "" : "no preview";
+    })()`,
+  );
+  check("markdown opens as a rendered preview", previewed, "from the browser");
+
   const renamed = await evaluate(
     cdp,
     `(async () => {
