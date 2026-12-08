@@ -193,5 +193,13 @@ set -a; . ~/.config/nova/nova.env; set +a
 NOVA_SANDBOX_WORKSPACE=~/nova-workspace node --import tsx scripts/test-sandbox.mjs
 ```
 
+Both units are user units with lingering enabled, so a normal reboot brings them
+back without a login. On a managed box (instabox, and anything else that powers
+the machine off instead of rebooting it) the *platform* can leave the box
+stopped after `systemctl reboot`; start it again from the outside with
+`instabox start <name>` and the units come up on their own. That is the
+provider's lifecycle, not nova's, and it is why the reboot check has to look at
+`uptime -p` before trusting the services.
+
 Updates reuse the same command; `~/nova-data`, `~/nova-workspace`, and the env
 file are preserved.
