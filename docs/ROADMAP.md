@@ -53,7 +53,8 @@ return the new fields; the web client renders memory, channels, and skills.
 - Live smoke test each channel with real credentials.
 - Reconnect/backoff verification for Telegram, Discord, DingTalk, QQ, WeChat,
   WhatsApp.
-- Per-channel rate limiting and duplicate suppression under load.
+- **Done**: per-chat inbound rate limiting (burst 6, 20/min refill) with a
+  single notice per ten minutes, on top of 30-minute message deduplication.
 - **Done**: attachment send/receive for Telegram, Discord, Feishu, DingTalk, QQ,
   and WhatsApp. WeChat (iLink) stays text-only until its media upload contract
   is published or validated against a live tenant.

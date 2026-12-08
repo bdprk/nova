@@ -36,6 +36,9 @@ Legacy top-level `ownerId` values from nova 1.x are ignored.
 - Replies are split at paragraph, line, and word boundaries. Multi-part replies
   are prefixed with `(1/3)`, `(2/3)`, and so on.
 - Inbound messages are deduplicated for 30 minutes by channel and message id.
+- Inbound messages are rate limited per chat with a small burst (6) and a
+  sustained refill (20 per minute). A chat that floods gets one notice per ten
+  minutes and its extra messages are dropped before they reach the model.
 - Inbound files are saved under `workspace/inbox/<channel>/<message id>/` and
   listed in the prompt, so the agent can open them with its normal file tools.
   Files the agent writes to `workspace/outbox/` are delivered back to the chat

@@ -144,3 +144,52 @@ export class DedupeCache {
     }
   }
 }
+
+/**
+ * Per-chat token bucket for inbound messages.
+ *
+ * A single chat can otherwise flood the agent and burn the model quota; the
+ * burst allowance keeps normal conversation snappy while the refill rate caps a
+ * sustained flood. Each chat has its own bucket, so one noisy group cannot mute
+ * a quiet direct message.
+ */
+export class RateLimiter {
+  private readonly buckets = new Map<string, { tokens: number; updatedAt: number }>();
+  private lastSweep = 0;
+
+  constructor(
+    private readonly capacity = 6,
+    private readonly refillPerMinute = 20,
+    private readonly maxKeys = 2_000,
+  ) {}
+
+  /** Returns true when the message may proceed, false when it is throttled. */
+  allow(key: string, now = Date.now()): boolean {
+    this.sweep(now);
+    const ratePerMs = this.refillPerMinute / 60_000;
+    const bucket = this.buckets.get(key) ?? { tokens: this.capacity, updatedAt: now };
+    const refilled = Math.min(this.capacity, bucket.tokens + (now - bucket.updatedAt) * ratePerMs);
+    if (refilled < 1) {
+      bucket.tokens = refilled;
+      bucket.updatedAt = now;
+      this.buckets.set(key, bucket);
+      return false;
+    }
+    this.buckets.set(key, { tokens: refilled - 1, updatedAt: now });
+    while (this.buckets.size > this.maxKeys) {
+      const oldest = this.buckets.keys().next().value;
+      if (oldest === undefined) break;
+      this.buckets.delete(oldest);
+    }
+    return true;
+  }
+
+  private sweep(now: number): void {
+    if (now - this.lastSweep < 60_000 && this.buckets.size <= this.maxKeys) return;
+    this.lastSweep = now;
+    // A bucket at full capacity carries no history worth keeping.
+    for (const [key, bucket] of this.buckets) {
+      if (now - bucket.updatedAt > 10 * 60_000) this.buckets.delete(key);
+    }
+  }
+}
