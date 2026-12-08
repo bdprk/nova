@@ -1674,11 +1674,17 @@
             ? '<div class="empty-note">这个目录是空的。</div>'
             : rows
                 .map(
-                  (row) => `<button class="ws-row" data-ws-open="${escapeHtml(row.path)}" data-ws-type="${row.type}">
-                    <span class="ws-icon">${row.type === "dir" ? "📁" : "📄"}</span>
-                    <span class="ws-name">${escapeHtml(row.name)}</span>
-                    <span class="ws-meta">${row.type === "dir" ? "文件夹" : formatBytes(row.size)}</span>
-                  </button>`,
+                  (row) => `<div class="ws-row">
+                    <button class="ws-row-main" data-ws-open="${escapeHtml(row.path)}" data-ws-type="${row.type}">
+                      <span class="ws-icon">${row.type === "dir" ? "📁" : "📄"}</span>
+                      <span class="ws-name">${escapeHtml(row.name)}</span>
+                      <span class="ws-meta">${row.type === "dir" ? "文件夹" : formatBytes(row.size)}</span>
+                    </button>
+                    <span class="ws-row-actions">
+                      <button class="ws-row-btn" data-ws-rename="${escapeHtml(row.path)}" title="重命名">改名</button>
+                      <button class="ws-row-btn danger" data-ws-delete="${escapeHtml(row.path)}" data-ws-delete-type="${row.type}" title="删除">删除</button>
+                    </span>
+                  </div>`,
                 )
                 .join("")
         }
@@ -1712,6 +1718,17 @@
         if (button.getAttribute("data-ws-type") === "dir") void openWorkspaceDir(target);
         else void openWorkspaceFile(target);
       });
+    });
+    $$("[data-ws-rename]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void renameWorkspaceEntry(button.getAttribute("data-ws-rename") || ""));
+    });
+    $$("[data-ws-delete]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () =>
+        void deleteWorkspaceEntry(
+          button.getAttribute("data-ws-delete") || "",
+          button.getAttribute("data-ws-delete-type") === "dir",
+        ),
+      );
     });
     $("#wsFileClose", els.drawerBody)?.addEventListener("click", () => {
       state.workspace.file = null;
@@ -1813,6 +1830,41 @@
       $("#wsFileText", els.drawerBody)?.focus();
     } catch (error) {
       toast("新建失败", error.message, "error");
+    }
+  }
+
+  async function renameWorkspaceEntry(path) {
+    const next = window.prompt("新的名称或路径", path);
+    if (next === null) return;
+    const target = next.trim().replace(/^\/+/, "");
+    if (!target || target === path) return;
+    try {
+      await api("/api/workspace/move", { method: "POST", body: JSON.stringify({ from: path, to: target }) });
+      if (state.drawer !== "workspace") return;
+      if (state.workspace.file?.path === path) state.workspace.file = null;
+      await openWorkspaceDir(state.workspace.path);
+      toast("已重命名", target, "info");
+    } catch (error) {
+      toast("重命名失败", error.message, "error");
+    }
+  }
+
+  async function deleteWorkspaceEntry(path, isDir) {
+    if (!window.confirm(`确定删除 ${path} 吗？`)) return;
+    try {
+      await api(`/api/workspace/file?path=${encodeURIComponent(path)}&recursive=${isDir ? "true" : "false"}`, {
+        method: "DELETE",
+      });
+      if (state.drawer !== "workspace") return;
+      if (state.workspace.file?.path === path) {
+        state.workspace.file = null;
+        state.workspace.editing = false;
+        state.workspace.draft = "";
+      }
+      await openWorkspaceDir(state.workspace.path);
+      toast("已删除", path, "info");
+    } catch (error) {
+      toast("删除失败", error.message, "error");
     }
   }
 

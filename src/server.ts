@@ -29,7 +29,7 @@ import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durab
 import { loadConfig, type NovaConfig } from "./config.ts";
 import type { ChannelId } from "./channels/types.ts";
 import type { MemoryKind, MemoryScope } from "./memory/types.ts";
-import { WorkspacePathError } from "./workspace/paths.ts";
+import { WorkspaceNotFoundError, WorkspacePathError } from "./workspace/paths.ts";
 
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
 
@@ -507,6 +507,21 @@ async function handleApi(
     sendJson(res, 200, { file: await host.writeWorkspaceFile(file, text) });
     return;
   }
+  if (path === "/api/workspace/move" && method === "POST") {
+    const body = await readJson(req);
+    const from = textField(body, "from");
+    const to = textField(body, "to");
+    if (!from || !to) throw new HttpError(400, "from and to are required");
+    sendJson(res, 200, await host.renameWorkspaceEntry(from, to));
+    return;
+  }
+  if (path === "/api/workspace/file" && method === "DELETE") {
+    const file = url.searchParams.get("path") ?? "";
+    const recursive = url.searchParams.get("recursive") === "true";
+    if (file.trim().length === 0) throw new HttpError(400, "path is required");
+    sendJson(res, 200, await host.deleteWorkspaceEntry(file, recursive));
+    return;
+  }
 
   if (path === "/api/skills" && method === "GET") {
     sendJson(res, 200, { skills: await host.skills.list(), errors: host.skills.listErrors() });
@@ -912,6 +927,8 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
         const mapped = authErrorToHttp(error);
         sendJson(res, mapped.status, { error: mapped.message });
       } else if (error instanceof NotFoundError) {
+        sendJson(res, 404, { error: error.message });
+      } else if (error instanceof WorkspaceNotFoundError) {
         sendJson(res, 404, { error: error.message });
       } else if (error instanceof WorkspacePathError) {
         // A traversal attempt is a bad request, not a server fault, and its

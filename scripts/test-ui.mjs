@@ -218,6 +218,28 @@ try {
   );
   check("a file can be created and saved in the drawer", wrote, "saved");
 
+  const renamed = await evaluate(
+    cdp,
+    `(async () => {
+      window.prompt = () => "renamed.md";
+      document.querySelector('[data-ws-rename="smoke.md"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return document.querySelector(".ws-name")?.textContent || "";
+    })()`,
+  );
+  check("a file can be renamed in the drawer", renamed, "renamed.md");
+
+  const deleted = await evaluate(
+    cdp,
+    `(async () => {
+      window.confirm = () => true;
+      document.querySelector('[data-ws-delete="renamed.md"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return document.querySelectorAll(".ws-row").length;
+    })()`,
+  );
+  check("a file can be deleted in the drawer", deleted, 0);
+
   const pageErrors = cdp.events.filter(
     (event) =>
       event.method === "Runtime.exceptionThrown" ||
