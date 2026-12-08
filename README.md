@@ -120,24 +120,26 @@ It is installable as a PWA over HTTPS: `/manifest.webmanifest` and `/sw.js` cach
 ```bash
 npm install
 npm start
-# open http://127.0.0.1:4317
 ```
 
+1. Open `http://127.0.0.1:4317`.
+2. Register the first account. It becomes the admin and gets its own shard under
+   `data/users/<id>/`.
+3. Open Settings → Model, fill in provider, model and API key, then press
+   **Test** before saving.
+4. Send a message. The same account can open every drawer: memory, goals,
+   routines, channels, skills, workspace and the flight recorder.
+5. Add a second person by registering again; the admin can close registration
+   from Settings → Members once every account exists.
+
 Want to see the moving parts without a model key? `npm run demo` boots a
-throwaway instance and prints fourteen steps: account, conversation, memory
+throwaway instance and prints fifteen steps: account, conversation, memory
 write and recall, memory export and re-import, goal, skill, the workspace
 browser, policy, the seven channel adapters, the event log, and transcript
 search. It makes no model call and deletes its temporary data on exit.
 
-The first start creates `data/auth.sqlite` for identities. Open the web client
-and register the first account, which becomes the admin; its shard is created
-under `data/users/<id>/` on first use.
-
-With no model configured yet, the client shows a setup card instead of a chat:
-the admin fills in Provider, Model, an optional Base URL and an API key under
-Settings → Model, saves, and the app reloads with a working conversation. The
-same panel is where you switch the model later. Use the header model picker to
-change the model for one conversation only.
+The same panel is where you switch the model later. Use the header model picker
+to change the model for one conversation only.
 
 The **Test** button in that panel sends one minimal completion with whatever is
 in the form, before you save it. A wrong key or a base URL that is not
