@@ -108,8 +108,10 @@ a skill created in the UI is loaded by the agent in the next run.
   Windows) and `opensandbox` provider (remote container on a VPS control plane)
   behind the existing `SandboxProvider` interface. Four modes: `none`, `local`,
   `microsandbox`, `opensandbox`; deny-by-default network; no host fallback.
-- `POST /api/sandbox/probe` for reachability, surfaced in the settings drawer.
-- Backup/restore command for `data/`, including SQLite checkpoint.
+- **Done**: `POST /api/sandbox/probe` for reachability, surfaced in the
+  settings drawer.
+- **Done**: `deploy/backup.sh` snapshots `auth.sqlite` and every account shard
+  with `VACUUM INTO`, archiving each shard's workspace beside its database.
 - Log rotation verified; crash recovery test.
 
 Exit criteria: commands run inside a microVM when configured, and the host
@@ -118,6 +120,8 @@ runner is never silently used as a fallback.
 ### M6 — Product surface
 
 - First-run onboarding: model, persona, one channel.
+- **Done**: installable PWA (manifest plus app-shell service worker; API and
+  SSE responses are never cached).
 - Desktop build with the new drawers.
 - Demo script and screenshots for the README.
 

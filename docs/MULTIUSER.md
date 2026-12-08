@@ -350,8 +350,9 @@ that change.
   admin endpoint can force-close a host before copying.
 - Restore an account into a new id: copy the directory, insert a `users` row,
   and the next login opens the shard.
-- `deploy/backup.sh` gains a loop over `data/users/*/` that runs the existing
-  `VACUUM INTO` per shard instead of once for the whole instance.
+- `deploy/backup.sh` snapshots `auth.sqlite`, then loops over `data/users/*/`
+  and runs `VACUUM INTO` per shard, archiving each shard's `workspace/` beside
+  its database. It keeps the newest 14 identity snapshots and shard archives.
 
 ## Threat model
 

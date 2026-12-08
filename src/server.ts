@@ -44,6 +44,8 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
     "/styles.css": "styles.css",
     "/favicon.svg": "favicon.svg",
     "/icon.png": "icon.png",
+    "/manifest.webmanifest": "manifest.webmanifest",
+    "/sw.js": "sw.js",
   };
   let file = files[pathname];
   if (!file && pathname.startsWith("/fonts/")) {
@@ -65,6 +67,7 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
     ".js": "text/javascript; charset=utf-8",
     ".css": "text/css; charset=utf-8",
     ".svg": "image/svg+xml",
+    ".webmanifest": "application/manifest+json",
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
   };

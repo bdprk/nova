@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# Consistent online backup of nova's SQLite database and workspace.
+# Consistent online backup of nova's identity database and every account shard.
 # Run as root: bash /opt/nova/deploy/backup.sh
 set -euo pipefail
 
 DATA_DIR="${NOVA_DATA_DIR:-/var/lib/nova/data}"
-WORKSPACE="${NOVA_WORKSPACE:-/var/lib/nova/workspace}"
 DEST="${BACKUP_DIR:-/var/backups/nova}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
 NODE_BIN="${NODE_BIN:-/opt/node24/bin/node}"
 
 mkdir -p "$DEST"
 
-if [ -f "$DATA_DIR/nova.sqlite" ]; then
+# Copy each SQLite file with VACUUM INTO so a live WAL is folded into one file.
+snapshot() {
   "$NODE_BIN" -e '
     const { DatabaseSync } = require("node:sqlite");
     const source = process.argv[1];
@@ -20,16 +20,32 @@ if [ -f "$DATA_DIR/nova.sqlite" ]; then
     const quote = String.fromCharCode(39);
     db.exec("VACUUM INTO " + quote + String(target).replaceAll(quote, quote + quote) + quote);
     db.close();
-  ' "$DATA_DIR/nova.sqlite" "$DEST/nova-$STAMP.sqlite"
+  ' "$1" "$2"
+}
+
+mkdir -p "$DEST/shards-$STAMP"
+
+if [ -f "$DATA_DIR/auth.sqlite" ]; then
+  snapshot "$DATA_DIR/auth.sqlite" "$DEST/auth-$STAMP.sqlite"
 fi
 
-if [ -d "$WORKSPACE" ]; then
-  tar czf "$DEST/workspace-$STAMP.tar.gz" -C "$(dirname "$WORKSPACE")" "$(basename "$WORKSPACE")"
-fi
+for shard in "$DATA_DIR"/users/*/; do
+  [ -d "$shard" ] || continue
+  id="$(basename "$shard")"
+  if [ -f "$shard/nova.sqlite" ]; then
+    snapshot "$shard/nova.sqlite" "$DEST/shards-$STAMP/$id.sqlite"
+  fi
+  if [ -d "$shard/workspace" ]; then
+    tar czf "$DEST/shards-$STAMP/$id-workspace.tar.gz" -C "$shard" workspace
+  fi
+done
 
-# Keep the newest 14 SQLite copies and 14 workspace archives.
-ls -1t "$DEST"/nova-*.sqlite 2>/dev/null | tail -n +15 | xargs -r rm -f
-ls -1t "$DEST"/workspace-*.tar.gz 2>/dev/null | tail -n +15 | xargs -r rm -f
+tar czf "$DEST/shards-$STAMP.tar.gz" -C "$DEST" "shards-$STAMP"
+rm -rf "$DEST/shards-$STAMP"
+
+# Keep the newest 14 identity snapshots and 14 shard archives.
+ls -1t "$DEST"/auth-*.sqlite 2>/dev/null | tail -n +15 | xargs -r rm -f
+ls -1t "$DEST"/shards-*.tar.gz 2>/dev/null | tail -n +15 | xargs -r rm -f
 
 echo "Backup written to $DEST"
 ls -lh "$DEST" | tail -n 5
