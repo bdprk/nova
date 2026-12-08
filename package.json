@@ -19,6 +19,7 @@
     "test:multiuser": "node scripts/test-multiuser.mjs",
     "test:search": "node scripts/test-search.mjs",
     "test:workspace": "node scripts/test-workspace.mjs",
+    "test:ui": "node scripts/test-ui.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
