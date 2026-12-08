@@ -31,9 +31,10 @@ function check(name, actual, expected) {
 
 // The control plane only accepts host paths under `allowed_host_paths`, so a
 // temp dir works on a laptop but not on a box locked to the real workspace.
-// `NOVA_SANDBOX_WORKSPACE` points the run at an allowed path and is cleaned up
-// after, rather than leaving the test's files in the user's workspace.
-const configuredWorkspace = process.env.NOVA_SANDBOX_WORKSPACE ?? "";
+// `NOVA_SANDBOX_WORKSPACE` (or the server's own `NOVA_WORKSPACE`) points the
+// run at an allowed path; the scratch dir inside it is removed afterwards, so
+// the test never leaves files in the user's workspace.
+const configuredWorkspace = process.env.NOVA_SANDBOX_WORKSPACE || process.env.NOVA_WORKSPACE || "";
 const workspace =
   configuredWorkspace.length > 0
     ? join(configuredWorkspace, `.sandbox-test-${process.pid}-${Date.now()}`)
