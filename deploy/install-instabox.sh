@@ -16,6 +16,10 @@ NOVA_DATA_DIR="${NOVA_DATA_DIR:-$HOME/nova-data}"
 NOVA_WORKSPACE="${NOVA_WORKSPACE:-$HOME/nova-workspace}"
 LOG_DIR="${LOG_DIR:-$HOME/.local/log}"
 SERVICE_NAME="${SERVICE_NAME:-nova}"
+# "opensandbox" makes command execution real; "none" leaves it disabled.
+SANDBOX_MODE="${SANDBOX_MODE:-opensandbox}"
+OSB_PORT="${OSB_PORT:-18080}"
+OSB_API_KEY="${OSB_API_KEY:-nova-local-sandbox}"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
@@ -42,6 +46,17 @@ log "Preparing data and workspace"
 mkdir -p "$NOVA_DATA_DIR" "$NOVA_WORKSPACE" "$LOG_DIR" "$HOME/.config/nova" "$HOME/.config/systemd/user"
 chmod 700 "$NOVA_DATA_DIR"
 
+if [ "$SANDBOX_MODE" = "opensandbox" ]; then
+  if command -v docker >/dev/null && docker info >/dev/null 2>&1 && command -v uvx >/dev/null; then
+    log "Installing the OpenSandbox control plane"
+    OSB_PORT="$OSB_PORT" OSB_API_KEY="$OSB_API_KEY" WORKSPACE="$NOVA_WORKSPACE" LOG_DIR="$LOG_DIR" \
+      bash "$APP_DIR/deploy/install-opensandbox.sh"
+  else
+    echo "Docker, Docker access, or uvx is missing; leaving command execution disabled."
+    SANDBOX_MODE="none"
+  fi
+fi
+
 ENV_FILE="${ENV_FILE:-$HOME/.config/nova/nova.env}"
 if [ ! -f "$ENV_FILE" ]; then
   cat > "$ENV_FILE" <<EOF
@@ -56,6 +71,16 @@ NOVA_TRUST_PROXY=false
 # NOVA_MODEL=gpt-5.1
 # OPENAI_API_KEY=replace-me
 EOF
+  if [ "$SANDBOX_MODE" = "opensandbox" ]; then
+    cat >> "$ENV_FILE" <<EOF
+NOVA_SANDBOX=opensandbox
+NOVA_SANDBOX_SERVER=127.0.0.1:${OSB_PORT}
+NOVA_SANDBOX_API_KEY=${OSB_API_KEY}
+NOVA_SANDBOX_IMAGE=alpine:3.20
+NOVA_SANDBOX_NETWORK=deny
+NOVA_SANDBOX_TIMEOUT_SECONDS=300
+EOF
+  fi
   chmod 600 "$ENV_FILE"
   echo "Wrote $ENV_FILE (no provider key yet)"
 fi
@@ -119,5 +144,6 @@ log "Done"
 echo "App:    ${APP_DIR}"
 echo "Data:   ${NOVA_DATA_DIR}"
 echo "Env:    ${ENV_FILE}"
+echo "Sandbox: ${SANDBOX_MODE}$([ "$SANDBOX_MODE" = "opensandbox" ] && echo " (127.0.0.1:${OSB_PORT})" || true)"
 echo "Logs:   journalctl --user -u ${SERVICE_NAME} -f   (also ${LOG_DIR}/${SERVICE_NAME}.log)"
 echo "Reach:  ssh -L ${NOVA_PORT}:127.0.0.1:${NOVA_PORT} instabox-xray-node"
