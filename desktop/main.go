@@ -91,30 +91,41 @@ func (Control) StopTunnel() string {
 }
 
 func appPaths() (root string, node string, err error) {
-	var exe string
-	if runtime.GOOS == "windows" {
+	exe, execErr := os.Executable()
+	if execErr != nil {
+		// os.Args[0] is the fallback when the platform cannot report it.
 		exe = os.Args[0]
-	} else {
-		exe, err = os.Executable()
-		if err != nil {
-			return "", "", err
-		}
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(exe); evalErr == nil {
+		exe = resolved
+	}
+	abs, absErr := filepath.Abs(exe)
+	if absErr == nil {
+		exe = abs
 	}
 	dir := filepath.Dir(exe)
 
-	if _, statErr := os.Stat(filepath.Join(dir, "..", "package.json")); statErr == nil {
-		candidate, absErr := filepath.Abs(filepath.Join(dir, ".."))
-		if absErr == nil {
-			return candidate, filepath.Join(candidate, "node_modules", "tsx", "dist", "cli.mjs"), nil
+	// A packaged build puts the backend in an `app/` resource folder; a dev
+	// build runs it from the repository. Which one is in play is decided by
+	// where tsx actually is, not by the shape of the path, so a launcher that
+	// changes the working directory or the argv[0] cannot pick the wrong one.
+	candidates := []string{
+		dir,
+		filepath.Join(dir, "app"),
+		filepath.Join(dir, ".."),
+		filepath.Join(dir, "..", ".."),
+	}
+	for _, candidate := range candidates {
+		root, rootErr := filepath.Abs(candidate)
+		if rootErr != nil {
+			continue
 		}
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, "package.json")); statErr == nil {
-		return dir, filepath.Join(dir, "node_modules", "tsx", "dist", "cli.mjs"), nil
-	}
-	// Packaged layout: backend files are copied into an app/ resource folder.
-	appDir := filepath.Join(dir, "app")
-	if _, statErr := os.Stat(filepath.Join(appDir, "package.json")); statErr == nil {
-		return appDir, filepath.Join(appDir, "node_modules", "tsx", "dist", "cli.mjs"), nil
+		entry := filepath.Join(root, "node_modules", "tsx", "dist", "cli.mjs")
+		if _, statErr := os.Stat(entry); statErr == nil {
+			if _, statErr := os.Stat(filepath.Join(root, "src", "server.ts")); statErr == nil {
+				return root, entry, nil
+			}
+		}
 	}
 	return "", "", fmt.Errorf("nova backend resources not found near %s", exe)
 }
