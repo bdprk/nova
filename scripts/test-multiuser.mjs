@@ -6,13 +6,17 @@
  * which would confirm that the id exists. It also covers the public auth
  * status endpoint, admin force-close, disable/kick, and the shard layout.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
 const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-multiuser-"));
+// An empty pi directory keeps the test independent of whatever model the
+// machine running it happens to have configured.
+const piDir = mkdtempSync(join(tmpdir(), "nova-multiuser-pi-"));
+mkdirSync(piDir, { recursive: true });
 const port = 4400 + Math.floor(Math.random() * 90);
 const base = `http://127.0.0.1:${port}`;
 
@@ -25,6 +29,7 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "lexical",
+    PI_AGENT_DIR: piDir,
   },
   stdio: ["ignore", "pipe", "pipe"],
 });
@@ -115,6 +120,42 @@ try {
   check("bob registers", bobReg.status, 201);
   check("bob is member", bobReg.body?.user?.role, "member");
   const bobCsrf = bobReg.body?.csrf;
+
+  // ------------------------------------------------------- first-run model setup
+  const noModel = await call(alice, "/api/bootstrap");
+  check("bootstrap before a model is configured", noModel.status, 503);
+  check("bootstrap reports the setup state", noModel.body?.code, "model_not_configured");
+
+  const bobModelRead = await call(bob, "/api/admin/model");
+  check("bob cannot read model settings", bobModelRead.status, 403);
+
+  const bobModelWrite = await call(bob, "/api/admin/model", {
+    method: "PUT",
+    csrf: bobCsrf,
+    body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", apiKey: "sk-or-v1-smoke-test-key" }),
+  });
+  check("bob cannot write model settings", bobModelWrite.status, 403);
+
+  const modelSave = await call(alice, "/api/admin/model", {
+    method: "PUT",
+    csrf: aliceCsrf,
+    body: JSON.stringify({
+      provider: "openrouter",
+      model: "deepseek/deepseek-chat",
+      apiKey: "sk-or-v1-smoke-test-key",
+    }),
+  });
+  check("alice saves the model", modelSave.status, 200);
+  check("model is ready after saving", modelSave.body?.ready, true);
+  check("save response never echoes the key", JSON.stringify(modelSave.body ?? {}).includes("sk-or-v1-smoke-test-key"), false);
+
+  const modelRead = await call(alice, "/api/admin/model");
+  check("alice reads model settings", modelRead.status, 200);
+  check("read reports a stored key", modelRead.body?.model?.hasApiKey, true);
+  check("read never returns the key", JSON.stringify(modelRead.body ?? {}).includes("sk-or-v1-smoke-test-key"), false);
+
+  const afterSetup = await call(alice, "/api/bootstrap");
+  check("bootstrap recovers after model setup", afterSetup.status, 200);
 
   // --------------------------------------------------------------- csrf gate
   const noCsrf = await call(alice, "/api/conversations", {

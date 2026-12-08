@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type SandboxMode = "none" | "local" | "microsandbox" | "opensandbox";
@@ -149,6 +150,38 @@ function resolvePath(input: string | undefined, fallback: string, cwd: string): 
   return isAbsolute(value) ? value : resolve(cwd, value);
 }
 
+/**
+ * Model settings the admin saved in the browser, read straight out of
+ * `auth.sqlite` without opening the rest of the identity store.
+ *
+ * `loadConfig` runs before the auth store exists, and the registry calls it
+ * again for every shard, so this has to be a small read-only lookup.
+ */
+function storedModelConfig(dataDir: string): { provider?: string; model?: string; baseUrl?: string; apiKey?: string } {
+  const path = join(dataDir, "auth.sqlite");
+  if (!existsSync(path)) return {};
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(path, { readOnly: true });
+    const rows = db.prepare("SELECT key, value FROM settings WHERE key LIKE 'model.%'").all() as Array<{
+      key: string;
+      value: string;
+    }>;
+    const map = new Map(rows.map((row) => [String(row.key), String(row.value)]));
+    return {
+      provider: map.get("model.provider"),
+      model: map.get("model.model"),
+      baseUrl: map.get("model.baseUrl"),
+      apiKey: map.get("model.apiKey"),
+    };
+  } catch {
+    // A locked or missing table just means "not configured yet".
+    return {};
+  } finally {
+    db?.close();
+  }
+}
+
 export function loadConfig(cwd = process.cwd()): NovaConfig {
   // Shell environment wins over everything. The user config written by the
   // Magpie agent plugin wins over a project .env, so picking a model in
@@ -167,16 +200,17 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
   const dataDir = resolvePath(process.env.NOVA_DATA_DIR ?? file.dataDir, "data", cwd);
   const workspaceDir = resolvePath(process.env.NOVA_WORKSPACE ?? file.workspaceDir, join(dataDir, "workspace"), cwd);
   const piAgentDir = process.env.PI_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+  const stored = storedModelConfig(dataDir);
 
   const config: NovaConfig = {
     host,
     port,
     dataDir,
     workspaceDir,
-    providerId: process.env.NOVA_PROVIDER ?? file.provider,
-    modelId: process.env.NOVA_MODEL ?? file.model,
-    baseUrl: process.env.NOVA_BASE_URL ?? file.baseUrl,
-    apiKey: process.env.NOVA_API_KEY ?? file.apiKey,
+    providerId: process.env.NOVA_PROVIDER ?? file.provider ?? stored.provider,
+    modelId: process.env.NOVA_MODEL ?? file.model ?? stored.model,
+    baseUrl: process.env.NOVA_BASE_URL ?? file.baseUrl ?? stored.baseUrl,
+    apiKey: process.env.NOVA_API_KEY ?? file.apiKey ?? stored.apiKey,
     thinkingLevel: thinkingLevel(process.env.NOVA_THINKING ?? file.thinking, "medium"),
     displayName: process.env.NOVA_DISPLAY_NAME ?? file.displayName ?? "there",
     persona: process.env.NOVA_PERSONA ?? file.persona,

@@ -6,6 +6,7 @@ import { CSRF_COOKIE } from "./csrf.ts";
 import { AuthError, publicUser, type AuthService, type Principal } from "./service.ts";
 import { validatePassword } from "./policy.ts";
 import type { UserRow } from "./store.ts";
+import { publicModelConfig, writeModelConfig, clearModelConfig } from "./model-config.ts";
 
 export type AuthContext = {
   service: AuthService;
@@ -229,6 +230,44 @@ export async function handleAuthRoutes(
     requireAdmin(principal);
     const limit = Number(url.searchParams.get("limit") ?? "100");
     sendJson(res, 200, { entries: service.store.recentAudit(Number.isFinite(limit) ? limit : 100) });
+    return true;
+  }
+
+  if (path === "/api/admin/model" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    sendJson(res, 200, {
+      model: publicModelConfig(service.store) ?? null,
+      // Why the agent cannot start yet, or null when a model is resolvable.
+      ready: service.modelStatus().ready,
+      detail: service.modelStatus().detail,
+    });
+    return true;
+  }
+
+  if (path === "/api/admin/model" && method === "PUT") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const body = await readJson(req);
+    writeModelConfig(service.store, body);
+    service.store.audit(principal.user.id, "model_config", null, "updated");
+    const busy = await service.reloadModel();
+    sendJson(res, 200, {
+      model: publicModelConfig(service.store) ?? null,
+      ready: service.modelStatus().ready,
+      // Shards that kept the old model because a turn was in flight.
+      busy,
+    });
+    return true;
+  }
+
+  if (path === "/api/admin/model" && method === "DELETE") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    clearModelConfig(service.store);
+    service.store.audit(principal.user.id, "model_config", null, "cleared");
+    const busy = await service.reloadModel();
+    sendJson(res, 200, { model: null, ready: service.modelStatus().ready, busy });
     return true;
   }
 

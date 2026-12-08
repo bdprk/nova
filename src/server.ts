@@ -24,6 +24,7 @@ import { AuthStore } from "./auth/store.ts";
 import { CSRF_COOKIE } from "./auth/csrf.ts";
 import { ChatsDoc, GoalsDoc, MemoryDoc, NotificationsDoc, RemindersDoc, RoutinesDoc, ApprovalsDoc, type ApprovalsState, type ChatsState, type GoalsState, type MemoryState, type NotificationsState, type RemindersState, type RoutinesState } from "./docs.ts";
 import { ShardScheduler } from "./scheduler.ts";
+import { ModelNotConfiguredError } from "./models.ts";
 import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durable";
 import { loadConfig, type NovaConfig } from "./config.ts";
 import type { ChannelId } from "./channels/types.ts";
@@ -828,6 +829,10 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
         sendJson(res, 404, { error: error.message });
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
+      } else if (error instanceof ModelNotConfiguredError) {
+        // A fresh install with no key is a setup state, not a bug: answer 503
+        // and tell the client to open the model setup panel.
+        sendJson(res, 503, { error: error.message, code: "model_not_configured" });
       } else {
         console.error("[nova] request failed", error);
         sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });

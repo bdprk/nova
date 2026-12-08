@@ -16,6 +16,8 @@ import { hashIp, hashUserAgent, SESSION_COOKIE, hashToken } from "./session.ts";
 import { CSRF_COOKIE } from "./csrf.ts";
 import { AuthStore, DuplicateUsernameError, type SessionRow, type UserRow } from "./store.ts";
 import { SlidingWindow } from "./throttle.ts";
+import { createAgentModelSetup } from "../models.ts";
+import { loadConfig } from "../config.ts";
 
 export type AuthUser = {
   id: string;
@@ -76,6 +78,36 @@ export class AuthService {
     const secret = randomBytes(32).toString("base64url");
     this.store.setSetting("csrfSecret", secret);
     return secret;
+  }
+
+  /**
+   * Whether a model can be resolved right now, and why not when it cannot.
+   *
+   * Checked with the same `createAgentModelSetup` the host uses, so the admin
+   * panel cannot report "ready" while a shard would still fail to open.
+   */
+  modelStatus(): { ready: boolean; detail: string | null } {
+    try {
+      const setup = createAgentModelSetup(this.registry.baseConfig());
+      return { ready: true, detail: `${setup.providerId}/${setup.modelId} from ${setup.source}` };
+    } catch (error) {
+      return { ready: false, detail: error instanceof Error ? error.message : String(error) };
+    }
+  }
+
+  /**
+   * Called after the admin saves a model so open shards pick it up.
+   *
+   * Idle shards are closed and reopen with the new config on their next
+   * request. A shard in the middle of a turn keeps the old model so the turn
+   * is not killed; it picks the new one up when it is next opened. Returns the
+   * ids that kept the old model.
+   */
+  async reloadModel(): Promise<string[]> {
+    // Re-read from disk: the new values live in auth.sqlite, which
+    // `loadConfig` consults after the environment and file config.
+    this.registry.setBaseConfig(loadConfig());
+    return this.registry.reloadIdle();
   }
 
   // ------------------------------------------------------------- registration

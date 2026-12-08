@@ -36,7 +36,7 @@ export class UnknownAccountError extends Error {
  * There is no shared table that a forgotten `where` clause could expose.
  */
 export class HostRegistry {
-  private readonly base: NovaConfig;
+  private base: NovaConfig;
   private readonly idleMs: number;
   private readonly maxHosts: number;
   private readonly entries = new Map<string, Entry>();
@@ -113,6 +113,40 @@ export class HostRegistry {
   configFor(userId: string): NovaConfig {
     const entry = this.entries.get(userId);
     return entry?.config ?? HostRegistry.shardConfig(this.base, userId);
+  }
+
+  /** The unsharded base config, for checks that are not about one account. */
+  baseConfig(): NovaConfig {
+    return this.base;
+  }
+
+  /**
+   * Replaces the base config, e.g. after an admin changes the model.
+   *
+   * Existing shards keep their old config until they are closed, so the caller
+   * follows this with `reloadAll`.
+   */
+  setBaseConfig(config: NovaConfig): void {
+    this.base = config;
+  }
+
+  /**
+   * Reopens every idle shard with the current base config.
+   *
+   * Shards with a running turn or queued submission are left open: they keep
+   * the model they started with and pick up the new one the next time they are
+   * opened. Returns the ids that were skipped for being busy.
+   */
+  async reloadIdle(): Promise<string[]> {
+    const busy: string[] = [];
+    for (const [id, entry] of [...this.entries.entries()]) {
+      if (await entry.host.hasLiveWork()) {
+        busy.push(id);
+        continue;
+      }
+      await this.close(id);
+    }
+    return busy;
   }
 
   /** Closes one shard, if open. Used by admin disable and by the sweeper. */

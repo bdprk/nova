@@ -288,6 +288,24 @@ class HostRegistry {
 - `close()` is `AgentHost.close()` (`src/host.ts:1202`), which already stops
   channels, MCP, the sandbox, the vector index and the harness in order.
 
+### The model is instance-level, not per account
+
+The provider, model id, base URL and API key live in `auth.sqlite` under
+`model.*`, not in a shard. There is one model configuration for the instance
+and every account uses it; only an admin can read or change it through
+`/api/admin/model`, and the read path returns `hasApiKey` rather than the key.
+
+Changing it reopens idle shards so the next request builds a host with the new
+model. A shard with a running turn, a queued submission or a completing task is
+skipped and keeps the model it started with; the response lists those ids in
+`busy`. This is deliberate: a model change is not a reason to kill someone's
+work, and the new model applies the next time that shard opens.
+
+The key is stored in plain text in `auth.sqlite`. That file is already the
+identity database and is covered by the backup and file-permission rules; a
+deployment that cannot accept this should set `NOVA_API_KEY` in the
+environment instead, which takes precedence over the stored value.
+
 ## Scheduled work must survive a closed shard
 
 pi-durable sleeps are stored in the task row, so a reminder or routine does not

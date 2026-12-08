@@ -1044,6 +1044,10 @@
         showGate("登录已过期，请重新登录");
         return;
       }
+      if (error.status === 503) {
+        renderSetupState(error.message);
+        return;
+      }
       els.statusDot.className = "status-dot offline";
       els.statusBtn.title = "无法连接服务";
       els.emptyState.hidden = true;
@@ -1052,6 +1056,24 @@
       notice.textContent = `无法加载 nova：${error.message}`;
       els.messageList.append(notice);
     }
+  }
+
+  function renderSetupState(detail) {
+    els.emptyState.hidden = true;
+    const admin = auth.user?.role === "admin";
+    const notice = document.createElement("div");
+    notice.className = "notice warn setup-notice";
+    notice.innerHTML = `
+      <strong>还差一步：配置模型</strong>
+      <p>${escapeHtml(detail || "nova 还没有可用的模型提供方。")}</p>
+      <p>${
+        admin
+          ? "在右侧设置里填写 Provider、Model 和 API Key，保存后即可开始对话。"
+          : "请联系管理员在设置里配置模型。"
+      }</p>
+      ${admin ? '<button class="btn" id="setupOpen">打开设置</button>' : ""}`;
+    els.messageList.append(notice);
+    $("#setupOpen", notice)?.addEventListener("click", () => openDrawer("settings"));
   }
 
   function fillModels() {
@@ -2415,6 +2437,7 @@
         ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
       </div>
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
+      ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
       <div class="section-title">当前对话</div>
       <div class="field">
         <label for="drawerModel">模型</label>
@@ -2503,6 +2526,73 @@
     $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
     $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => void loadAdminPanel());
     if (user?.role === "admin") void loadAdminPanel();
+    if (user?.role === "admin") void loadModelPanel();
+  }
+
+  async function loadModelPanel() {
+    const panel = $("#modelPanel", els.drawerBody);
+    if (!panel) return;
+    panel.innerHTML = '<div class="empty-note">正在读取模型配置…</div>';
+    let data;
+    try {
+      data = await api("/api/admin/model");
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const model = data.model;
+    panel.innerHTML = `
+      <div class="section-title">模型</div>
+      ${
+        data.ready
+          ? `<div class="notice ok">可用：${escapeHtml(data.detail || "")}</div>`
+          : `<div class="notice warn">尚未配置可用模型，所有对话都会失败。请填写下面三项。</div>`
+      }
+      <div class="field"><label for="modelProvider">Provider</label>
+        <input id="modelProvider" placeholder="openrouter" value="${escapeHtml(model?.provider || "")}" /></div>
+      <div class="field"><label for="modelId">Model</label>
+        <input id="modelId" placeholder="deepseek/deepseek-chat" value="${escapeHtml(model?.model || "")}" /></div>
+      <div class="field"><label for="modelBaseUrl">Base URL（可选）</label>
+        <input id="modelBaseUrl" placeholder="https://openrouter.ai/api/v1" value="${escapeHtml(model?.baseUrl || "")}" /></div>
+      <div class="field"><label for="modelApiKey">API Key${
+        model?.hasApiKey ? "（已保存，留空则不修改）" : ""
+      }</label>
+        <input id="modelApiKey" type="password" autocomplete="off" placeholder="${model?.hasApiKey ? "••••••••" : "sk-..."}" /></div>
+      <div class="field-row">
+        <button class="btn" id="modelSave">保存并应用</button>
+        <button class="btn" id="modelTest">测试</button>
+      </div>`;
+
+    $("#modelSave", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api("/api/admin/model", {
+          method: "PUT",
+          body: JSON.stringify({
+            provider: $("#modelProvider", panel).value.trim(),
+            model: $("#modelId", panel).value.trim(),
+            baseUrl: $("#modelBaseUrl", panel).value.trim() || undefined,
+            apiKey: $("#modelApiKey", panel).value || undefined,
+          }),
+        });
+        toast("模型已保存", "新对话会使用这个模型");
+        await loadModelPanel();
+        await bootstrap();
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $("#modelTest", panel)?.addEventListener("click", async () => {
+      try {
+        const result = await api("/api/admin/model");
+        toast(result.ready ? "模型可用" : "模型不可用", result.detail || "", result.ready ? "info" : "error");
+      } catch (error) {
+        toast("测试失败", error.message, "error");
+      }
+    });
   }
 
   async function signOut() {
