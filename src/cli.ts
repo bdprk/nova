@@ -3,8 +3,8 @@ import { stdin, stdout } from "node:process";
 import { loadConfig } from "./config.ts";
 
 const config = loadConfig();
-const server = process.env.AEDOT_SERVER ?? `http://${config.host}:${config.port}`;
-const token = process.env.AEDOT_TOKEN ?? config.token;
+const server = process.env.NOVA_SERVER ?? `http://${config.host}:${config.port}`;
+const token = process.env.NOVA_TOKEN ?? config.token;
 
 type Conversation = { id: string; title: string; archived: boolean };
 
@@ -33,7 +33,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 async function pickConversation(forceNew: boolean): Promise<Conversation> {
   const data = await call<{ conversations: Conversation[] }>("/api/bootstrap");
-  const wanted = process.env.AEDOT_CONVERSATION;
+  const wanted = process.env.NOVA_CONVERSATION;
   if (!forceNew) {
     const found = data.conversations.find((conversation) => !conversation.archived && conversation.id === wanted)
       ?? data.conversations.find((conversation) => !conversation.archived);
@@ -47,7 +47,7 @@ async function pickConversation(forceNew: boolean): Promise<Conversation> {
 }
 
 async function ask(conversation: Conversation, text: string): Promise<void> {
-  stdout.write("aedot › ");
+  stdout.write("nova › ");
   try {
     const result = await call<{
       status: string;
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  stdout.write(`aedot · ${server} · 对话 #${conversation.id} ${conversation.title}\n`);
+  stdout.write(`nova · ${server} · 对话 #${conversation.id} ${conversation.title}\n`);
   stdout.write("命令: /new 新对话  /stop 停止  /compact 压缩上下文  /status 状态  /exit 退出\n\n");
   const readline = createInterface({ input: stdin, output: stdout });
   let current = conversation;
@@ -121,6 +121,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error(`aedot: ${error instanceof Error ? error.message : String(error)}`);
+  console.error(`nova: ${error instanceof Error ? error.message : String(error)}`);
   process.exitCode = 1;
 });

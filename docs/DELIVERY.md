@@ -4,11 +4,15 @@ Last verified: 2026-12-08 (Asia/Singapore)
 
 ## What this build is
 
-aedot 2.0 is a single-user personal agent built on `pi-durable`. It keeps the
-original local-first product shape and adds the modules needed to run as a small
-real product: structured memory, skills and skill drafting, MCP, a policy engine,
-a sandbox provider seam, seven IM channels, goals, a flight recorder, and event
-logging.
+nova 2.0 is a multi-account personal agent built on `pi-durable`. It keeps the
+local-first product shape and adds the modules needed to run as a real product:
+structured memory, skills and skill drafting, MCP, a policy engine, a sandbox
+provider seam, seven IM channels, goals, a flight recorder, and event logging.
+
+Accounts are isolated by shard: `data/auth.sqlite` holds only identity, and each
+account owns `data/users/<id>/` with its own `nova.sqlite`, workspace, skills,
+policy and channel bindings. The account model is specified in
+[`MULTIUSER.md`](MULTIUSER.md).
 
 ## Verified in this environment
 
@@ -17,7 +21,7 @@ logging.
 | `npm run typecheck` | passes |
 | `npm test` | 79 tests pass |
 | `node --check web/app.js` | passes |
-| Server boot with `AEDOT_SANDBOX=none` and channels disabled | passes |
+| Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
 | `/api/health`, `/api/bootstrap`, `/api/channels`, `/api/memory`, `/api/policy`, `/api/events/log` | return expected payloads |
 | One real model round-trip | answered `收到` |
@@ -55,7 +59,7 @@ logging.
 
 ## Data state
 
-The database has been returned to a clean single-owner state:
+The database has been returned to a clean state:
 
 - one conversation (`Home`)
 - no entries or tasks
@@ -70,7 +74,7 @@ file that remains, because it is the default policy.
 ## How to run
 
 ```powershell
-cd "D:\用户\trevv\桌面\aedot"
+cd "D:\用户\trevv\桌面\nova"
 npm run typecheck
 npm test
 npm start

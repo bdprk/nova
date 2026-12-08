@@ -54,7 +54,7 @@ function renderStatuses(manager: McpManager): string {
 
 export function createMcpExtension(manager: McpManager) {
   return defineExtension({
-    name: "aedot-mcp",
+    name: "nova-mcp",
     sections: [
       section("mcp", () => {
         const guidance = [

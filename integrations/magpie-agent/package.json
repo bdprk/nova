@@ -1,19 +1,19 @@
 {
-  "name": "magpie-agent-aedot",
+  "name": "magpie-agent-nova",
   "version": "0.1.0",
-  "description": "aedot as a magpie agent: pick aedot's default model on magpie's Agents page",
+  "description": "nova as a magpie agent: pick nova's default model on magpie's Agents page",
   "type": "module",
   "files": [
-    "aedot.agent.js"
+    "nova.agent.js"
   ],
   "keywords": [
     "magpie",
     "magpie-agent",
-    "aedot"
+    "nova"
   ],
   "license": "MIT",
   "private": true,
   "magpie": {
-    "agent": "./aedot.agent.js"
+    "agent": "./nova.agent.js"
   }
 }

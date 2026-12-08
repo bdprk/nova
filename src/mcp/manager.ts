@@ -133,12 +133,12 @@ export class McpManager {
       parsed = JSON.parse(text) as unknown;
     } catch (error) {
       this.loadError = `Invalid MCP config JSON: ${error instanceof Error ? error.message : String(error)}`;
-      console.warn(`[aedot] ${this.loadError}`);
+      console.warn(`[nova] ${this.loadError}`);
       return;
     }
     if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) {
       this.loadError = 'MCP config must be an object with an "mcpServers" object.';
-      console.warn(`[aedot] ${this.loadError}`);
+      console.warn(`[nova] ${this.loadError}`);
       return;
     }
 
@@ -277,7 +277,7 @@ export class McpManager {
     try {
       const transport = this.createTransport(config);
       client = new McpClient({
-        name: "aedot",
+        name: "nova",
         version: "0.1.0",
         requestTimeoutMs: state.timeoutMs,
         ...(config.protocol !== undefined ? { protocol: config.protocol } : {}),

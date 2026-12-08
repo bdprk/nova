@@ -1,4 +1,4 @@
-module aedot-desktop
+module nova-desktop
 
 go 1.27.4
 

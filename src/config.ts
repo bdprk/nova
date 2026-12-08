@@ -7,7 +7,7 @@ export type SandboxMode = "none" | "local" | "microsandbox" | "opensandbox";
 export type SandboxNetworkMode = "deny" | "allow";
 export type MemoryVectorMode = "off" | "lexical" | "remote";
 
-export type AedotConfig = {
+export type NovaConfig = {
   readonly host: string;
   readonly port: number;
   readonly token?: string;
@@ -141,60 +141,60 @@ function resolvePath(input: string | undefined, fallback: string, cwd: string): 
   return isAbsolute(value) ? value : resolve(cwd, value);
 }
 
-export function loadConfig(cwd = process.cwd()): AedotConfig {
+export function loadConfig(cwd = process.cwd()): NovaConfig {
   // Shell environment wins over everything. The user config written by the
   // Magpie agent plugin wins over a project .env, so picking a model in
   // Magpie changes the default the app starts with.
   const shellKeys = new Set(Object.keys(process.env));
   loadDotEnv(join(cwd, ".env"));
-  const userConfig = parseEnvFile(join(homedir(), ".aedot", "config.env"));
+  const userConfig = parseEnvFile(join(homedir(), ".nova", "config.env"));
   for (const [key, value] of Object.entries(userConfig)) {
     if (!shellKeys.has(key)) process.env[key] = value;
   }
-  const file = readFileConfig(join(cwd, "aedot.config.json"));
+  const file = readFileConfig(join(cwd, "nova.config.json"));
 
-  const host = process.env.AEDOT_HOST ?? file.host ?? "127.0.0.1";
-  const portRaw = Number(process.env.AEDOT_PORT ?? file.port ?? 4317);
+  const host = process.env.NOVA_HOST ?? file.host ?? "127.0.0.1";
+  const portRaw = Number(process.env.NOVA_PORT ?? file.port ?? 4317);
   const port = Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65_536 ? portRaw : 4317;
-  const dataDir = resolvePath(process.env.AEDOT_DATA_DIR ?? file.dataDir, "data", cwd);
-  const workspaceDir = resolvePath(process.env.AEDOT_WORKSPACE ?? file.workspaceDir, join(dataDir, "workspace"), cwd);
+  const dataDir = resolvePath(process.env.NOVA_DATA_DIR ?? file.dataDir, "data", cwd);
+  const workspaceDir = resolvePath(process.env.NOVA_WORKSPACE ?? file.workspaceDir, join(dataDir, "workspace"), cwd);
   const piAgentDir = process.env.PI_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 
-  const config: AedotConfig = {
+  const config: NovaConfig = {
     host,
     port,
-    token: process.env.AEDOT_TOKEN ?? file.token,
+    token: process.env.NOVA_TOKEN ?? file.token,
     dataDir,
     workspaceDir,
-    providerId: process.env.AEDOT_PROVIDER ?? file.provider,
-    modelId: process.env.AEDOT_MODEL ?? file.model,
-    baseUrl: process.env.AEDOT_BASE_URL ?? file.baseUrl,
-    apiKey: process.env.AEDOT_API_KEY ?? file.apiKey,
-    thinkingLevel: thinkingLevel(process.env.AEDOT_THINKING ?? file.thinking, "medium"),
-    displayName: process.env.AEDOT_DISPLAY_NAME ?? file.displayName ?? "there",
-    persona: process.env.AEDOT_PERSONA ?? file.persona,
-    allowPrivateFetch: (process.env.AEDOT_ALLOW_PRIVATE_FETCH ?? String(file.allowPrivateFetch ?? false)) === "true",
+    providerId: process.env.NOVA_PROVIDER ?? file.provider,
+    modelId: process.env.NOVA_MODEL ?? file.model,
+    baseUrl: process.env.NOVA_BASE_URL ?? file.baseUrl,
+    apiKey: process.env.NOVA_API_KEY ?? file.apiKey,
+    thinkingLevel: thinkingLevel(process.env.NOVA_THINKING ?? file.thinking, "medium"),
+    displayName: process.env.NOVA_DISPLAY_NAME ?? file.displayName ?? "there",
+    persona: process.env.NOVA_PERSONA ?? file.persona,
+    allowPrivateFetch: (process.env.NOVA_ALLOW_PRIVATE_FETCH ?? String(file.allowPrivateFetch ?? false)) === "true",
     piAgentDir,
-    sandbox: sandboxMode(process.env.AEDOT_SANDBOX ?? file.sandbox, "none"),
+    sandbox: sandboxMode(process.env.NOVA_SANDBOX ?? file.sandbox, "none"),
     sandboxImage:
-      process.env.AEDOT_SANDBOX_IMAGE ?? file.sandboxImage ?? "alpine:3.20",
+      process.env.NOVA_SANDBOX_IMAGE ?? file.sandboxImage ?? "alpine:3.20",
     sandboxNetwork: sandboxNetworkMode(
-      process.env.AEDOT_SANDBOX_NETWORK ?? file.sandboxNetwork,
+      process.env.NOVA_SANDBOX_NETWORK ?? file.sandboxNetwork,
       "deny",
     ),
     sandboxTimeoutSeconds: positiveSeconds(
-      process.env.AEDOT_SANDBOX_TIMEOUT_SECONDS ?? file.sandboxTimeoutSeconds,
+      process.env.NOVA_SANDBOX_TIMEOUT_SECONDS ?? file.sandboxTimeoutSeconds,
       300,
     ),
-    sandboxServer: process.env.AEDOT_SANDBOX_SERVER ?? file.sandboxServer,
-    sandboxApiKey: process.env.AEDOT_SANDBOX_API_KEY ?? file.sandboxApiKey,
-    memoryVectors: memoryVectorMode(process.env.AEDOT_MEMORY_VECTORS ?? file.memoryVectors, "lexical"),
-    embeddingBaseUrl: process.env.AEDOT_EMBEDDING_BASE_URL ?? file.embeddingBaseUrl,
-    embeddingApiKey: process.env.AEDOT_EMBEDDING_API_KEY ?? file.embeddingApiKey,
-    embeddingModel: process.env.AEDOT_EMBEDDING_MODEL ?? file.embeddingModel,
-    embeddingDim: embeddingDim(process.env.AEDOT_EMBEDDING_DIM ?? file.embeddingDim, 1_536),
-    channelAutoStart: (process.env.AEDOT_CHANNELS_AUTOSTART ?? String(file.channelAutoStart ?? true)) !== "false",
-    logEvents: (process.env.AEDOT_LOG_EVENTS ?? String(file.logEvents ?? true)) !== "false",
+    sandboxServer: process.env.NOVA_SANDBOX_SERVER ?? file.sandboxServer,
+    sandboxApiKey: process.env.NOVA_SANDBOX_API_KEY ?? file.sandboxApiKey,
+    memoryVectors: memoryVectorMode(process.env.NOVA_MEMORY_VECTORS ?? file.memoryVectors, "lexical"),
+    embeddingBaseUrl: process.env.NOVA_EMBEDDING_BASE_URL ?? file.embeddingBaseUrl,
+    embeddingApiKey: process.env.NOVA_EMBEDDING_API_KEY ?? file.embeddingApiKey,
+    embeddingModel: process.env.NOVA_EMBEDDING_MODEL ?? file.embeddingModel,
+    embeddingDim: embeddingDim(process.env.NOVA_EMBEDDING_DIM ?? file.embeddingDim, 1_536),
+    channelAutoStart: (process.env.NOVA_CHANNELS_AUTOSTART ?? String(file.channelAutoStart ?? true)) !== "false",
+    logEvents: (process.env.NOVA_LOG_EVENTS ?? String(file.logEvents ?? true)) !== "false",
   };
 
   mkdirSync(config.dataDir, { recursive: true });

@@ -66,7 +66,7 @@ export class OpenSandboxProvider implements SandboxProvider {
     this.settings = options.settings;
     const server = options.settings.server?.trim();
     if (server === undefined || server.length === 0) {
-      this.configError = "AEDOT_SANDBOX_SERVER is not set; no OpenSandbox control plane to talk to.";
+      this.configError = "NOVA_SANDBOX_SERVER is not set; no OpenSandbox control plane to talk to.";
       return;
     }
     try {
@@ -107,7 +107,7 @@ export class OpenSandboxProvider implements SandboxProvider {
         readyTimeoutSeconds: READY_TIMEOUT_SECONDS,
       });
       try {
-        const result = await sandbox.commands.run("echo aedot-probe", { timeoutSeconds: 30 });
+        const result = await sandbox.commands.run("echo nova-probe", { timeoutSeconds: 30 });
         const ok = result.exitCode === 0;
         return { ok, detail: ok ? "Control plane reachable." : `Probe exited ${result.exitCode ?? "unknown"}.` };
       } finally {
@@ -140,7 +140,7 @@ export class OpenSandboxProvider implements SandboxProvider {
             : { defaultAction: "deny", egress: [] },
         volumes: [
           {
-            name: "aedot-workspace",
+            name: "nova-workspace",
             host: { path: this.workspaceDir },
             mountPath: REMOTE_GUEST_WORKSPACE,
           },

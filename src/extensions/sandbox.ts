@@ -30,7 +30,7 @@ function errorResult(text: string, details?: Record<string, string | number | bo
 
 export function createSandboxExtension(manager: SandboxManager, policy: SandboxPolicy) {
   return defineExtension({
-    name: "aedot-sandbox",
+    name: "nova-sandbox",
     sections: [
       section("sandbox", () => {
         const status = manager.status();

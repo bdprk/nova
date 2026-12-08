@@ -1,21 +1,26 @@
-# aedot
+# nova
 
-A durable, single-user personal agent that lives on your own machine or a small
-VPS. Chat through the web client or seven IM platforms, with structured memory,
-skills, MCP tools, reminders, scheduled routines, a private workspace, and a
-policy engine — all backed by SQLite through
+A durable personal agent that gives every account its own isolated store on your
+own machine or a small VPS. Chat through the web client or seven IM platforms,
+with structured memory, skills, MCP tools, reminders, scheduled routines, a
+private workspace, and a policy engine — all backed by SQLite through
 [`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable).
 
-aedot is intentionally a single-user product, not a multi-tenant SaaS. The
-roadmap in [`docs/ROADMAP.md`](docs/ROADMAP.md) defines v1.0 scope and what is
-explicitly out of scope. Channel setup, per-platform limits, and the real-world
-caveats of each integration are documented in
+nova is multi-user by construction: each account gets its own directory, its own
+SQLite file, its own workspace and its own channel bindings, so isolation comes
+from the filesystem rather than from remembering to filter every query. The
+account, session and isolation model is in
+[`docs/MULTIUSER.md`](docs/MULTIUSER.md). The roadmap in
+[`docs/ROADMAP.md`](docs/ROADMAP.md) defines scope and what is explicitly out of
+scope. Channel setup, per-platform limits, and the real-world caveats of each
+integration are documented in
 [`docs/CHANNELS.md`](docs/CHANNELS.md). Design rationale — why memory is local,
 why the sandbox is an interface, and why IM adapters sit outside the agent — is
 in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Verification status and known gaps are in [`docs/DELIVERY.md`](docs/DELIVERY.md).
-The comparison against OpenDot — what was kept, what was replaced, and why — is
-in [`docs/OPENDOT.md`](docs/OPENDOT.md).
+The architectural choices and the alternatives that were rejected are in
+[`docs/DESIGN.md`](docs/DESIGN.md); the product patterns they come from are in
+[`docs/PATTERNS.md`](docs/PATTERNS.md).
 
 ## Screenshots
 
@@ -65,7 +70,7 @@ not mockups.
   container on a remote control plane (the VPS path); `local` is a
   workspace-confined host runner. Only the first two are isolation.
 - **Seven IM channels** — Feishu/Lark, Telegram, Discord, DingTalk, QQ, WeChat
-  (Tencent iLink), and WhatsApp. Single-owner per channel, deduplication, reply
+  (Tencent iLink), and WhatsApp. One owner per channel, deduplication, reply
   chunking, config UI, test send, and QR onboarding for WeChat and WhatsApp.
 - **Event log** — JSONL records under `data/logs` for host lifecycle, memory
   changes, channel updates, and policy changes.
@@ -84,7 +89,7 @@ The browser client is plain HTML, CSS, and JavaScript with no build step. It use
 ## Requirements
 
 - Node.js 24 or newer (uses the built-in `node:sqlite`).
-- A model provider. aedot reuses the local pi CLI configuration by default, or reads standard provider environment variables.
+- A model provider. nova reuses the local pi CLI configuration by default, or reads standard provider environment variables.
 
 ## Quick start
 
@@ -94,14 +99,14 @@ npm start
 # open http://127.0.0.1:4317
 ```
 
-The first start creates `data/aedot.sqlite` and `data/workspace`. Use the model picker in the header to switch models for the current conversation.
+The first start creates `data/nova.sqlite` and `data/workspace`. Use the model picker in the header to switch models for the current conversation.
 
 ### Model configuration
 
-aedot looks for a model in this order:
+nova looks for a model in this order:
 
-1. `aedot.config.json` / environment (`AEDOT_PROVIDER`, `AEDOT_MODEL`).
-2. The local pi config at `~/.pi/agent/models.json` (or `PI_AGENT_DIR`), using its default provider and model. Credentials stay in pi's config; aedot only reads them at runtime.
+1. `nova.config.json` / environment (`NOVA_PROVIDER`, `NOVA_MODEL`).
+2. The local pi config at `~/.pi/agent/models.json` (or `PI_AGENT_DIR`), using its default provider and model. Credentials stay in pi's config; nova only reads them at runtime.
 3. Standard environment keys: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`.
 
 If nothing is configured, the server exits with a message explaining what to set.
@@ -117,35 +122,35 @@ With no message, the CLI opens a small REPL (`/new`, `/stop`, `/compact`, `/stat
 
 ## Configuration
 
-Copy `.env.example` to `.env` or create `aedot.config.json`. Environment variables win.
+Copy `.env.example` to `.env` or create `nova.config.json`. Environment variables win.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AEDOT_HOST` | `127.0.0.1` | Bind address. Keep it loopback unless you add a token. |
-| `AEDOT_PORT` | `4317` | HTTP port. |
-| `AEDOT_TOKEN` | unset | Require `Authorization: Bearer <token>` or `?token=` for `/api/*`. |
-| `AEDOT_DATA_DIR` | `./data` | SQLite, workspace, runtime files. |
-| `AEDOT_WORKSPACE` | `<data>/workspace` | Root for the file tools. |
-| `AEDOT_PROVIDER` | pi default | Provider id to use. |
-| `AEDOT_MODEL` | pi default | Model id within that provider. Model ids may contain `/`. |
-| `AEDOT_THINKING` | `medium` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
-| `AEDOT_DISPLAY_NAME` | `there` | How the agent addresses you. |
-| `AEDOT_PERSONA` | unset | Extra standing instructions appended to the system prompt. |
-| `AEDOT_ALLOW_PRIVATE_FETCH` | `false` | Allow `fetch_url` to reach loopback/private addresses. |
-| `AEDOT_SANDBOX` | `none` | `none`, `local`, `microsandbox`, or `opensandbox`. Only the last two isolate. |
-| `AEDOT_SANDBOX_IMAGE` | `alpine:3.20` | OCI image for the microVM / remote container. |
-| `AEDOT_SANDBOX_NETWORK` | `deny` | `deny` or `allow` egress from the VM/container. |
-| `AEDOT_SANDBOX_TIMEOUT_SECONDS` | `300` | Hard ceiling for one command (1–3600). |
-| `AEDOT_SANDBOX_SERVER` | unset | OpenSandbox control plane, e.g. `sandbox.example.com:8080`. |
-| `AEDOT_SANDBOX_API_KEY` | unset | OpenSandbox API key. |
-| `AEDOT_CHANNELS_AUTOSTART` | `true` | Start enabled IM channels at boot. |
-| `AEDOT_LOG_EVENTS` | `true` | Write JSONL event logs. |
-| `AEDOT_SERVER` | `http://<host>:<port>` | CLI only: where the server lives. |
-| `AEDOT_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
-| `AEDOT_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
-| `AEDOT_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
-| `AEDOT_EMBEDDING_MODEL` | unset | Embedding model id, e.g. `text-embedding-3-small`. |
-| `AEDOT_EMBEDDING_DIM` | `1536` | Vector dimensions; must match the model. |
+| `NOVA_HOST` | `127.0.0.1` | Bind address. Keep it loopback unless you add a token. |
+| `NOVA_PORT` | `4317` | HTTP port. |
+| `NOVA_TOKEN` | unset | Require `Authorization: Bearer <token>` or `?token=` for `/api/*`. |
+| `NOVA_DATA_DIR` | `./data` | SQLite, workspace, runtime files. |
+| `NOVA_WORKSPACE` | `<data>/workspace` | Root for the file tools. |
+| `NOVA_PROVIDER` | pi default | Provider id to use. |
+| `NOVA_MODEL` | pi default | Model id within that provider. Model ids may contain `/`. |
+| `NOVA_THINKING` | `medium` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `NOVA_DISPLAY_NAME` | `there` | How the agent addresses you. |
+| `NOVA_PERSONA` | unset | Extra standing instructions appended to the system prompt. |
+| `NOVA_ALLOW_PRIVATE_FETCH` | `false` | Allow `fetch_url` to reach loopback/private addresses. |
+| `NOVA_SANDBOX` | `none` | `none`, `local`, `microsandbox`, or `opensandbox`. Only the last two isolate. |
+| `NOVA_SANDBOX_IMAGE` | `alpine:3.20` | OCI image for the microVM / remote container. |
+| `NOVA_SANDBOX_NETWORK` | `deny` | `deny` or `allow` egress from the VM/container. |
+| `NOVA_SANDBOX_TIMEOUT_SECONDS` | `300` | Hard ceiling for one command (1–3600). |
+| `NOVA_SANDBOX_SERVER` | unset | OpenSandbox control plane, e.g. `sandbox.example.com:8080`. |
+| `NOVA_SANDBOX_API_KEY` | unset | OpenSandbox API key. |
+| `NOVA_CHANNELS_AUTOSTART` | `true` | Start enabled IM channels at boot. |
+| `NOVA_LOG_EVENTS` | `true` | Write JSONL event logs. |
+| `NOVA_SERVER` | `http://<host>:<port>` | CLI only: where the server lives. |
+| `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
+| `NOVA_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
+| `NOVA_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
+| `NOVA_EMBEDDING_MODEL` | unset | Embedding model id, e.g. `text-embedding-3-small`. |
+| `NOVA_EMBEDDING_DIM` | `1536` | Vector dimensions; must match the model. |
 
 ## Architecture
 
@@ -243,13 +248,13 @@ Request and response bodies are JSON. `/stream` and `/events` are `text/event-st
 
 ## Safety
 
-- The server binds to `127.0.0.1` by default and has no login screen. Do not expose it to the internet without setting `AEDOT_TOKEN` and putting it behind a proper proxy.
+- The server binds to `127.0.0.1` by default and has no login screen. Do not expose it to the internet without setting `NOVA_TOKEN` and putting it behind a proper proxy.
 - File tools reject absolute paths, `..`, and symlink escapes; they only operate under the workspace directory.
-- `fetch_url` blocks loopback, link-local, private, and multicast addresses unless `AEDOT_ALLOW_PRIVATE_FETCH=true`.
+- `fetch_url` blocks loopback, link-local, private, and multicast addresses unless `NOVA_ALLOW_PRIVATE_FETCH=true`.
 - Overwriting or editing an existing workspace file requires an explicit Allow from the UI. Creating a new file does not. The approval is a durable signal, so a restart does not lose the pending question.
 - The workspace is a folder boundary, not a security boundary. Use
-  `AEDOT_SANDBOX=microsandbox` or `opensandbox` when commands must be contained.
-- Command execution is off by default. `AEDOT_SANDBOX=local` runs commands on
+  `NOVA_SANDBOX=microsandbox` or `opensandbox` when commands must be contained.
+- Command execution is off by default. `NOVA_SANDBOX=local` runs commands on
   the host; it is not a container or VM. A configured but unavailable sandbox
   fails the tool call — it never falls back to host execution.
 - Channel credentials are stored in `data/channels/channels.json`. Secret fields
@@ -259,17 +264,24 @@ Request and response bodies are JSON. `/stream` and `/events` are `text/event-st
 
 ## Desktop app (MyGo)
 
-A native Windows desktop app is available under [`desktop/`](desktop/README.md). It wraps the same web UI in a WebView2 window, starts the local Node backend automatically, adds a tray and login startup, and can optionally manage the Magpie reverse tunnel in Go. The packaged installer is `desktop/build/windows-amd64/aedot-setup-0.1.0-amd64.exe`.
+A native Windows desktop app is available under [`desktop/`](desktop/README.md). It wraps the same web UI in a WebView2 window, starts the local Node backend automatically, adds a tray and login startup, and can optionally manage the Magpie reverse tunnel in Go. The packaged installer is `desktop/build/windows-amd64/nova-setup-0.1.0-amd64.exe`.
 
-aedot also ships a Magpie agent plugin under [`integrations/magpie-agent`](integrations/magpie-agent/README.md): an **aedot** row appears on Magpie's Agents page, and the model picked there becomes aedot's default model (`%USERPROFILE%\.aedot\config.env`).
+nova also ships a Magpie agent plugin under [`integrations/magpie-agent`](integrations/magpie-agent/README.md): an **nova** row appears on Magpie's Agents page, and the model picked there becomes nova's default model (`%USERPROFILE%\.nova\config.env`).
 
 ## Deployment
 
-A Debian 12 VPS deployment (systemd + nginx + Let's Encrypt, with basic auth and SSE-safe proxying) lives under [`deploy/`](deploy/README.md). It is deployed on the Huawei Cloud Singapore host and leaves the existing `mail.bdprk.com` nginx site untouched.
+A Debian 12 VPS deployment (systemd + nginx + Let's Encrypt, with basic auth and
+SSE-safe proxying) lives under `deploy/`: `install-server.sh` installs Node 24,
+creates the service account, writes the unit, issues the certificate and
+installs the reverse proxy. `backup.sh` takes a consistent SQLite copy plus a
+workspace archive. Set `DOMAIN` and `EMAIL` when running the installer; nothing
+in the repository hard-codes a hostname.
 
-Live instance: **https://aedot.188.239.19.15.sslip.io** (basic auth; credentials are not stored in this repository).
-
-The model path is a reverse SSH tunnel from the Windows host to the VPS loopback: aedot on the VPS reaches the tunnel endpoint at `127.0.0.1:13425`, which forwards to Magpie on the PC, so the PC's Magpie model catalog is used without exposing the gateway publicly. The PC and Magpie must stay running; the tunnel reconnects automatically and starts at logon.
+The model path used during development is a reverse SSH tunnel from the Windows
+host to the VPS loopback, so the PC's model catalog is used without exposing the
+gateway publicly. `deploy/sync-magpie.sh` refreshes that catalog snapshot. This
+is one option, not a requirement: a hosted provider key in
+`/etc/nova/nova.env` works without any tunnel.
 
 ## Development
 
@@ -284,21 +296,23 @@ npm run smoke      # one model round-trip through the configured provider
 
 ## Design notes and references
 
-This project was built by reading the pi-durable specification and examples, then borrowing architecture ideas — not code — from several open-source personal agents:
+This project was built by reading the pi-durable specification and examples,
+then taking architecture ideas — not code — from several open-source personal
+agents:
 
 - [`earendil-works/pi`](https://github.com/earendil-works/pi) / `@earendil-works/pi-durable`: the durable harness, documents, tasks, sleeps, and view stream.
 - [`disler/durable-pi`](https://github.com/disler/durable-pi): a small device-owned backend, SQLite per agent, clients that receive committed state.
 - [`TannerMidd/pi-pocket`](https://github.com/TannerMidd/pi-pocket): mobile-first chat over durable pi.
 - [`smixs/pi-durable-telegram`](https://github.com/smixs/pi-durable-telegram): an always-on gateway that keeps history in SQLite.
-- [`composio-community/open-dot`](https://github.com/composio-community/open-dot) and [`meetopenbot/openbot`](https://github.com/meetopenbot/openbot): local-first event streaming, routines, approvals, and one server that owns agent state.
-- [`CopilotKit/OpenDots`](https://github.com/CopilotKit/OpenDots): specialist agents and documents as first-class workspace objects.
+- [`meetopenbot/openbot`](https://github.com/meetopenbot/openbot): local-first
+  event streaming, routines, approvals, and one server that owns agent state.
 
-Longer architecture notes on Muse/nanoMuse, Grok Bot, and Dots/Open Dot — and
-what aedot did or did not borrow — are in
-[`docs/reference-notes.md`](docs/reference-notes.md). The decisions that follow
-from those notes are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Longer notes on the product patterns behind Muse/nanoMuse and Grok Bot are in
+[`docs/PATTERNS.md`](docs/PATTERNS.md). The decisions that follow from them are
+in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
+[`docs/DESIGN.md`](docs/DESIGN.md).
 
-aedot's own contribution is the combination: a single-user durable harness,
+nova's own contribution is the combination: a durable harness per account,
 structured memory, skills, MCP, a policy engine, pluggable command sandboxes,
 seven IM adapters, a dependency-free web client, and a CLI over the same API.
 
@@ -309,14 +323,14 @@ seven IM adapters, a dependency-free web client, and a CLI over the same API.
 - Memory ranking is keyword-first with an optional vector layer. Vectors are
   brute-force cosine over a capped in-memory map, not `sqlite-vec`; the index is
   derived state and can be deleted at any time.
-- `AEDOT_SANDBOX=local` is not isolation. Use `microsandbox` (verified on
+- `NOVA_SANDBOX=local` is not isolation. Use `microsandbox` (verified on
   Windows) or `opensandbox` (needs a reachable control plane) for a real
   boundary.
 - Channel adapters are implemented against the documented protocols but require
   real credentials and a live smoke test per platform before production use.
-- `AEDOT_SANDBOX=local` is a host runner, not isolation. With `microsandbox` or
+- `NOVA_SANDBOX=local` is a host runner, not isolation. With `microsandbox` or
   `opensandbox`, the guest only sees the bind-mounted workspace; the network is
-  denied unless `AEDOT_SANDBOX_NETWORK=allow`.
+  denied unless `NOVA_SANDBOX_NETWORK=allow`.
 - Streamed assistant text is persisted through pi-durable's progress commits; a power loss can lose the last second of a stream, not the answer entry.
 - Windows is the primary target. Paths and the CLI work on macOS/Linux, but the launcher is not packaged.
 

@@ -5,7 +5,7 @@ import { int, obj, opt, str } from "@earendil-works/pi-schema";
 
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS = 30_000;
-const USER_AGENT = "aedot/0.1 (personal agent)";
+const USER_AGENT = "nova/0.1 (personal agent)";
 
 const privateRanges = new BlockList();
 for (const [network, prefix] of [
@@ -148,7 +148,7 @@ function htmlToText(html: string): string {
 
 export function createWebExtension(allowPrivateFetch: boolean) {
   return defineExtension({
-    name: "aedot-web",
+    name: "nova-web",
     tools: [
       defineTool({
         name: "fetch_url",

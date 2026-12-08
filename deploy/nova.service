@@ -1,20 +1,20 @@
 [Unit]
-Description=aedot durable personal agent
+Description=nova durable personal agent
 Documentation=https://github.com/earendil-works/pi
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=aedot
-Group=aedot
-WorkingDirectory=/opt/aedot
+User=nova
+Group=nova
+WorkingDirectory=/opt/nova
 Environment=NODE_ENV=production
-Environment=HOME=/var/lib/aedot
+Environment=HOME=/var/lib/nova
 Environment=PATH=/opt/node24/bin:/usr/local/bin:/usr/bin:/bin
 Environment=NODE_OPTIONS=--max-old-space-size=384
-EnvironmentFile=/etc/aedot/aedot.env
-ExecStart=/opt/node24/bin/node /opt/aedot/node_modules/tsx/dist/cli.mjs src/server.ts
+EnvironmentFile=/etc/nova/nova.env
+ExecStart=/opt/node24/bin/node /opt/nova/node_modules/tsx/dist/cli.mjs src/server.ts
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=20
@@ -23,7 +23,7 @@ NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
-ReadWritePaths=/var/lib/aedot
+ReadWritePaths=/var/lib/nova
 # The app binds 127.0.0.1 only; nginx terminates TLS in front of it.
 [Install]
 WantedBy=multi-user.target

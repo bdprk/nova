@@ -10,7 +10,7 @@ import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
 import { googleProvider } from "@earendil-works/pi-ai/providers/google";
 import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
-import type { AedotConfig, ThinkingLevel } from "./config.ts";
+import type { NovaConfig, ThinkingLevel } from "./config.ts";
 
 export type ModelInfo = {
   readonly provider: string;
@@ -116,10 +116,10 @@ function toModel(raw: RawModel, providerId: string, baseUrl: string, providerCom
 
 /**
  * Reuse the model gateway that the local pi CLI already knows about. This keeps
- * aedot runnable on a machine with pi configured, without copying credentials
+ * nova runnable on a machine with pi configured, without copying credentials
  * into this repository.
  */
-function fromPiConfig(config: AedotConfig): AgentModelSetup | undefined {
+function fromPiConfig(config: NovaConfig): AgentModelSetup | undefined {
   const modelsFile = readJson<RawModelsFile>(join(config.piAgentDir, "models.json"));
   if (!modelsFile?.providers) return undefined;
   const settings = readJson<RawSettings>(join(config.piAgentDir, "settings.json")) ?? {};
@@ -129,7 +129,7 @@ function fromPiConfig(config: AedotConfig): AgentModelSetup | undefined {
   if (!rawProvider?.baseUrl || !rawProvider.models?.length) return undefined;
 
   // Magpie's agent plugin writes the gateway address and a per-agent key into
-  // ~/.aedot/config.env; prefer those over the static pi config.
+  // ~/.nova/config.env; prefer those over the static pi config.
   const baseUrl = config.baseUrl ?? rawProvider.baseUrl;
   const apiKey = config.apiKey ?? rawProvider.apiKey;
   const models: Model<"openai-completions">[] = [];
@@ -153,7 +153,7 @@ function fromPiConfig(config: AedotConfig): AgentModelSetup | undefined {
           name: `${providerId} API key`,
           resolve: async () => ({
             auth: apiKey ? { apiKey } : {},
-            source: apiKey ? (config.apiKey ? "aedot user config" : "pi models.json") : "keyless",
+            source: apiKey ? (config.apiKey ? "nova user config" : "pi models.json") : "keyless",
           }),
         },
       },
@@ -170,12 +170,12 @@ function fromPiConfig(config: AedotConfig): AgentModelSetup | undefined {
     modelsInfo: models.map(modelInfo),
     modelName: models.find((model) => model.id === modelId)?.name ?? modelId,
     source: config.baseUrl !== undefined || config.apiKey !== undefined
-      ? "aedot user config (Magpie)"
+      ? "nova user config (Magpie)"
       : `pi config (${join(config.piAgentDir, "models.json")})`,
   };
 }
 
-function fromEnvironment(config: AedotConfig): AgentModelSetup | undefined {
+function fromEnvironment(config: NovaConfig): AgentModelSetup | undefined {
   const env = process.env;
   const candidates = [
     { id: "openrouter", key: env.OPENROUTER_API_KEY, factory: openrouterProvider },
@@ -218,7 +218,7 @@ function modelInfo(model: Model<Api>): ModelInfo {
   };
 }
 
-export function createAgentModelSetup(config: AedotConfig): AgentModelSetup {
+export function createAgentModelSetup(config: NovaConfig): AgentModelSetup {
   const setup = fromPiConfig(config) ?? fromEnvironment(config);
   if (!setup) {
     throw new Error(

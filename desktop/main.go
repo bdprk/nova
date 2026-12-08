@@ -52,7 +52,7 @@ func (Control) Status() string {
 	return fmt.Sprintf("backend_running=%v", running)
 }
 
-// RestartBackend stops and starts the local aedot Node host.
+// RestartBackend stops and starts the local nova Node host.
 func (Control) RestartBackend() string {
 	backendMu.Lock()
 	stopBackendLocked()
@@ -116,7 +116,7 @@ func appPaths() (root string, node string, err error) {
 	if _, statErr := os.Stat(filepath.Join(appDir, "package.json")); statErr == nil {
 		return appDir, filepath.Join(appDir, "node_modules", "tsx", "dist", "cli.mjs"), nil
 	}
-	return "", "", fmt.Errorf("aedot backend resources not found near %s", exe)
+	return "", "", fmt.Errorf("nova backend resources not found near %s", exe)
 }
 
 func backendDataDir(root string) string {
@@ -124,7 +124,7 @@ func backendDataDir(root string) string {
 	// updates do not replace the SQLite database or workspace.
 	if filepath.Base(root) == "app" {
 		if local := os.Getenv("LOCALAPPDATA"); local != "" {
-			return filepath.Join(local, "aedot", "data")
+			return filepath.Join(local, "nova", "data")
 		}
 	}
 	return filepath.Join(root, "data")
@@ -156,18 +156,15 @@ func waitForBackend(timeout time.Duration) bool {
 }
 
 func findNode() string {
-	if explicit := os.Getenv("AEDOT_NODE"); explicit != "" {
+	if explicit := os.Getenv("NOVA_NODE"); explicit != "" {
 		return explicit
 	}
 	if path, err := exec.LookPath("node"); err == nil {
 		return path
 	}
 	for _, candidate := range []string{
-		`D:\安装
-ode.exe`,
-		`C:\Program Files
-odejs
-ode.exe`,
+		"D:\\安装\\node.exe",
+		"C:\\Program Files\\nodejs\\node.exe",
 	} {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
@@ -189,8 +186,8 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 	cmd.Env = append(os.Environ(), "NODE_ENV=production")
 	if runtime.GOOS == "windows" {
 		dataDir := backendDataDir(root)
-		cmd.Env = append(cmd.Env, "AEDOT_DATA_DIR="+dataDir)
-		cmd.Env = append(cmd.Env, "AEDOT_WORKSPACE="+filepath.Join(dataDir, "workspace"))
+		cmd.Env = append(cmd.Env, "NOVA_DATA_DIR="+dataDir)
+		cmd.Env = append(cmd.Env, "NOVA_WORKSPACE="+filepath.Join(dataDir, "workspace"))
 		// The desktop app runs on the same machine as Magpie; use the real
 		// local pi config so every model in Magpie's picker is available.
 		home, _ := os.UserHomeDir()
@@ -219,11 +216,11 @@ func stopBackendLocked() {
 }
 
 // watchModelConfig applies a model picked in Magpie without asking the user to
-// restart: when ~/.aedot/config.env changes, the local backend is restarted
+// restart: when ~/.nova/config.env changes, the local backend is restarted
 // and the webview reloads, which re-reads the new default model.
 func watchModelConfig() {
 	home, _ := os.UserHomeDir()
-	configPath := filepath.Join(home, ".aedot", "config.env")
+	configPath := filepath.Join(home, ".nova", "config.env")
 	var last time.Time
 	if info, err := os.Stat(configPath); err == nil {
 		last = info.ModTime()
@@ -316,7 +313,7 @@ func main() {
 		tray, trayErr = mygo.NewTray(mygo.TrayOptions{
 			Icon:           trayIcon(),
 			IconIsTemplate: true,
-			ToolTip:        "aedot",
+			ToolTip:        "nova",
 		})
 		if trayErr != nil {
 			log.Printf("tray: %v", trayErr)
@@ -335,14 +332,14 @@ func main() {
 		}
 
 		win = mygo.NewWindow(mygo.WindowOptions{
-			Title:     "aedot",
+			Title:     "nova",
 			URL:       backendURL,
 			Page:      mygo.PageOptions{TrustedOrigins: []string{backendURL}},
 			Width:     1280,
 			Height:    820,
 			MinWidth:  860,
 			MinHeight: 600,
-			StateKey:  "aedot-main",
+			StateKey:  "nova-main",
 		})
 
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -365,7 +362,7 @@ func main() {
 			}
 		}
 		go watchModelConfig()
-		_ = Status.Broadcast("aedot desktop ready")
+		_ = Status.Broadcast("nova desktop ready")
 	})
 
 	if err := mygo.App.Run(); err != nil {

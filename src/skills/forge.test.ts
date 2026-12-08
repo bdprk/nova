@@ -15,7 +15,7 @@ type Harness = {
 };
 
 async function harness(): Promise<Harness> {
-  const base = await mkdtemp(join(tmpdir(), "aedot-forge-"));
+  const base = await mkdtemp(join(tmpdir(), "nova-forge-"));
   const registryRoot = join(base, "skills");
   const draftRoot = join(base, "skills-drafts");
   const registry = new SkillRegistry(registryRoot);
@@ -270,7 +270,7 @@ test("draftFromTranscript omits empty sections and caps lists", () => {
 });
 
 test("list on a missing root returns an empty array", async () => {
-  const base = await mkdtemp(join(tmpdir(), "aedot-forge-"));
+  const base = await mkdtemp(join(tmpdir(), "nova-forge-"));
   try {
     const forge = new SkillForge(join(base, "does-not-exist"), new SkillRegistry(join(base, "skills")));
     assert.deepEqual(await forge.list(), []);

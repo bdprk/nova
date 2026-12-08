@@ -81,7 +81,7 @@ export class MemoryVectorIndex {
       this.failure = undefined;
     } catch (error) {
       this.failure = error instanceof Error ? error.message : String(error);
-      console.warn(`[aedot] memory vector index unavailable: ${this.failure}`);
+      console.warn(`[nova] memory vector index unavailable: ${this.failure}`);
       this.db = undefined;
     }
   }
@@ -164,7 +164,7 @@ export class MemoryVectorIndex {
         });
       } catch (error) {
         this.failure = error instanceof Error ? error.message : String(error);
-        console.warn(`[aedot] could not persist memory vectors: ${this.failure}`);
+        console.warn(`[nova] could not persist memory vectors: ${this.failure}`);
         return;
       }
     }

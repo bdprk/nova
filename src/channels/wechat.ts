@@ -7,7 +7,7 @@ import { configString, errorMessage } from "./util.ts";
 
 const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
 const CHANNEL_VERSION = "1.0.0";
-const BOT_AGENT = "aedot/1.0.0";
+const BOT_AGENT = "nova/1.0.0";
 const ILINK_CLIENT_VERSION = String((1 << 16) | (0 << 8) | 0);
 const MESSAGE_TYPE_BOT = 2;
 const MESSAGE_ITEM_TEXT = 1;

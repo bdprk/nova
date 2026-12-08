@@ -1,23 +1,30 @@
-# aedot Architecture Decisions
+# nova Architecture Decisions
 
-This document explains why aedot is built the way it is. It is the design
+This document explains why nova is built the way it is. It is the design
 rationale behind the code, not an installation guide.
 
 ## Product boundary
 
-aedot is a single-user, local-first agent host. One process owns one SQLite
-database, one workspace, and one identity. The web client, the CLI, and every IM
-channel are clients of that host.
+nova is a local-first agent host that serves several accounts from one process.
+Each account is a shard: its own directory, its own SQLite database, its own
+workspace, its own skills, policy, MCP manifest and channel bindings. A
+`HostRegistry` keeps at most a handful of shards open and closes idle ones, so
+memory use stays flat as accounts accumulate.
 
 This boundary is deliberate:
 
 - The host can be restarted without losing a run, an approval, or a schedule.
-- There is no tenant column in the schema and no per-user ACL to get wrong.
-- A single SQLite file can be copied, backed up, and inspected by its owner.
-- IM channels stay simple: one channel maps to one conversation and one owner.
+- Isolation is structural. There is no shared table with a `user_id` column that
+  a forgotten `where` clause could expose, because there is no shared table.
+- A shard can be copied, backed up, moved or deleted on its own.
+- IM channels stay simple: a channel belongs to exactly one account.
 
-Multi-user accounts, billing, and smart-home control are out of scope. They
-would require a different persistence, authorization, and deployment model.
+Identity lives in a separate `data/auth.sqlite` that holds only accounts,
+sessions and an audit trail — never agent content. The full model, including the
+threat table and the acceptance tests, is in [`MULTIUSER.md`](MULTIUSER.md).
+
+Billing, shared workspaces between accounts, and smart-home control are out of
+scope.
 
 ## Runtime: pi-durable is the only orchestrator
 
@@ -25,15 +32,14 @@ All agent execution goes through `@earendil-works/pi-durable`. It provides the
 generation loop, conversation entries, durable tasks, sleeps, signals, tool
 parking, compaction, subagents, and a task graph.
 
-aedot does not add a second queue, a second session store, or a second agent
+nova does not add a second queue, a second session store, or a second agent
 framework. Adding one would create two sources of truth for a run and make
-recovery ambiguous. OpenDot uses `pi-coding-agent` as its primary runtime;
-aedot stays closer to the durable substrate because its distinctive value is
-recoverability, not breadth.
+recovery ambiguous. nova stays close to the durable substrate because its
+distinctive value is recoverability, not breadth.
 
 ## Memory: start with structured local memory, keep providers optional
 
-aedot's memory is a session-scoped `MemoryDoc` with structured items:
+nova's memory is a session-scoped `MemoryDoc` with structured items:
 
 - `kind`: fact, preference, person, project, decision, procedure, event
 - `scope`: global or conversation
@@ -43,7 +49,7 @@ aedot's memory is a session-scoped `MemoryDoc` with structured items:
 Why not make Mem0, MemOS, Graphiti, or another memory project the core?
 
 1. **Dependency and operations cost.** Mem0 and Graphiti are Python services;
-   Graphiti also needs a graph database. aedot is a Node process with one SQLite
+   Graphiti also needs a graph database. nova is a Node process with one SQLite
    file. A default that requires a second runtime is not local-first.
 2. **Privacy and ownership.** The canonical memory should be readable and
    exportable without a vendor SDK. A JSON document plus SQLite satisfies that;
@@ -55,9 +61,9 @@ Why not make Mem0, MemOS, Graphiti, or another memory project the core?
    mostly explicit facts, careful keyword ranking is competitive with semantic
    search and far easier to debug.
 
-OpenDot itself follows the same logic: its default is Workspace Memory v2, and
-Mem0 is an optional, default-off adapter. Reusing that architecture is not the
-same as reusing Mem0.
+The same logic applies to the retrieval layer: a vector index is useful, but it
+is derived state. It can be deleted and rebuilt from the committed memory
+document, so it never becomes a second source of truth.
 
 The upgrade is additive, not a replacement. Memory ranking now has three modes:
 
@@ -92,7 +98,7 @@ but the built-in store stays the default.
 
 ## Sandbox: one interface, three tiers of trust
 
-Command execution is a capability with a sharp trust boundary. aedot models it
+Command execution is a capability with a sharp trust boundary. nova models it
 as a `SandboxProvider`:
 
 - `none` (default): no command tool execution
@@ -103,7 +109,7 @@ as a `SandboxProvider`:
   else on the host is visible. This is the desktop path and is verified on
   Windows.
 - `opensandbox`: a container created on a remote OpenSandbox control plane. This
-  is the VPS path: the aedot process stays small and the untrusted command runs
+  is the VPS path: the nova process stays small and the untrusted command runs
   on a separate host.
 
 The `local` provider is explicitly not a VM or a container. It reduces accidental
@@ -117,7 +123,7 @@ Two invariants hold across all four modes:
    missing, control plane unreachable, bad credentials), `run()` throws. The
    agent never degrades to host execution on its own.
 2. **Deny by default.** The VM/container gets no network unless
-   `AEDOT_SANDBOX_NETWORK=allow`. Egress should be opened per task, not globally.
+   `NOVA_SANDBOX_NETWORK=allow`. Egress should be opened per task, not globally.
 
 The provider is created once per host and reused: `microsandbox` keeps one VM
 alive across commands (bounded by an idle timeout, not a wall-clock cap), and
@@ -173,12 +179,12 @@ the same commit as the goal document, so the chat transcript, the Flight
 Recorder, and the goal list can never disagree about when a goal started or
 changed status. The entry carries only a marker (`id`, `title`, `at`, and a
 status when the state changed); the authoritative record stays in
-`aedot.goals`.
+`nova.goals`.
 
 ## Flight Recorder: free because the substrate already commits
 
 Most agent products bolt on tracing as a second write path: the run happens,
-then an exporter ships spans somewhere else, and the two views drift. aedot does
+then an exporter ships spans somewhere else, and the two views drift. nova does
 not need that. pi-durable already commits every user message, assistant turn,
 tool call, and checkpoint as an entry with a monotonic id.
 
@@ -190,7 +196,7 @@ and a fork is a real branch of the same durable history rather than a copy of a
 log.
 
 That is why the feature is cheap here and expensive elsewhere: it is a
-projection of state aedot already owns, not a new subsystem.
+projection of state nova already owns, not a new subsystem.
 
 ## Policy: decide before acting, log after
 
@@ -230,27 +236,28 @@ answer "what did my agent do?" with a text editor.
 OpenTelemetry or Langfuse can be added as exporters. They are not required for
 the core to work, and the absence of an exporter never drops an event silently.
 
-## What was borrowed from OpenDot, and what was not
+## Scope: what nova is, and what it is not
 
-Borrowed as ideas:
+nova covers:
 
 - channels as first-class adapters with per-platform delivery rules
 - structured memory with revisions, provenance, and forget semantics
 - a capability manifest and a policy layer before tool execution
-- host versus isolated execution as a explicit choice
+- host versus isolated execution as an explicit choice
 - a desktop shell that is only a client of the server
 
-Not borrowed:
+nova leaves out, on purpose:
 
-- multi-user authentication, workspaces, ACLs, billing, team groups
+- team groups, ACL sharing, billing
 - smart-home providers
-- `pi-coding-agent` as a second runtime
-- the large React/Vite front end
+- a second agent runtime alongside the durable harness
+- a component framework and bundler for the UI
 - Docker as the only isolation story
 
-Copying OpenDot's source would import its product assumptions and its dependency
-weight. aedot's advantage is that every one of those assumptions is visible and
-reversible.
+The full reasoning, including the alternatives that were rejected, is in
+[`DESIGN.md`](DESIGN.md). The short version: every assumption nova carries is
+visible in `src/` and reversible, and nothing is inherited from a larger
+platform that would have to be removed first.
 
 ## Failure modes we design for
 

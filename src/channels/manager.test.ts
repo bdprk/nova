@@ -31,7 +31,7 @@ async function readOwners(dataDir: string): Promise<Record<string, string>> {
 }
 
 test("first senders are bound independently per channel", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "aedot-owners-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
   const manager = new ChannelManager({ dataDir, host });
   await manager.start();
 
@@ -48,7 +48,7 @@ test("first senders are bound independently per channel", async () => {
 });
 
 test("a configured owner wins and clearing it unbinds the channel", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "aedot-owners-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
   const manager = new ChannelManager({ dataDir, host });
   await manager.start();
   assert.equal(await owners(manager).resolveOwner("telegram", "first-sender"), "first-sender");
@@ -63,7 +63,7 @@ test("a configured owner wins and clearing it unbinds the channel", async () => 
 });
 
 test("the legacy global owner does not apply to any channel", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "aedot-owners-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
   await mkdir(join(dataDir, "channels"), { recursive: true });
   await writeFile(
     join(dataDir, "channels", "channels.json"),
@@ -83,7 +83,7 @@ test("the legacy global owner does not apply to any channel", async () => {
 });
 
 test("test send refuses a disabled channel before touching the adapter", async () => {
-  const dataDir = await mkdtemp(join(tmpdir(), "aedot-owners-"));
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
   const manager = new ChannelManager({ dataDir, host });
   await manager.start();
 
