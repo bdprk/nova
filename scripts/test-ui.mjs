@@ -453,6 +453,30 @@ try {
   check("no phone nav label overflows", narrow.overflowing, 0);
   check("the phone nav fits the drawer", narrow.navFits, true);
   check("the phone shows the conversation list", narrow.chatVisible, true);
+  // The model panel must offer presets: the common case is one key, and a
+  // hand-typed provider plus base URL is where a self-hoster gets it wrong.
+  await evaluate(cdp, "document.querySelector('#settingsBtn')?.click()");
+  const modelPresets = await evaluate(
+    cdp,
+    `(async () => {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (document.querySelector("#modelPreset")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const select = document.querySelector("#modelPreset");
+      if (!select) return { options: 0, filled: false };
+      select.value = "openai";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      return {
+        options: select.querySelectorAll("option").length,
+        filled:
+          document.querySelector("#modelProvider")?.value === "openai" &&
+          (document.querySelector("#modelBaseUrl")?.value || "").includes("api.openai.com"),
+      };
+    })()`,
+  );
+  check("the model panel offers provider presets", modelPresets.options, 7);
+  check("a preset fills the provider and base URL", modelPresets.filled, true);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 720, deviceScaleFactor: 1, mobile: false });
   await sleep(250);
 
