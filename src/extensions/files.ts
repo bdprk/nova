@@ -4,9 +4,9 @@ import { defineExtension, defineTool, section } from "@earendil-works/pi-durable
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { approvalGate } from "./approval.ts";
 import { resolveSafe } from "../workspace/paths.ts";
+import { searchWorkspace, type WorkspaceSearchResult } from "../workspace/search.ts";
 
 const MAX_WRITE_BYTES = 2 * 1024 * 1024;
-const MAX_SEARCH_FILE_BYTES = 512 * 1024;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".cache"]);
 
 function errorResult(text: string) {
@@ -210,58 +210,24 @@ export function createFilesExtension(workspaceDir: string) {
           max_results: opt(int({ minimum: 1, maximum: 100 , description: "Maximum matches (default 30)."})),
         }),
         execute: async (args) => {
-          let base: string;
+          let found: WorkspaceSearchResult;
           try {
-            base = await resolveSafe(workspaceDir, args.path ?? "", true);
+            found = await searchWorkspace(workspaceDir, args.query, {
+              dir: args.path,
+              maxResults: args.max_results ?? 30,
+            });
           } catch (error) {
             return errorResult(error instanceof Error ? error.message : String(error));
           }
-          const needle = args.query.toLowerCase();
-          const max = args.max_results ?? 30;
-          const results: string[] = [];
-          let scanned = 0;
-          const walk = async (dir: string): Promise<void> => {
-            if (results.length >= max || scanned > 2_000) return;
-            let entries;
-            try {
-              entries = await readdir(dir, { withFileTypes: true });
-            } catch {
-              return;
-            }
-            for (const entry of entries) {
-              if (results.length >= max) return;
-              if (SKIP_DIRS.has(entry.name)) continue;
-              const full = join(dir, entry.name);
-              if (entry.isDirectory()) {
-                await walk(full);
-                continue;
-              }
-              if (!entry.isFile()) continue;
-              const info = await stat(full).catch(() => undefined);
-              if (!info || info.size > MAX_SEARCH_FILE_BYTES) continue;
-              scanned++;
-              const text = await readFile(full, "utf8").catch(() => undefined);
-              if (text?.includes("\u0000")) continue;
-              if (!text) continue;
-              const lines = text.split(/\r?\n/);
-              for (let index = 0; index < lines.length && results.length < max; index++) {
-                const line = lines[index] ?? "";
-                if (line.toLowerCase().includes(needle)) {
-                  const snippet = line.length > 240 ? `${line.slice(0, 240)}...` : line;
-                  results.push(`${relative(workspaceDir, full)}:${index + 1}: ${snippet}`);
-                }
-              }
-            }
-          };
-          await walk(base);
+          const lines = found.matches.map((match) => `${match.path}:${match.line}: ${match.text}`);
           return {
             output: [
               {
                 type: "text",
-                text: results.length === 0 ? `No matches for "${args.query}".` : results.join("\n"),
+                text: lines.length === 0 ? `No matches for "${args.query}".` : lines.join("\n"),
               },
             ],
-            details: { matches: results.length, filesScanned: scanned },
+            details: { matches: lines.length, filesScanned: found.filesScanned, truncated: found.truncated },
           };
         },
       }),

@@ -492,6 +492,15 @@ async function handleApi(
     sendJson(res, 200, await host.listWorkspace(dir));
     return;
   }
+  if (path === "/api/workspace/search" && method === "GET") {
+    const query = url.searchParams.get("q") ?? "";
+    const dir = url.searchParams.get("path") ?? "";
+    if (query.trim().length === 0) throw new HttpError(400, "q is required");
+    const raw = Number(url.searchParams.get("limit") ?? "50");
+    const limit = Number.isFinite(raw) ? Math.min(Math.max(Math.trunc(raw), 1), 100) : 50;
+    sendJson(res, 200, await host.searchWorkspaceFiles(query, dir, limit));
+    return;
+  }
   if (path === "/api/workspace/file" && method === "GET") {
     const file = url.searchParams.get("path") ?? "";
     if (file.trim().length === 0) throw new HttpError(400, "path is required");

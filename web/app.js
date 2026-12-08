@@ -72,7 +72,16 @@
     usage: null,
     search: { query: "", hits: [], scanned: 0, busy: false },
     archivedOpen: false,
-    workspace: { path: "", entries: [], file: null, busy: false, loaded: false, editing: false, draft: "" },
+    workspace: {
+      path: "",
+      entries: [],
+      file: null,
+      busy: false,
+      loaded: false,
+      editing: false,
+      draft: "",
+      search: { query: "", matches: [], filesScanned: 0, truncated: false, busy: false },
+    },
     knownNotifications: new Set(),
     drawer: null,
     drawerTrigger: null,
@@ -1663,10 +1672,15 @@
     els.drawerBody.innerHTML = `
       <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看。换行保存的文本、笔记和代码都在这里。</div>
       <div class="ws-crumbs">${crumbs}</div>
+      <div class="ws-search">
+        <input id="wsSearchQuery" type="search" placeholder="在此目录中搜索文件内容" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
+        <button class="btn small" id="wsSearchRun">搜索</button>
+      </div>
       <div class="ws-actions">
         <input id="wsNewName" type="text" placeholder="新文件名，例如 notes/ideas.md" autocomplete="off" />
         <button class="btn small" id="wsNewFile">新建文件</button>
       </div>
+      ${renderWorkspaceSearch(ws.search)}
       <div class="ws-list">
         ${ws.busy ? '<div class="empty-note">正在读取…</div>' : ""}
         ${
@@ -1744,9 +1758,35 @@
     });
     $("#wsFileSave", els.drawerBody)?.addEventListener("click", () => void saveWorkspaceFile());
     $("#wsNewFile", els.drawerBody)?.addEventListener("click", () => void createWorkspaceFile());
+    $("#wsSearchRun", els.drawerBody)?.addEventListener("click", () => void runWorkspaceSearch());
+    $("#wsSearchQuery", els.drawerBody)?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") void runWorkspaceSearch();
+      if (event.key === "Escape") void clearWorkspaceSearch();
+    });
+    $$("[data-ws-match]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void openWorkspaceFile(button.getAttribute("data-ws-match") || ""));
+    });
     $("#wsNewName", els.drawerBody)?.addEventListener("keydown", (event) => {
       if (event.key === "Enter") void createWorkspaceFile();
     });
+  }
+
+  function renderWorkspaceSearch(search) {
+    if (!search || (search.query === "" && !search.busy)) return "";
+    const head = search.busy
+      ? '<div class="empty-note">正在搜索…</div>'
+      : search.matches.length === 0
+        ? '<div class="empty-note">没有匹配的内容。</div>'
+        : `<div class="ws-search-head">${search.matches.length} 处匹配 · 扫描 ${search.filesScanned} 个文件${search.truncated ? " · 已截断" : ""}</div>`;
+    const rows = search.matches
+      .map(
+        (match) => `<button class="ws-match" data-ws-match="${escapeHtml(match.path)}">
+          <span class="ws-match-path">${escapeHtml(match.path)}<span class="ws-match-line">:${match.line}</span></span>
+          <span class="ws-match-text">${escapeHtml(match.text.trim())}</span>
+        </button>`,
+      )
+      .join("");
+    return `<div class="ws-search-results">${head}${rows}</div>`;
   }
 
   async function openWorkspaceDir(path) {
@@ -1765,6 +1805,7 @@
         loaded: true,
         editing: false,
         draft: "",
+        search: { query: "", matches: [], filesScanned: 0, truncated: false, busy: false },
       };
     } catch (error) {
       state.workspace.busy = false;
@@ -1847,6 +1888,42 @@
     } catch (error) {
       toast("重命名失败", error.message, "error");
     }
+  }
+
+  async function runWorkspaceSearch() {
+    const input = $("#wsSearchQuery", els.drawerBody);
+    const query = input?.value.trim() || "";
+    if (!query) {
+      await clearWorkspaceSearch();
+      return;
+    }
+    const search = state.workspace.search;
+    search.query = query;
+    search.busy = true;
+    search.matches = [];
+    renderWorkspaceDrawer();
+    try {
+      const data = await api(
+        `/api/workspace/search?q=${encodeURIComponent(query)}&path=${encodeURIComponent(state.workspace.path)}`,
+      );
+      if (state.drawer !== "workspace") return;
+      state.workspace.search = {
+        query: data.query ?? query,
+        matches: data.matches || [],
+        filesScanned: data.filesScanned ?? 0,
+        truncated: Boolean(data.truncated),
+        busy: false,
+      };
+    } catch (error) {
+      state.workspace.search.busy = false;
+      toast("搜索失败", error.message, "error");
+    }
+    if (state.drawer === "workspace") renderWorkspaceDrawer();
+  }
+
+  async function clearWorkspaceSearch() {
+    state.workspace.search = { query: "", matches: [], filesScanned: 0, truncated: false, busy: false };
+    if (state.drawer === "workspace") renderWorkspaceDrawer();
   }
 
   async function deleteWorkspaceEntry(path, isDir) {

@@ -1714,6 +1714,74 @@ summary:focus-visible {
   margin-bottom: 16px;
 }
 
+.ws-search {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.ws-search input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.ws-search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 14px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--sunken);
+}
+
+.ws-search-head {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ws-match {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.ws-match:hover {
+  background: var(--surface);
+}
+
+.ws-match-path {
+  color: var(--accent, #2563eb);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.ws-match-line {
+  color: var(--muted-dim);
+  font-weight: 400;
+}
+
+.ws-match-text {
+  overflow: hidden;
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .ws-row {
   display: flex;
   align-items: center;
