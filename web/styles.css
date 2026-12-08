@@ -1804,6 +1804,7 @@ summary:focus-visible {
   align-items: center;
   gap: 10px;
   min-width: 0;
+  border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -1823,6 +1824,7 @@ summary:focus-visible {
 }
 
 .ws-row-btn {
+  border: 0;
   padding: 3px 7px;
   border-radius: 6px;
   background: transparent;
