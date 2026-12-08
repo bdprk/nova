@@ -1616,6 +1616,13 @@ summary:focus-visible {
   word-break: break-word;
 }
 
+.search-mark {
+  padding: 0 1px;
+  border-radius: 3px;
+  background: rgba(29, 78, 216, 0.14);
+  color: inherit;
+}
+
 .search-flash {
   animation: search-flash 1.6s var(--ease-standard);
 }

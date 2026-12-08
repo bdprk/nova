@@ -1569,12 +1569,23 @@
     const search = state.search;
     const conversationTitle = (id) =>
       state.conversations.find((conversation) => conversation.id === id)?.title || "未命名对话";
+    const highlight = (text) => {
+      const terms = (search.query.toLowerCase().match(/"[^"]+"|\S+/g) || [])
+        .map((term) => term.replace(/^"|"$/g, "").trim())
+        .filter(Boolean);
+      if (terms.length === 0) return escapeHtml(text);
+      const pattern = new RegExp(`(${terms.map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})`, "gi");
+      return String(text)
+        .split(pattern)
+        .map((part, index) => (index % 2 === 1 ? `<mark class="search-mark">${escapeHtml(part)}</mark>` : escapeHtml(part)))
+        .join("");
+    };
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="searchQuery">在所有对话里找一句话</label>
-        <input id="searchQuery" type="search" placeholder="例如：部署到 VPS" value="${escapeHtml(search.query)}" />
+        <input id="searchQuery" type="search" placeholder="例如：部署 VPS（空格分隔多个词）" value="${escapeHtml(search.query)}" />
       </div>
-      <div class="note">搜索你自己账号下的全部对话记录，只匹配你说过和 nova 回复过的内容，不碰工具输出。</div>
+      <div class="note">搜索你自己账号下的全部对话记录，只匹配你说过和 nova 回复过的内容，不碰工具输出。空格分隔的词需要同时出现，引号里的内容按整句匹配。</div>
       <div class="search-status" id="searchStatus"></div>
       <div id="searchResults"></div>`;
     const input = $("#searchQuery", els.drawerBody);
@@ -1598,7 +1609,7 @@
                   hit.kind === "user" ? "你" : "nova"
                 }</span><span class="search-hit-chat">${escapeHtml(
                   conversationTitle(hit.conversationId),
-                )}</span></span><span class="search-hit-text">${escapeHtml(hit.excerpt)}</span></button>`,
+                )}</span></span><span class="search-hit-text">${highlight(hit.excerpt)}</span></button>`,
               )
               .join("");
       $$("[data-search-conversation]", results).forEach((button) => {
@@ -3207,6 +3218,11 @@
     if (event.key === "Escape") {
       if (!els.drawer.hidden) closeDrawer();
       else closeSidebar();
+      return;
+    }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+      event.preventDefault();
+      openDrawer("search", $(`[data-drawer="search"]`));
     }
   });
   window.addEventListener("beforeunload", () => {

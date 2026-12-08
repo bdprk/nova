@@ -19,11 +19,11 @@ policy and channel bindings. The account model is specified in
 | Check | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 179 tests pass |
+| `npm test` | 183 tests pass |
 | `npm run demo` | 13 steps pass on a throwaway instance with no model key |
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
 | `node scripts/test-multiuser.mjs` | 73 checks pass, including per-shard databases and admin-only audit |
-| `node scripts/test-search.mjs` | 13 checks pass: a real model round-trip, then search finds the committed user and assistant messages and nothing from another account |
+| `node scripts/test-search.mjs` | 15 checks pass: a real model round-trip, then search finds the committed user and assistant messages, ANDs multiple words, and returns nothing from another account |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
