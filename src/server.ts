@@ -527,6 +527,20 @@ async function handleApi(
     sendJson(res, 200, { policy: host.policy.getConfig() });
     return;
   }
+  if (path === "/api/persona" && method === "GET") {
+    sendJson(res, 200, {
+      persona: host.persona,
+      // Instance defaults, so the UI can show what "empty" falls back to.
+      defaults: { displayName: config.displayName, instructions: config.persona ?? null },
+    });
+    return;
+  }
+  if (path === "/api/persona" && method === "PUT") {
+    const body = await readJson(req);
+    const saved = await host.updatePersona(body);
+    sendJson(res, 200, { persona: host.persona, saved });
+    return;
+  }
   if (path === "/api/policy" && method === "PUT") {
     const body = await readJson(req);
     const policy = objectField(body, "policy") ?? body;

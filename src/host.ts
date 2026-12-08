@@ -36,6 +36,7 @@ import { createFilesExtension } from "./extensions/files.ts";
 import { ApprovalDecision } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
 import { createPersonaExtension } from "./extensions/persona.ts";
+import { loadPersona, resolvePersona, savePersona, type PersonaProfile, type PersonaRef } from "./persona/store.ts";
 import { createWebExtension } from "./extensions/web.ts";
 import { RoutineExtension, RoutineTask, nextRunAt, validateSchedule, type RoutineInput } from "./extensions/routines.ts";
 import { assertModel, createAgentModelSetup, type AgentModelSetup } from "./models.ts";
@@ -140,6 +141,8 @@ export class AgentHost {
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
+  /** Live profile the persona extension reads; replaced in place on save. */
+  readonly persona: PersonaRef;
 
   private constructor(
     config: NovaConfig,
@@ -147,6 +150,7 @@ export class AgentHost {
     harness: Harness,
     root: Conversation,
     storagePath: string,
+    persona: PersonaRef,
     services: {
       skills: SkillRegistry;
       mcp: McpManager;
@@ -163,6 +167,7 @@ export class AgentHost {
     this.harness = harness;
     this.root = root;
     this.storagePath = storagePath;
+    this.persona = persona;
     this.skills = services.skills;
     this.mcp = services.mcp;
     this.policy = services.policy;
@@ -210,7 +215,9 @@ export class AgentHost {
     });
 
     const registry = createRegistry();
-    registry.install(createPersonaExtension(config));
+    const personaProfile = await loadPersona(config.dataDir);
+    const persona = resolvePersona(config, personaProfile);
+    registry.install(createPersonaExtension(persona));
     registry.install(createMemoryExtension(memorySearch));
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
@@ -280,7 +287,7 @@ export class AgentHost {
       },
     });
 
-    const host = new AgentHost(config, setup, harness, root, storagePath, {
+    const host = new AgentHost(config, setup, harness, root, storagePath, persona, {
       skills,
       mcp,
       policy,
@@ -1228,5 +1235,25 @@ export class AgentHost {
       // If we cannot tell, assume it is busy and leave it alone.
       return true;
     }
+  }
+
+  /** The profile as stored, for the settings drawer. */
+  async personaProfile(): Promise<PersonaProfile | undefined> {
+    return loadPersona(this.config.dataDir);
+  }
+
+  /**
+   * Saves the profile and applies it to the next run.
+   *
+   * The persona section reads `this.persona` on every render, so replacing its
+   * fields in place is enough: no shard reopen, no interrupted turn.
+   */
+  async updatePersona(body: Record<string, unknown>): Promise<PersonaProfile> {
+    const saved = await savePersona(this.config.dataDir, body);
+    const resolved = resolvePersona(this.config, saved);
+    this.persona.displayName = resolved.displayName;
+    this.persona.instructions = resolved.instructions;
+    this.events.log("persona.updated", { displayName: resolved.displayName ?? null });
+    return saved;
   }
 }

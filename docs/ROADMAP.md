@@ -34,7 +34,7 @@ Non-goals for v1.0:
 | Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
 | UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
-| Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage |
+| Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage, per-account persona and name |
 
 ## Milestones
 
@@ -124,7 +124,10 @@ runner is never silently used as a fallback.
   stored in `auth.sqlite` so it survives a restart. `/api/bootstrap` answers
   `503 model_not_configured` until that happens, so the browser shows a setup
   card instead of an empty workspace.
-- Remaining onboarding: persona and one channel.
+- **Done**: per-account persona. Each account names its agent and writes its
+  own standing instructions in the settings drawer; the values live in the
+  shard's `persona.json` and apply on the next message.
+- Remaining onboarding: one channel, chosen during setup.
 - **Done**: installable PWA (manifest plus app-shell service worker; API and
   SSE responses are never cached).
 - Desktop build with the new drawers.

@@ -2438,6 +2438,7 @@
       </div>
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
+      <div id="personaPanel"></div>
       <div class="section-title">当前对话</div>
       <div class="field">
         <label for="drawerModel">模型</label>
@@ -2527,6 +2528,56 @@
     $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => void loadAdminPanel());
     if (user?.role === "admin") void loadAdminPanel();
     if (user?.role === "admin") void loadModelPanel();
+    void loadPersonaPanel();
+  }
+
+  async function loadPersonaPanel() {
+    const panel = $("#personaPanel", els.drawerBody);
+    if (!panel) return;
+    let data;
+    try {
+      data = await api("/api/persona");
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取人设失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const persona = data.persona || {};
+    const defaults = data.defaults || {};
+    panel.innerHTML = `
+      <div class="section-title">我的人设</div>
+      <div class="field">
+        <label for="personaName">它怎么称呼你</label>
+        <input id="personaName" maxlength="48" placeholder="${escapeHtml(defaults.displayName || "there")}"
+          value="${escapeHtml(persona.displayName || "")}" />
+      </div>
+      <div class="field">
+        <label for="personaInstructions">长期要求</label>
+        <textarea id="personaInstructions" rows="5" maxlength="4000"
+          placeholder="例如：回答简洁；先给结论；代码用 TypeScript。">${escapeHtml(persona.instructions || "")}</textarea>
+      </div>
+      <div class="field-row">
+        <button class="btn" id="personaSave">保存人设</button>
+      </div>
+      <div class="empty-note">只影响你自己的账号，下一条消息就会生效。</div>`;
+
+    $("#personaSave", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const saved = await api("/api/persona", {
+          method: "PUT",
+          body: JSON.stringify({
+            displayName: $("#personaName", panel).value.trim(),
+            instructions: $("#personaInstructions", panel).value.trim(),
+          }),
+        });
+        toast("人设已保存", saved.persona?.displayName ? `它现在叫你 ${saved.persona.displayName}` : "已恢复默认称呼");
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
   }
 
   async function loadModelPanel() {
