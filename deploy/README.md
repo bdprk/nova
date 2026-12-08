@@ -140,11 +140,21 @@ The remote installer:
 - unpacks the checkout into `~/nova` (it replaces that directory, nothing else);
 - installs Node 24 into `~/.local/node24`, leaving the system Node alone;
 - runs `npm ci --omit=dev` in `~/nova`;
+- stands up a loopback-only OpenSandbox control plane as a second user unit
+  (`opensandbox.service`), pulls the sandbox images, and points nova at it, so
+  command execution is real rather than disabled; set `SANDBOX_MODE=none` to
+  skip it;
 - creates `~/nova-data`, `~/nova-workspace`, and `~/.config/nova/nova.env`
   (0600) once, without overwriting an existing env file;
 - writes `~/.config/systemd/user/nova.service`, enables it, and turns on
   lingering so it survives logout and reboot;
 - binds `NOVA_HOST=127.0.0.1` on `NOVA_PORT`, then checks `/api/health`.
+
+The sandbox needs Docker and `uv`, and only works if the user can talk to the
+Docker socket. Without them the installer prints a notice and leaves execution
+disabled instead of failing the whole deploy. `deploy/install-opensandbox.sh`
+can be re-run on its own; it writes `~/sandbox.toml` once (loopback host, its
+own port, the workspace as the single allowed mount) and keeps it afterwards.
 
 Because the listener is loopback-only, reach it through a tunnel:
 
@@ -170,7 +180,17 @@ Operate it with:
 
 ```bash
 systemctl --user status nova
+systemctl --user status opensandbox
 journalctl --user -u nova -f        # also ~/.local/log/nova.log
+journalctl --user -u opensandbox -f
+```
+
+Verify the sandbox path on the server:
+
+```bash
+cd ~/nova
+set -a; . ~/.config/nova/nova.env; set +a
+NOVA_SANDBOX_WORKSPACE=~/nova-workspace node --import tsx scripts/test-sandbox.mjs
 ```
 
 Updates reuse the same command; `~/nova-data`, `~/nova-workspace`, and the env
