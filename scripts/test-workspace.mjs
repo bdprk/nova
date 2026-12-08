@@ -188,6 +188,59 @@ try {
   const alicePlan = await call(alice, "/api/workspace/file?path=notes/plan.md");
   check("alice's file is unchanged", alicePlan.body?.text, "# Plan\nship it\n");
 
+  const renamed = await call(alice, "/api/workspace/move", {
+    method: "POST",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ from: "notes/todo.md", to: "notes/done.md" }),
+  });
+  check("alice renames a file", renamed.status, 200);
+  check("the rename reports the new path", renamed.body?.to, "notes/done.md");
+  const oldPath = await call(alice, "/api/workspace/file?path=notes/todo.md");
+  check("the old path is gone", oldPath.status, 404);
+  const newPath = await call(alice, "/api/workspace/file?path=notes/done.md");
+  check("the new path keeps the content", newPath.body?.text, "done\n");
+
+  const renameClash = await call(alice, "/api/workspace/move", {
+    method: "POST",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ from: "notes/done.md", to: "notes/plan.md" }),
+  });
+  check("a rename cannot overwrite a file", renameClash.status, 400);
+
+  const bobRename = await call(bob, "/api/workspace/move", {
+    method: "POST",
+    csrf: bobReg.body?.csrf,
+    body: JSON.stringify({ from: "notes/done.md", to: "stolen.md" }),
+  });
+  check("bob cannot rename alice's file", bobRename.status, 404);
+
+  const notEmpty = await call(alice, "/api/workspace/file?path=notes&recursive=false", {
+    method: "DELETE",
+    csrf: aliceCsrf,
+  });
+  check("a populated folder is not deleted implicitly", notEmpty.status, 400);
+
+  const deleted = await call(alice, "/api/workspace/file?path=notes/done.md", {
+    method: "DELETE",
+    csrf: aliceCsrf,
+  });
+  check("alice deletes a file", deleted.status, 200);
+  check("the deleted file is gone", (await call(alice, "/api/workspace/file?path=notes/done.md")).status, 404);
+
+  const noDeleteCsrf = await call(alice, "/api/workspace/file?path=notes/plan.md", { method: "DELETE" });
+  check("a delete without CSRF is refused", noDeleteCsrf.status, 403);
+
+  const bobDelete = await call(bob, "/api/workspace/file?path=notes/plan.md", {
+    method: "DELETE",
+    csrf: bobReg.body?.csrf,
+  });
+  check("bob deletes only his own copy", bobDelete.status, 200);
+  check(
+    "alice's file survives bob's delete",
+    (await call(alice, "/api/workspace/file?path=notes/plan.md")).body?.text,
+    "# Plan\nship it\n",
+  );
+
   // Archiving must be reversible: the PATCH route already supported
   // `archived: false`, but the sidebar had no way back.
   const chat = await call(alice, "/api/conversations", {

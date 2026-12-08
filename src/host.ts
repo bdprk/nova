@@ -69,7 +69,14 @@ import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
 import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
 import { rankTranscriptHits, type TranscriptHit } from "./search/transcript.ts";
-import { listDirectory, resolveSafe, WorkspacePathError, type WorkspaceEntry } from "./workspace/paths.ts";
+import {
+  listDirectory,
+  moveEntry,
+  removeEntry,
+  resolveSafe,
+  WorkspacePathError,
+  type WorkspaceEntry,
+} from "./workspace/paths.ts";
 import { HttpError } from "./http.ts";
 
 import { NotFoundError } from "./errors.ts";
@@ -607,6 +614,16 @@ export class AgentHost {
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, text, "utf8");
     return { path: clean, bytes, created: existing === undefined };
+  }
+
+  /** Rename or move an entry the user picked in the workspace drawer. */
+  async renameWorkspaceEntry(from: string, to: string): Promise<{ from: string; to: string }> {
+    return moveEntry(this.config.workspaceDir, from, to);
+  }
+
+  /** Delete an entry. Folders must be empty unless `recursive` is set. */
+  async deleteWorkspaceEntry(rawPath: string, recursive: boolean): Promise<{ path: string; type: "file" | "dir" }> {
+    return removeEntry(this.config.workspaceDir, rawPath, recursive);
   }
 
   async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {

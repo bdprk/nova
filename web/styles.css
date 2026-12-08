@@ -1730,6 +1730,54 @@ summary:focus-visible {
   background: var(--sunken);
 }
 
+.ws-row-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.ws-row-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.ws-row:hover .ws-row-actions,
+.ws-row:focus-within .ws-row-actions {
+  opacity: 1;
+}
+
+.ws-row-btn {
+  padding: 3px 7px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.ws-row-btn:hover {
+  background: var(--surface);
+  color: var(--ink);
+}
+
+.ws-row-btn.danger:hover {
+  background: rgba(185, 28, 28, 0.1);
+  color: var(--danger);
+}
+
+@media (hover: none) {
+  .ws-row-actions {
+    opacity: 1;
+  }
+}
+
 .ws-icon {
   font-size: 13px;
 }

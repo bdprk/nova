@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { listDirectory, resolveSafe } from "./paths.ts";
+import { listDirectory, moveEntry, removeEntry, resolveSafe } from "./paths.ts";
 
 async function workspace(): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), "nova-ws-"));
@@ -70,6 +70,32 @@ test("listing skips build and dependency folders", async () => {
     await writeFile(join(root, "node_modules", "x.js"), "x");
     const rows = await listDirectory(root, "");
     assert.equal(rows.some((row) => row.name === "node_modules"), false);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a file can be renamed, but never over an existing path", async () => {
+  const root = await workspace();
+  try {
+    await moveEntry(root, "readme.md", "notes/renamed.md");
+    const rows = await listDirectory(root, "notes");
+    assert.deepEqual(rows.map((row) => row.name), ["a.md", "renamed.md"]);
+    await assert.rejects(() => moveEntry(root, "notes/a.md", "notes/renamed.md"), /already exists/);
+    await assert.rejects(() => moveEntry(root, "../escape.md", "x.md"), /escapes the workspace/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a populated folder needs an explicit recursive delete", async () => {
+  const root = await workspace();
+  try {
+    await assert.rejects(() => removeEntry(root, "notes", false), /not empty/);
+    const removed = await removeEntry(root, "notes", true);
+    assert.deepEqual(removed, { path: "notes", type: "dir" });
+    assert.deepEqual((await listDirectory(root, "")).map((row) => row.name), ["readme.md"]);
+    await assert.rejects(() => removeEntry(root, "", true), /required/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
