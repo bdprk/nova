@@ -36,8 +36,15 @@ Legacy top-level `ownerId` values from nova 1.x are ignored.
 - Replies are split at paragraph, line, and word boundaries. Multi-part replies
   are prefixed with `(1/3)`, `(2/3)`, and so on.
 - Inbound messages are deduplicated for 30 minutes by channel and message id.
-- The agent receives plain text. Attachments are not part of v1.0 channel
-  handling; media messages may be ignored or reduced to their caption.
+- Inbound files are saved under `workspace/inbox/<channel>/<message id>/` and
+  listed in the prompt, so the agent can open them with its normal file tools.
+  Files the agent writes to `workspace/outbox/` are delivered back to the chat
+  and then moved to `outbox/sent/`. Both directions are capped at 20 MB and five
+  files per message.
+- Attachment support by channel: Telegram, Discord, Feishu, DingTalk, QQ, and
+  WhatsApp handle files in both directions. WeChat (iLink) is text-only because
+  its media upload contract is not publicly documented; a media message is
+  reduced to its caption instead of being guessed at.
 - A channel is bound to one conversation, so all of its messages share context.
   The web client and the IM channel do not share a transcript, but they do share
   long-term memory.
@@ -49,6 +56,10 @@ subscribe to `im.message.receive_v1`. Use the app id and app secret. nova uses
 the WebSocket long-connection mode, so no public callback URL is required.
 
 Fields: `appId`, `appSecret`, optional `verificationToken`, optional `encryptKey`.
+
+Images, audio, video, and documents are downloaded through `messageResource`
+and uploaded back through the IM image and file endpoints. Images over 10 MB are
+sent as files, which is the platform's own limit.
 
 ## Telegram
 
@@ -87,6 +98,10 @@ window does not lose the ability to answer. After the window expires the send
 fails with an explicit error instead of a silent drop.
 
 Fields: `appId`, `clientSecret`, optional `sandbox`.
+
+Media messages carry a download code that nova exchanges for a short-lived URL.
+Outbound files are uploaded to DingTalk media storage and then sent as a picture
+or file robot message.
 
 ## WeChat (Tencent iLink)
 
