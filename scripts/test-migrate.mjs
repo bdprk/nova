@@ -49,10 +49,16 @@ try {
   const legacy = join(dataDir, "aedot.sqlite");
   const writer = new DatabaseSync(legacy);
   writer.exec("pragma journal_mode = wal");
-  writer.exec("create table documents (id text primary key, kind text not null, content text not null)");
+  writer.exec(
+    "create table documents (id text primary key, kind text not null, record text not null)",
+  );
   writer.exec("create table document_revisions (document_id text, seq integer, content text)");
-  writer.exec("insert into documents values ('m1', 'aedot.memory', '{\"text\":\"keep me\"}')");
-  writer.exec("insert into documents values ('c1', 'aedot.chats', '{}')");
+  writer.exec(
+    "insert into documents values ('m1', 'aedot.memory', '{\"id\":1,\"kind\":\"aedot.memory\",\"text\":\"keep me\"}')",
+  );
+  writer.exec(
+    "insert into documents values ('c1', 'aedot.chats', '{\"id\":2,\"kind\":\"aedot.chats\"}')",
+  );
   writer.exec("insert into document_revisions values ('m1', 1, '{\"kind\":\"aedot.memory\",\"text\":\"keep me\"}')");
 
   // Copy while the connection is open, so the rows are still in -wal.
@@ -93,11 +99,16 @@ try {
     ? openDb.prepare("select kind from documents order by id").all().map((row) => row.kind)
     : [];
   const revisionRow = hasDocuments ? openDb.prepare("select content from document_revisions").get() : null;
+  const recordRows = hasDocuments
+    ? openDb.prepare("select record from documents order by id").all().map((row) => JSON.parse(row.record))
+    : [];
   openDb.close();
   openDb = undefined;
   check("WAL rows survived the rename", kinds, ["nova.chats", "nova.memory"]);
   check("revision row survived", Boolean(revisionRow), true);
   check("revision content rewritten", revisionRow ? JSON.parse(revisionRow.content).kind : null, "nova.memory");
+  check("document records rewritten", recordRows.map((row) => row.kind), ["nova.chats", "nova.memory"]);
+  check("record payload preserved", recordRows[1]?.text, "keep me");
 
   // 2. The desktop copy puts a pre-rename install under nova/ and leaves it alone.
   const local = join(workspace, "local");
