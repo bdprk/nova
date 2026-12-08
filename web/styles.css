@@ -2000,6 +2000,19 @@ summary:focus-visible {
   border-bottom: 1px solid var(--line);
 }
 
+.admin-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+}
+
+.admin-meta {
+  flex-basis: 100%;
+  color: var(--muted-dim);
+  font-size: 12px;
+}
+
 .admin-user > span:last-child {
   overflow: visible;
   white-space: normal;
