@@ -187,6 +187,37 @@ try {
   check("bob's write lands in his own shard", bobOverwrite.status, 200);
   const alicePlan = await call(alice, "/api/workspace/file?path=notes/plan.md");
   check("alice's file is unchanged", alicePlan.body?.text, "# Plan\nship it\n");
+
+  // Archiving must be reversible: the PATCH route already supported
+  // `archived: false`, but the sidebar had no way back.
+  const chat = await call(alice, "/api/conversations", {
+    method: "POST",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ title: "Archive me" }),
+  });
+  const chatId = chat.body?.conversation?.id;
+  await call(alice, `/api/conversations/${chatId}`, {
+    method: "PATCH",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ archived: true }),
+  });
+  const afterArchive = await call(alice, "/api/conversations");
+  check(
+    "an archived chat leaves the active list",
+    afterArchive.body.conversations.filter((item) => !item.archived).some((item) => item.id === chatId),
+    false,
+  );
+  await call(alice, `/api/conversations/${chatId}`, {
+    method: "PATCH",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ archived: false }),
+  });
+  const afterRestore = await call(alice, "/api/conversations");
+  check(
+    "a restored chat comes back",
+    afterRestore.body.conversations.filter((item) => !item.archived).some((item) => item.id === chatId),
+    true,
+  );
 } catch (error) {
   console.error("Workspace test failed:", error.message);
   console.error(log.slice(-2000));

@@ -307,6 +307,66 @@ summary:focus-visible {
   scrollbar-width: thin;
 }
 
+.archived-list {
+  flex: 0 0 auto;
+  max-height: 30vh;
+  padding-bottom: 8px;
+}
+
+.archived-toggle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0 -4px 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted-dim);
+  font-size: 11px;
+}
+
+.archived-toggle:hover {
+  background: var(--sunken);
+  color: var(--muted);
+}
+
+.archived-toggle .icon {
+  width: 12px;
+  height: 12px;
+  transition: transform 140ms var(--ease-standard);
+}
+
+.archived-toggle.open .icon {
+  transform: rotate(180deg);
+}
+
+.chat-item.archived {
+  padding-right: 8px;
+  opacity: 0.75;
+}
+
+.chat-item.archived .chat-title {
+  color: var(--muted-dim);
+}
+
+.chat-restore {
+  flex: 0 0 auto;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.chat-restore:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
 .chat-item {
   position: relative;
   cursor: pointer;
