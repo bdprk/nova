@@ -72,6 +72,21 @@ try {
   if (!health) throw new Error(`no boot\n${log}`);
   console.log("health:", JSON.stringify(health));
 
+  const manifest = await fetch(`${base}/manifest.webmanifest`);
+  const manifestType = manifest.headers.get("content-type") ?? "";
+  const manifestBody = await manifest.json();
+  console.log("manifest:", manifest.status, manifestType, manifestBody.short_name);
+  if (manifest.status !== 200 || !manifestType.includes("application/manifest+json")) {
+    throw new Error("manifest is not served as application/manifest+json");
+  }
+
+  const worker = await fetch(`${base}/sw.js`);
+  console.log("service worker:", worker.status, worker.headers.get("content-type"));
+  if (worker.status !== 200) throw new Error("service worker is not served");
+
+  const index = await (await fetch(`${base}/`)).text();
+  if (!index.includes('rel="manifest"')) throw new Error("index.html does not link the manifest");
+
   const anonymous = await call("/api/bootstrap");
   console.log("anonymous bootstrap:", anonymous.status);
   if (anonymous.status !== 401) throw new Error("bootstrap should require a session");

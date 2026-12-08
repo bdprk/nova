@@ -86,6 +86,8 @@ not mockups.
 
 The browser client is plain HTML, CSS, and JavaScript with no build step. It uses a neutral light canvas, one functional accent, Geist (bundled under the SIL Open Font License), and secondary actions that stay hidden until hover or focus. Conversation switches and drawers use the View Transitions API when the tab is visible and slowly degrade to a CSS transition otherwise; `prefers-reduced-motion` removes movement.
 
+It is installable as a PWA over HTTPS: `/manifest.webmanifest` and `/sw.js` cache only the app shell, never `/api/` responses or the SSE streams.
+
 ## Requirements
 
 - Node.js 24 or newer (uses the built-in `node:sqlite`).
@@ -282,9 +284,10 @@ nova also ships a Magpie agent plugin under [`integrations/magpie-agent`](integr
 A Debian 12 VPS deployment (systemd + nginx + Let's Encrypt, with basic auth and
 SSE-safe proxying) lives under `deploy/`: `install-server.sh` installs Node 24,
 creates the service account, writes the unit, issues the certificate and
-installs the reverse proxy. `backup.sh` takes a consistent SQLite copy plus a
-workspace archive. Set `DOMAIN` and `EMAIL` when running the installer; nothing
-in the repository hard-codes a hostname.
+installs the reverse proxy. `backup.sh` snapshots `auth.sqlite` and then takes a
+consistent `VACUUM INTO` copy of every account shard plus its workspace. Set
+`DOMAIN` and `EMAIL` when running the installer; nothing in the repository
+hard-codes a hostname.
 
 The model path used during development is a reverse SSH tunnel from the Windows
 host to the VPS loopback, so the PC's model catalog is used without exposing the

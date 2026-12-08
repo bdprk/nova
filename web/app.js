@@ -2654,6 +2654,13 @@
   });
 
   resizeInput();
+  if ("serviceWorker" in navigator && window.isSecureContext) {
+    window.addEventListener("load", () => {
+      void navigator.serviceWorker.register("/sw.js").catch(() => {
+        // Installability is optional; the app works without it.
+      });
+    });
+  }
   void (async () => {
     if (await ensureSession()) await bootstrap();
   })();
