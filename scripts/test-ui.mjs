@@ -1,0 +1,265 @@
+/**
+ * Browser smoke test.
+ *
+ * Boots a throwaway server, drives real headless Chrome over the DevTools
+ * protocol, and fails on any uncaught page error. It then opens the search and
+ * workspace drawers and asserts their controls rendered, which catches the
+ * class of bug that `node --check` cannot: a renamed element id, a null
+ * dereference during bootstrap, or a drawer that throws on open.
+ *
+ * Chrome is skipped (exit 0 with a notice) when it is not installed, so the
+ * suite still runs on a machine without a browser.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import WebSocket from "ws";
+
+const CHROME_CANDIDATES = [
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  "/usr/bin/google-chrome",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+];
+
+const chrome = CHROME_CANDIDATES.find((path) => existsSync(path));
+if (!chrome) {
+  console.log("SKIP  Chrome is not installed; browser smoke test not run.");
+  process.exit(0);
+}
+
+const root = process.cwd();
+const dataDir = mkdtempSync(join(tmpdir(), "nova-ui-"));
+const piDir = mkdtempSync(join(tmpdir(), "nova-ui-pi-"));
+const profileDir = mkdtempSync(join(tmpdir(), "nova-ui-chrome-"));
+const port = 4700 + Math.floor(Math.random() * 90);
+const debugPort = port + 200;
+const base = `http://127.0.0.1:${port}`;
+const password = "{{SECRET_ui9x4t7b}}";
+
+const server = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
+  cwd: root,
+  env: {
+    ...process.env,
+    NOVA_PORT: String(port),
+    NOVA_DATA_DIR: dataDir,
+    NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_SANDBOX: "none",
+    NOVA_MEMORY_VECTORS: "off",
+    NOVA_PROVIDER: "openai",
+    NOVA_MODEL: "test-model",
+    NOVA_API_KEY: "test-key",
+    PI_AGENT_DIR: piDir,
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let serverLog = "";
+server.stdout.on("data", (chunk) => (serverLog += chunk));
+server.stderr.on("data", (chunk) => (serverLog += chunk));
+
+const browser = spawn(
+  chrome,
+  [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    `--user-data-dir=${profileDir}`,
+    `--remote-debugging-port=${debugPort}`,
+    "about:blank",
+  ],
+  { stdio: "ignore" },
+);
+
+const results = [];
+function check(name, actual, expected) {
+  const ok = actual === expected;
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${JSON.stringify(actual)} vs ${JSON.stringify(expected)})`);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, label, attempts = 160) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const value = await fn().catch(() => undefined);
+    if (value) return value;
+    await sleep(150);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+/** Minimal CDP client: one socket, monotonic ids, promise per call. */
+async function connect() {
+  const target = await waitFor(async () => {
+    const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+    return list.find((entry) => entry.type === "page" && entry.webSocketDebuggerUrl);
+  }, "the Chrome page target");
+  const socket = new WebSocket(target.webSocketDebuggerUrl, { perMessageDeflate: false });
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  let nextId = 1;
+  const pending = new Map();
+  const events = [];
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.id && pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
+      return;
+    }
+    if (message.method) events.push(message);
+  });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  return { send, events, close: () => socket.close() };
+}
+
+async function evaluate(cdp, expression) {
+  const result = await cdp.send("Runtime.evaluate", {
+    expression,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  if (result.exceptionDetails) {
+    throw new Error(result.exceptionDetails.exception?.description || "evaluation failed");
+  }
+  return result.result?.value;
+}
+
+let cdp;
+try {
+  await waitFor(async () => (await fetch(`${base}/api/health`)).ok, "the server");
+  cdp = await connect();
+  await cdp.send("Runtime.enable");
+  await cdp.send("Log.enable");
+  await cdp.send("Page.enable");
+
+  await cdp.send("Page.navigate", { url: base });
+  await waitFor(() => evaluate(cdp, "document.readyState === 'complete'"), "the first paint");
+
+  const registered = await evaluate(
+    cdp,
+    `fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ username: "uiuser", password: ${JSON.stringify(password)} }),
+    }).then(async (response) => ({ status: response.status, body: await response.json() }))`,
+  );
+  check("the UI can register an account", registered.status, 201);
+
+  const csrf = registered.body?.csrf;
+  const configured = await evaluate(
+    cdp,
+    `fetch("/api/admin/model", {
+      method: "PUT",
+      headers: { "content-type": "application/json", "x-nova-csrf": ${JSON.stringify(csrf)} },
+      credentials: "same-origin",
+      body: JSON.stringify({ provider: "openai", model: "test-model", apiKey: "test-key" }),
+    }).then(async (response) => ({ status: response.status, body: (await response.text()).slice(0, 300) }))`,
+  );
+  check("the model can be configured", configured.status, 200);
+
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor(() => evaluate(cdp, "document.querySelectorAll('#nav .nav-item').length >= 9"), "the sidebar");
+
+  check("the brand is nova", await evaluate(cdp, "document.querySelector('.brand h1')?.textContent"), "nova");
+  check(
+    "every drawer has a nav entry",
+    await evaluate(cdp, "document.querySelectorAll('#nav .nav-item').length"),
+    9,
+  );
+
+  const openedSearch = await evaluate(
+    cdp,
+    `(() => {
+      document.querySelector('[data-drawer="search"]').click();
+      return Boolean(document.querySelector("#searchQuery"));
+    })()`,
+  );
+  check("the search drawer opens", openedSearch, true);
+  await evaluate(cdp, "document.querySelector('#drawerClose')?.click()");
+
+  const openedWorkspace = await evaluate(
+    cdp,
+    `(() => {
+      document.querySelector('[data-drawer="workspace"]').click();
+      return Boolean(document.querySelector("#wsNewName"));
+    })()`,
+  );
+  check("the workspace drawer opens", openedWorkspace, true);
+
+  const wrote = await evaluate(
+    cdp,
+    `(async () => {
+      const input = document.querySelector("#wsNewName");
+      input.value = "smoke.md";
+      document.querySelector("#wsNewFile").click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const area = document.querySelector("#wsFileText");
+      if (!area) return "no editor";
+      area.value = "# from the browser\\n";
+      document.querySelector("#wsFileSave").click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return document.querySelector(".ws-row")?.textContent?.includes("smoke.md") ? "saved" : "missing";
+    })()`,
+  );
+  check("a file can be created and saved in the drawer", wrote, "saved");
+
+  const pageErrors = cdp.events.filter(
+    (event) =>
+      event.method === "Runtime.exceptionThrown" ||
+      (event.method === "Log.entryAdded" &&
+        event.params?.entry?.level === "error" &&
+        // Signed-out pages probe /api/auth/me and get a 401 by design.
+        !(event.params.entry.source === "network" && event.params.entry.url?.endsWith("/api/auth/me"))),
+  );
+  check("no uncaught page errors", pageErrors.length, 0);
+  for (const error of pageErrors) {
+    console.log("  page error:", JSON.stringify(error.params).slice(0, 400));
+  }
+} catch (error) {
+  console.error("UI test failed:", error.message);
+  if (cdp) {
+    const diagnosis = await evaluate(
+      cdp,
+      `(async () => ({
+        url: location.href,
+        text: (document.body?.innerText || "").slice(0, 600),
+        bootstrap: await fetch("/api/bootstrap").then(async (response) => ({
+          status: response.status,
+          body: (await response.text()).slice(0, 400),
+        })).catch((error) => ({ status: 0, body: String(error) })),
+      }))()`,
+    ).catch((failure) => ({ error: String(failure) }));
+    console.error("page state:", JSON.stringify(diagnosis).slice(0, 1200));
+  }
+  console.error(serverLog.slice(-1500));
+  process.exitCode = 1;
+} finally {
+  cdp?.close();
+  browser.kill();
+  server.kill();
+  await sleep(700);
+  for (const dir of [dataDir, piDir, profileDir]) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  const failed = results.filter((result) => !result.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  if (failed.length > 0) {
+    console.log(`failed: ${failed.map((result) => result.name).join(", ")}`);
+    process.exitCode = 1;
+  }
+}

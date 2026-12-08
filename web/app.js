@@ -152,6 +152,12 @@
     return Boolean(document.startViewTransition) && document.visibilityState === "visible" && !prefersReducedMotion();
   }
 
+  // A drawer transition owns the single `drawer-origin` name. Starting a second
+  // one while the first is still running puts that name on two elements at once,
+  // which Chrome rejects. Track the owner so later opens/closes fall back to the
+  // CSS animation instead of racing.
+  let drawerTransitionActive = false;
+
   function withViewTransition(update, kind) {
     if (!canUseViewTransition()) {
       update();
@@ -1491,14 +1497,21 @@
         els.overlay.classList.remove("overlay-enter");
       }, 320);
     };
-    if (!canUseViewTransition() || !trigger) {
+    if (!canUseViewTransition() || !trigger || drawerTransitionActive) {
       fallback();
       return;
     }
+    drawerTransitionActive = true;
     const root = document.documentElement;
     root.classList.add("vt-drawer");
     trigger.style.viewTransitionName = "drawer-origin";
     let applied = false;
+    const cleanup = () => {
+      drawerTransitionActive = false;
+      trigger.style.viewTransitionName = "";
+      els.drawer.style.viewTransitionName = "";
+      root.classList.remove("vt-drawer");
+    };
     const update = () => {
       if (applied) return;
       applied = true;
@@ -1510,19 +1523,13 @@
       const transition = document.startViewTransition(update);
       transition.ready.catch(() => {
         if (!applied) {
-          els.drawer.style.viewTransitionName = "";
-          root.classList.remove("vt-drawer");
+          cleanup();
           fallback();
         }
       });
-      transition.finished.catch(() => {
-        if (!applied) fallback();
-        els.drawer.style.viewTransitionName = "";
-        root.classList.remove("vt-drawer");
-      });
+      transition.finished.then(cleanup, cleanup);
     } catch {
-      root.classList.remove("vt-drawer");
-      trigger.style.viewTransitionName = "";
+      cleanup();
       fallback();
     }
   }
@@ -1538,15 +1545,22 @@
       $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
       moveNavPill(null);
     };
-    if (!canUseViewTransition() || !trigger) {
+    if (!canUseViewTransition() || !trigger || drawerTransitionActive) {
       apply();
       trigger?.focus?.({ preventScroll: true });
       return;
     }
+    drawerTransitionActive = true;
     const root = document.documentElement;
     root.classList.add("vt-drawer");
     els.drawer.style.viewTransitionName = "drawer-origin";
     let applied = false;
+    const cleanup = () => {
+      drawerTransitionActive = false;
+      trigger.style.viewTransitionName = "";
+      els.drawer.style.viewTransitionName = "";
+      root.classList.remove("vt-drawer");
+    };
     const update = () => {
       if (applied) return;
       applied = true;
@@ -1565,18 +1579,21 @@
           apply();
         }
       });
-      transition.finished.catch(() => {
-        if (!applied) apply();
-        trigger.style.viewTransitionName = "";
-        els.drawer.style.viewTransitionName = "";
-        root.classList.remove("vt-drawer");
-        trigger.focus?.({ preventScroll: true });
-      });
+      transition.finished.then(
+        () => {
+          if (!applied) apply();
+          cleanup();
+          trigger.focus?.({ preventScroll: true });
+        },
+        () => {
+          if (!applied) apply();
+          cleanup();
+          trigger.focus?.({ preventScroll: true });
+        },
+      );
     } catch {
-      root.classList.remove("vt-drawer");
       apply();
-      trigger.style.viewTransitionName = "";
-      els.drawer.style.viewTransitionName = "";
+      cleanup();
       trigger.focus?.({ preventScroll: true });
     }
   }
