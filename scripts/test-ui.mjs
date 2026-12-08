@@ -392,6 +392,35 @@ try {
   check("conversations are visible without scrolling", sidebarOrder.chatVisible, true);
   check("the nav is a compact icon grid", sidebarOrder.navColumns, 4);
   check("the nav keeps every drawer", sidebarOrder.navItems, 8);
+  // Rebinding the speaker through the rail must update the sidebar row in the
+  // same interaction, not only after a reload: that row is the product's
+  // answer to "who will reply".
+  const reboundRow = await evaluate(
+    cdp,
+    `(async () => {
+      const sableRow = [...document.querySelectorAll("#botList .bot-row")].find((row) => row.textContent.includes("Sable"));
+      sableRow?.click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const row = document.querySelector("#chatList .chat-item.active, #chatList .chat-item");
+      return {
+        group: row?.querySelector(".chat-agent.group") !== null,
+        glyph: row?.querySelector(".chat-agent")?.textContent || "",
+        rail: document.querySelector("#botSwitchLabel")?.textContent || "",
+      };
+    })()`,
+  );
+  check("a rebound chat leaves the group", reboundRow.group, false);
+  check("the rebound row carries the new glyph", reboundRow.glyph, "S");
+  // Rebinding persists on the server, so the rest of the run has to walk back
+  // to the group before it asserts on group-only UI such as the mention chips.
+  await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#botList [data-group-id]")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      return true;
+    })()`,
+  );
   // The sidebar becomes a 300px drawer on phones; the 4-column grid and the
   // labels must still fit without clipping at 360px.
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 720, deviceScaleFactor: 1, mobile: true });

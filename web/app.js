@@ -1118,6 +1118,7 @@
       }
       renderBots();
       renderHeader();
+      renderSidebar();
       toast("已切换 Bot", data.bot?.name || activeBot().name);
     } catch (error) {
       toast("切换失败", error.message, "error");
@@ -1157,6 +1158,7 @@
       }
       renderBots();
       renderHeader();
+      renderSidebar();
       toast(data.group ? "已切到群聊" : "已退出群聊", data.group?.name || "");
     } catch (error) {
       toast("切换失败", error.message, "error");

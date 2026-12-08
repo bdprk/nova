@@ -1,5 +1,14 @@
 # Deploying nova on Debian 12
 
+Two installers live here. Pick the one that matches the host:
+
+- `install-server.sh` — a dedicated VPS with ports 80/443 free: root-owned
+  `/opt/nova`, nginx, Let's Encrypt. Everything in the rest of this file.
+- `install-instabox.sh` — a shared box that already runs other services: a
+  self-contained nova under one user's home, no nginx, no new public port, run
+  by a user-level systemd unit. See [Shared box](#shared-box-no-nginx-no-public-port)
+  below.
+
 nova runs as one Node process behind nginx. The installer assumes a Debian 12
 host with systemd and nginx already present; it does not touch other sites on
 the machine.
@@ -107,3 +116,62 @@ It writes a consistent `VACUUM INTO` SQLite copy and a workspace tarball under
 If ports 80/443 are already owned by nginx for another site, replacing it would
 risk that site and its certificate renewal. The provided configuration adds a
 separate server block and leaves existing sites untouched.
+
+## Shared box (no nginx, no public port)
+
+When the host already runs several services and has no spare public port, nova
+can live entirely under one user account. This path adds no nginx site, opens
+no firewall port, and touches nothing outside `$HOME`.
+
+From the repository root on your machine:
+
+```bash
+SSH_ALIAS=instabox-xray-node \
+SSH_CONFIG='C:/Users/you/instabox-ssh-config' \
+bash scripts/deploy-instabox.sh
+```
+
+`SSH_ALIAS` is any `Host` in an ssh config, so the key and certificate stay
+where they were issued. Overrides: `APP_DIR` (default `nova`), `NOVA_PORT`
+(default `4317`), `NOVA_DATA_DIR`, `NOVA_WORKSPACE`.
+
+The remote installer:
+
+- unpacks the checkout into `~/nova` (it replaces that directory, nothing else);
+- installs Node 24 into `~/.local/node24`, leaving the system Node alone;
+- runs `npm ci --omit=dev` in `~/nova`;
+- creates `~/nova-data`, `~/nova-workspace`, and `~/.config/nova/nova.env`
+  (0600) once, without overwriting an existing env file;
+- writes `~/.config/systemd/user/nova.service`, enables it, and turns on
+  lingering so it survives logout and reboot;
+- binds `NOVA_HOST=127.0.0.1` on `NOVA_PORT`, then checks `/api/health`.
+
+Because the listener is loopback-only, reach it through a tunnel:
+
+```bash
+ssh -L 4317:127.0.0.1:4317 instabox-xray-node
+# then open http://127.0.0.1:4317
+```
+
+The first account to register becomes the admin. Add the provider key either in
+the admin panel (Settings → Model, stored in `auth.sqlite` and shared by every
+account) or in `~/.config/nova/nova.env`:
+
+```bash
+NOVA_PROVIDER=openai
+NOVA_MODEL=gpt-5.1
+OPENAI_API_KEY=...
+```
+
+Then `systemctl --user restart nova`. If no key is set, the app still boots and
+the login page works; only the model call fails until it is configured.
+
+Operate it with:
+
+```bash
+systemctl --user status nova
+journalctl --user -u nova -f        # also ~/.local/log/nova.log
+```
+
+Updates reuse the same command; `~/nova-data`, `~/nova-workspace`, and the env
+file are preserved.
