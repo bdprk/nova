@@ -101,6 +101,11 @@ npm start
 # open http://127.0.0.1:4317
 ```
 
+Want to see the moving parts without a model key? `npm run demo` boots a
+throwaway instance and prints eleven steps: account, conversation, memory write
+and recall, goal, skill, policy, the seven channel adapters, and the event log.
+It makes no model call and deletes its temporary data on exit.
+
 The first start creates `data/auth.sqlite` for identities. Open the web client
 and register the first account, which becomes the admin; its shard is created
 under `data/users/<id>/` on first use.

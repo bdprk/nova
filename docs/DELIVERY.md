@@ -19,7 +19,10 @@ policy and channel bindings. The account model is specified in
 | Check | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 79 tests pass |
+| `npm test` | 148 tests pass |
+| `npm run demo` | 11 steps pass on a throwaway instance with no model key |
+| `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
+| `node scripts/test-multiuser.mjs` | 70 checks pass, including per-shard databases and admin-only audit |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
@@ -45,6 +48,8 @@ policy and channel bindings. The account model is specified in
 | Agent memory round-trip | real model called `remember` (procedure, tags) then `recall` on the next turn and returned the three stored steps; both tool calls appear in the timeline |
 | Channel hardening | DingTalk token moved to `api.dingtalk.com/v1.0/oauth2/accessToken` with legacy fallback; QQ passive-reply context persisted with a 5-minute window; WhatsApp history-sync replay guarded and backoff jittered; `sendTest` starts stopped adapters and enforces `enabled` |
 | Channel test-send guard | unit test: a disabled channel is rejected before an adapter is created |
+| Channel attachments | file in/out on Telegram, Discord, Feishu, DingTalk, QQ and WhatsApp; sanitized names, 20 MB cap, five files per message, outbox archived after send |
+| Desktop installer | rebuilt with `go tool mygo build` against the current web client and backend |
 
 ## Not verified here
 
@@ -55,7 +60,9 @@ policy and channel bindings. The account model is specified in
 - WhatsApp ban behavior. Use a dedicated number.
 - `opensandbox` against a real control plane. It compiles and fails closed, but
   no VPS endpoint was available to run it end to end.
-- Desktop installer rebuild with the new web drawers.
+- A live attachment round-trip on any IM platform. The adapters follow each
+  platform's documented upload and download APIs, but no real tenant or bot was
+  available.
 
 ## Data state
 
@@ -97,8 +104,7 @@ For a first channel:
    before adding Mem0 or another external memory service.
 3. Add a real isolation provider only when a concrete task needs it. Do not
    describe `local` as a sandbox in the product UI.
-4. Record a short demo: memory write, restart, recall, channel message,
-   approval, event log.
+4. Run `npm run demo` and keep its output as the reproducible baseline.
 5. Run one real `opensandbox` command against a VPS control plane.
 6. Record a demo of the three differentiators: a goal that refuses to finish
    with an unchecked criterion, a fork from the recorder, and a skill draft that
