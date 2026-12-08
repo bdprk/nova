@@ -122,7 +122,11 @@ a skill created in the UI is loaded by the agent in the next run.
   settings drawer.
 - **Done**: `deploy/backup.sh` snapshots `auth.sqlite` and every account shard
   with `VACUUM INTO`, archiving each shard's workspace beside its database.
-- Log rotation verified; crash recovery test.
+- **Done**: JSONL event log rotates at 10 MB and keeps 14 archives
+  (`src/observability/event-log.test.ts`).
+- **Done**: crash recovery is verified by `scripts/test-recovery.mjs`, which
+  SIGKILLs the server mid-run and checks that sessions, conversations, memory,
+  and the audit trail all survive a restart without duplication.
 
 Exit criteria: commands run inside a microVM when configured, and the host
 runner is never silently used as a fallback.
