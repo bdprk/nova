@@ -1928,6 +1928,34 @@ summary:focus-visible {
   word-break: break-word;
 }
 
+.ws-preview {
+  font-family: inherit;
+  font-size: 13px;
+  white-space: normal;
+}
+
+.ws-preview h1,
+.ws-preview h2,
+.ws-preview h3,
+.ws-preview h4 {
+  margin: 12px 0 6px;
+  font-size: 14px;
+}
+
+.ws-preview h1 {
+  font-size: 17px;
+}
+
+.ws-preview p,
+.ws-preview ul,
+.ws-preview ol {
+  margin: 6px 0;
+}
+
+.ws-preview :first-child {
+  margin-top: 0;
+}
+
 .search-flash {
   animation: search-flash 1.6s var(--ease-standard);
 }
