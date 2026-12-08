@@ -116,6 +116,13 @@ in the form, before you save it. A wrong key or a base URL that is not
 OpenAI-compatible comes back with the provider's own message and the round-trip
 time, so a bad setup is caught in the browser instead of on the first chat.
 
+Settings → Policy decides which tools the agent may use. The default action
+applies to every tool without a rule of its own; per-tool rules choose allow,
+deny, or ask, optionally narrowed by path, URL host, command prefix, or channel.
+The JSON editor under the rule list is the escape hatch for matches the form
+does not cover. Denied calls never reach the tool, and a policy that fails to
+evaluate blocks the call instead of allowing it.
+
 ### Model configuration
 
 nova looks for a model in this order:
