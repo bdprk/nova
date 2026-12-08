@@ -119,7 +119,12 @@ runner is never silently used as a fallback.
 
 ### M6 — Product surface
 
-- First-run onboarding: model, persona, one channel.
+- **Done**: first-run model setup. A fresh install with no key boots, the admin
+  fills in provider, model and API key in the settings drawer, and the value is
+  stored in `auth.sqlite` so it survives a restart. `/api/bootstrap` answers
+  `503 model_not_configured` until that happens, so the browser shows a setup
+  card instead of an empty workspace.
+- Remaining onboarding: persona and one channel.
 - **Done**: installable PWA (manifest plus app-shell service worker; API and
   SSE responses are never cached).
 - Desktop build with the new drawers.

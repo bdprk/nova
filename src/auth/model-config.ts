@@ -1,0 +1,100 @@
+import { HttpError } from "../http.ts";
+import type { AuthStore } from "./store.ts";
+
+/**
+ * The operator-level model settings, stored in `auth.sqlite` so they are shared
+ * by every account and survive a restart.
+ *
+ * These override the pi config and provider environment variables. They exist
+ * because a fresh install with no key used to boot, accept a registration, and
+ * then fail every request with a raw "set an environment variable" message.
+ * The admin now configures the model once, in the browser.
+ */
+
+export type ModelConfig = {
+  provider: string;
+  model: string;
+  baseUrl?: string;
+  apiKey?: string;
+};
+
+const KEYS = {
+  provider: "model.provider",
+  model: "model.model",
+  baseUrl: "model.baseUrl",
+  apiKey: "model.apiKey",
+} as const;
+
+const MAX_FIELD = 512;
+const PROVIDER_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/i;
+const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/;
+
+function field(value: unknown, name: string, max = MAX_FIELD): string | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new HttpError(400, `${name} must be a string`);
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length > max) throw new HttpError(400, `${name} is too long`);
+  return trimmed;
+}
+
+/** Reads the stored model config, or undefined when the admin has not set one. */
+export function readModelConfig(store: AuthStore): ModelConfig | undefined {
+  const provider = store.getSetting(KEYS.provider);
+  const model = store.getSetting(KEYS.model);
+  if (!provider || !model) return undefined;
+  return {
+    provider,
+    model,
+    baseUrl: store.getSetting(KEYS.baseUrl),
+    apiKey: store.getSetting(KEYS.apiKey),
+  };
+}
+
+/** The shape sent to the browser: the API key is reduced to "is one set". */
+export function publicModelConfig(store: AuthStore): (Omit<ModelConfig, "apiKey"> & { hasApiKey: boolean }) | undefined {
+  const config = readModelConfig(store);
+  if (!config) return undefined;
+  return {
+    provider: config.provider,
+    model: config.model,
+    baseUrl: config.baseUrl,
+    hasApiKey: Boolean(config.apiKey),
+  };
+}
+
+export function writeModelConfig(store: AuthStore, body: Record<string, unknown>): ModelConfig {
+  const provider = field(body.provider, "provider", 64);
+  const model = field(body.model, "model", 200);
+  if (!provider || !PROVIDER_PATTERN.test(provider)) {
+    throw new HttpError(400, "provider must be a short provider id, for example openrouter");
+  }
+  if (!model || !MODEL_PATTERN.test(model)) {
+    throw new HttpError(400, "model must be a model id, for example deepseek/deepseek-chat");
+  }
+  const baseUrl = field(body.baseUrl, "baseUrl", 300);
+  if (baseUrl) {
+    let parsed: URL;
+    try {
+      parsed = new URL(baseUrl);
+    } catch {
+      throw new HttpError(400, "baseUrl must be an absolute http(s) URL");
+    }
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      throw new HttpError(400, "baseUrl must be an absolute http(s) URL");
+    }
+  }
+  const apiKey = field(body.apiKey, "apiKey", MAX_FIELD);
+
+  store.setSetting(KEYS.provider, provider);
+  store.setSetting(KEYS.model, model);
+  if (baseUrl) store.setSetting(KEYS.baseUrl, baseUrl);
+  else store.deleteSetting(KEYS.baseUrl);
+  if (apiKey) store.setSetting(KEYS.apiKey, apiKey);
+
+  return { provider, model, baseUrl, apiKey };
+}
+
+export function clearModelConfig(store: AuthStore): void {
+  for (const key of Object.values(KEYS)) store.deleteSetting(key);
+}

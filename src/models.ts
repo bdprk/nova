@@ -12,6 +12,14 @@ import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
 import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
 import type { NovaConfig, ThinkingLevel } from "./config.ts";
 
+/** Thrown when no provider can be resolved; the server maps it to a 503. */
+export class ModelNotConfiguredError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ModelNotConfiguredError";
+  }
+}
+
 export type ModelInfo = {
   readonly provider: string;
   readonly id: string;
@@ -175,6 +183,72 @@ function fromPiConfig(config: NovaConfig): AgentModelSetup | undefined {
   };
 }
 
+/** Well-known base URLs for providers whose API is OpenAI-compatible. */
+const KNOWN_BASE_URLS: Record<string, string> = {
+  openrouter: "https://openrouter.ai/api/v1",
+  openai: "https://api.openai.com/v1",
+  deepseek: "https://api.deepseek.com",
+  groq: "https://api.groq.com/openai/v1",
+  together: "https://api.together.xyz/v1",
+  moonshot: "https://api.moonshot.cn/v1",
+  mistral: "https://api.mistral.ai/v1",
+  xai: "https://api.x.ai/v1",
+  zai: "https://api.z.ai/api/paas/v4",
+  minimax: "https://api.minimax.chat/v1",
+};
+
+/**
+ * Builds a setup from an explicit provider + model + key, with no pi config and
+ * no environment variables.
+ *
+ * This is the path the admin model panel uses. It covers OpenAI-compatible
+ * providers (the common case for a self-hosted assistant); anything that needs
+ * a different wire protocol still goes through pi config.
+ */
+function fromExplicitConfig(config: NovaConfig): AgentModelSetup | undefined {
+  if (!config.providerId || !config.modelId) return undefined;
+  const providerId = config.providerId;
+  const baseUrl = config.baseUrl ?? KNOWN_BASE_URLS[providerId.toLowerCase()];
+  if (!baseUrl) return undefined;
+
+  const modelId = stripProviderPrefix(config.modelId, providerId);
+  const model = toModel(
+    { id: modelId, name: modelId, contextWindow: 128_000, maxTokens: 16_384 },
+    providerId,
+    baseUrl,
+    undefined,
+  );
+  if (!model) return undefined;
+
+  const apiKey = config.apiKey;
+  const collection = createModels();
+  collection.setProvider(
+    createProvider({
+      id: providerId,
+      name: providerId,
+      baseUrl,
+      auth: {
+        apiKey: {
+          name: `${providerId} API key`,
+          resolve: async () => ({ auth: apiKey ? { apiKey } : {}, source: "nova model settings" }),
+        },
+      },
+      models: [model],
+      api: openAICompletionsApi(),
+    }),
+  );
+
+  return {
+    models: collection,
+    providerId,
+    modelId,
+    thinkingLevel: config.thinkingLevel,
+    modelsInfo: [modelInfo(model)],
+    modelName: model.name,
+    source: "nova model settings",
+  };
+}
+
 function fromEnvironment(config: NovaConfig): AgentModelSetup | undefined {
   const env = process.env;
   const candidates = [
@@ -219,9 +293,9 @@ function modelInfo(model: Model<Api>): ModelInfo {
 }
 
 export function createAgentModelSetup(config: NovaConfig): AgentModelSetup {
-  const setup = fromPiConfig(config) ?? fromEnvironment(config);
+  const setup = fromPiConfig(config) ?? fromEnvironment(config) ?? fromExplicitConfig(config);
   if (!setup) {
-    throw new Error(
+    throw new ModelNotConfiguredError(
       [
         "No model provider found.",
         "Set OPENROUTER_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY / DEEPSEEK_API_KEY, or configure pi",

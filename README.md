@@ -91,7 +91,7 @@ It is installable as a PWA over HTTPS: `/manifest.webmanifest` and `/sw.js` cach
 ## Requirements
 
 - Node.js 24 or newer (uses the built-in `node:sqlite`).
-- A model provider. nova reuses the local pi CLI configuration by default, or reads standard provider environment variables.
+- A model provider. Configure it in the browser on first run, or reuse the local pi CLI configuration, or set a standard provider environment variable.
 
 ## Quick start
 
@@ -103,18 +103,30 @@ npm start
 
 The first start creates `data/auth.sqlite` for identities. Open the web client
 and register the first account, which becomes the admin; its shard is created
-under `data/users/<id>/` on first use. Use the model picker in the header to
-switch models for the current conversation.
+under `data/users/<id>/` on first use.
+
+With no model configured yet, the client shows a setup card instead of a chat:
+the admin fills in Provider, Model, an optional Base URL and an API key under
+Settings → Model, saves, and the app reloads with a working conversation. The
+same panel is where you switch the model later. Use the header model picker to
+change the model for one conversation only.
 
 ### Model configuration
 
 nova looks for a model in this order:
 
 1. `nova.config.json` / environment (`NOVA_PROVIDER`, `NOVA_MODEL`).
-2. The local pi config at `~/.pi/agent/models.json` (or `PI_AGENT_DIR`), using its default provider and model. Credentials stay in pi's config; nova only reads them at runtime.
-3. Standard environment keys: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`.
+2. Model settings saved by the admin in the browser (`auth.sqlite`).
+3. The local pi config at `~/.pi/agent/models.json` (or `PI_AGENT_DIR`), using its default provider and model. Credentials stay in pi's config; nova only reads them at runtime.
+4. Standard environment keys: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`.
 
-If nothing is configured, the server exits with a message explaining what to set.
+The server always boots. If no model resolves, account-scoped requests answer
+`503 {"code":"model_not_configured"}` and the client shows the setup card, so a
+fresh install never dead-ends on a raw environment-variable error.
+
+The browser path covers OpenAI-compatible providers (OpenRouter, OpenAI,
+DeepSeek, Groq, Together, Moonshot, Mistral, xAI, Z.AI, MiniMax). For a provider
+that needs another wire protocol, configure it in pi and pick it there.
 
 ### CLI
 

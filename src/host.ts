@@ -1208,4 +1208,25 @@ export class AgentHost {
     this.memorySearch.index?.close();
     await this.harness.close(this.context);
   }
+
+  /**
+   * Whether this shard is in the middle of something a restart would cut short.
+   *
+   * A model change has to reopen the shard, but killing a running turn to pick
+   * up a new model is worse than letting it finish on the old one. Sleeping
+   * timers and pending reservations are persisted, so they do not count.
+   */
+  async hasLiveWork(): Promise<boolean> {
+    try {
+      const inspection = await this.harness.inspect(this.context);
+      if (inspection.submissions.length > 0) return true;
+      return inspection.tasks.some((task) => {
+        const kind = task.state.kind;
+        return kind === "running" || kind === "waiting" || kind === "completing";
+      });
+    } catch {
+      // If we cannot tell, assume it is busy and leave it alone.
+      return true;
+    }
+  }
 }

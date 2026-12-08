@@ -166,6 +166,10 @@ export class AuthStore {
       .run(key, value);
   }
 
+  deleteSetting(key: string): void {
+    this.db.prepare("DELETE FROM settings WHERE key = ?").run(key);
+  }
+
   registrationOpen(): boolean {
     return this.getSetting("openRegistration") !== "false";
   }

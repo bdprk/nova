@@ -159,7 +159,7 @@ The service worker is served from the same origin with `no-cache`, so a new
 build is picked up on the next load; it caches only the app shell and skips
 every `/api/` request.
 
-Including static assets the server exposes 68 route patterns in total.
+Including static assets the server exposes 71 route patterns in total.
 
 ## Auth and admin routes
 
@@ -183,6 +183,15 @@ the CSRF header.
 | GET | `/api/admin/audit` | no | admin | Recent audit rows, newest first. |
 | GET | `/api/admin/hosts` | no | admin | Ids and count of currently open shards. |
 | DELETE | `/api/admin/hosts/:id` | yes | admin | Force-close one shard so its directory is quiescent before a backup. |
+| GET | `/api/admin/model` | no | admin | Provider, model, base URL and `hasApiKey`; the key itself is never returned. |
+| PUT | `/api/admin/model` | yes | admin | Save the instance model settings; audited, then idle shards reopen with them. |
+| DELETE | `/api/admin/model` | yes | admin | Clear the stored settings and fall back to environment or pi config. |
+
+`/api/admin/model` is instance-level, not per account: the model choice lives in
+`auth.sqlite` and every shard uses it. Saving while a shard is mid-turn leaves
+that shard on its old model and returns its id in `busy`; it switches the next
+time it is opened. `/api/bootstrap` answers `503 model_not_configured` while no
+model can be resolved, which is how the browser knows to show the setup card.
 
 ## Routes that need an ownership check
 

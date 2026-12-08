@@ -748,6 +748,34 @@ summary:focus-visible {
   color: var(--danger);
 }
 
+.notice.ok {
+  color: var(--muted);
+}
+
+.setup-notice {
+  max-width: 520px;
+  margin: 48px auto 0;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  text-align: left;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.setup-notice strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 15px;
+}
+
+.setup-notice p {
+  margin: 0 0 10px;
+  color: var(--muted);
+}
+
 .load-earlier {
   align-self: center;
   padding: 8px 12px;

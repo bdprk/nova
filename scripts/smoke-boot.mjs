@@ -5,27 +5,48 @@
  * account, and checks that the account-scoped bootstrap and two writes work
  * with the cookie session and CSRF header the browser uses.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
 const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-boot-"));
+// An empty pi directory plus a scrubbed environment forces the "fresh install
+// with no model" path, so the setup flow is exercised on every run.
+const piDir = mkdtempSync(join(tmpdir(), "nova-pi-"));
+mkdirSync(piDir, { recursive: true });
 const port = 4397;
 const base = `http://127.0.0.1:${port}`;
 const password = "hunter2hunter2";
 
+const env = {
+  ...process.env,
+  NOVA_PORT: String(port),
+  NOVA_DATA_DIR: dataDir,
+  NOVA_CHANNELS_AUTOSTART: "false",
+  NOVA_SANDBOX: "none",
+  NOVA_MEMORY_VECTORS: "lexical",
+  PI_AGENT_DIR: piDir,
+};
+for (const key of [
+  "OPENROUTER_API_KEY",
+  "OPENAI_API_KEY",
+  "ANTHROPIC_API_KEY",
+  "DEEPSEEK_API_KEY",
+  "GOOGLE_API_KEY",
+  "GEMINI_API_KEY",
+  "NOVA_PROVIDER",
+  "NOVA_MODEL",
+  "NOVA_BASE_URL",
+  "NOVA_API_KEY",
+]) {
+  delete env[key];
+}
+
 const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
   cwd: root,
-  env: {
-    ...process.env,
-    NOVA_PORT: String(port),
-    NOVA_DATA_DIR: dataDir,
-    NOVA_CHANNELS_AUTOSTART: "false",
-    NOVA_SANDBOX: "none",
-    NOVA_MEMORY_VECTORS: "lexical",
-  },
+  env,
   stdio: ["ignore", "pipe", "pipe"],
 });
 let log = "";
@@ -100,9 +121,35 @@ try {
   const csrf = reg.body.csrf;
 
   const boot = await call("/api/bootstrap");
+  if (boot.status !== 503 || boot.body?.code !== "model_not_configured") {
+    throw new Error(`fresh install should answer 503 model_not_configured, got ${boot.status}`);
+  }
+  console.log("fresh bootstrap:", boot.status, boot.body?.code);
   console.log("bootstrap keys:", Object.keys(boot.body ?? {}).join(","));
   console.log("storage:", boot.body?.health?.storage);
   console.log("conversations:", boot.body?.conversations?.length);
+
+  const modelState = await call("/api/admin/model", {}, csrf);
+  console.log("model ready:", modelState.body?.ready, "|", modelState.body?.model?.provider ?? "unset");
+  if (!modelState.body?.ready) {
+    const saved = await call(
+      "/api/admin/model",
+      {
+        method: "PUT",
+        body: JSON.stringify({
+          provider: "openrouter",
+          model: "deepseek/deepseek-chat",
+          apiKey: "sk-or-v1-smoke-test-key",
+        }),
+      },
+      csrf,
+    );
+    console.log("model saved:", saved.status, "ready:", saved.body?.ready);
+    if (saved.status !== 200 || !saved.body?.ready) throw new Error(JSON.stringify(saved.body));
+    const reboot = await call("/api/bootstrap");
+    if (reboot.status !== 200) throw new Error("bootstrap did not recover after model setup");
+    console.log("model source:", reboot.body?.health?.source);
+  }
 
   const created = await call(
     "/api/conversations",
@@ -127,4 +174,5 @@ try {
   child.kill();
   await sleep(900);
   rmSync(dataDir, { recursive: true, force: true });
+  rmSync(piDir, { recursive: true, force: true });
 }
