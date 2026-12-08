@@ -2981,7 +2981,12 @@ html.vt-drawer::view-transition-new(root) {
   display: none;
 }
 
-.app.locked {
+/*
+ * Blur the workspace behind the login gate, never the gate itself: the gate
+ * lives inside #app, so blurring the container blurred the sign-in card too.
+ */
+.app.locked > .sidebar,
+.app.locked > .main {
   filter: blur(6px);
   pointer-events: none;
   user-select: none;
