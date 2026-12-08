@@ -4294,6 +4294,16 @@
       panel.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
       return;
     }
+    // Presets fill provider, base URL and a starting model so the common cases
+    // need one key and nothing else. Anything else stays reachable by typing.
+    const presets = [
+      { id: "openai", label: "OpenAI", model: "gpt-5.1", baseUrl: "https://api.openai.com/v1" },
+      { id: "anthropic", label: "Anthropic", model: "claude-sonnet-4-5", baseUrl: "" },
+      { id: "deepseek", label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com" },
+      { id: "openrouter", label: "OpenRouter", model: "deepseek/deepseek-chat", baseUrl: "https://openrouter.ai/api/v1" },
+      { id: "google", label: "Google", model: "gemini-2.5-pro", baseUrl: "" },
+      { id: "moonshot", label: "Moonshot", model: "moonshot-v1-8k", baseUrl: "https://api.moonshot.cn/v1" },
+    ];
     const model = data.model;
     panel.innerHTML = `
       <div class="section-title">模型</div>
@@ -4302,6 +4312,16 @@
           ? `<div class="notice ok">可用：${escapeHtml(data.detail || "")}</div>`
           : `<div class="notice warn">尚未配置可用模型，所有对话都会失败。请填写下面三项。</div>`
       }
+      <div class="field"><label for="modelPreset">常用提供方</label>
+        <select id="modelPreset">
+          <option value="">自定义</option>
+          ${presets
+            .map(
+              (preset) =>
+                `<option value="${escapeHtml(preset.id)}"${model?.provider === preset.id ? " selected" : ""}>${escapeHtml(preset.label)}</option>`,
+            )
+            .join("")}
+        </select></div>
       <div class="field"><label for="modelProvider">Provider</label>
         <input id="modelProvider" placeholder="openrouter" value="${escapeHtml(model?.provider || "")}" /></div>
       <div class="field"><label for="modelId">Model</label>
@@ -4316,6 +4336,18 @@
         <button class="btn" id="modelSave">保存并应用</button>
         <button class="btn" id="modelTest">测试</button>
       </div>`;
+
+    $("#modelPreset", panel)?.addEventListener("change", (event) => {
+      const preset = presets.find((entry) => entry.id === event.target.value);
+      if (!preset) return;
+      $("#modelProvider", panel).value = preset.id;
+      $("#modelBaseUrl", panel).value = preset.baseUrl;
+      // Do not overwrite a model the operator already typed.
+      const modelInput = $("#modelId", panel);
+      if (!modelInput.value.trim() || presets.some((entry) => entry.model === modelInput.value.trim())) {
+        modelInput.value = preset.model;
+      }
+    });
 
     $("#modelSave", panel)?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
