@@ -3,7 +3,8 @@
  *
  * Boots a real server on a temporary data directory, registers two accounts,
  * and checks that every cross-account read or write answers 404 — not 403,
- * which would confirm that the id exists.
+ * which would confirm that the id exists. It also covers the public auth
+ * status endpoint, admin force-close, disable/kick, and the shard layout.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -274,6 +275,19 @@ try {
     body: JSON.stringify({ username: "carol", displayName: "Carol", password: "hunter2hunter2" }),
   });
   check("registration is refused when closed", carol.status, 403);
+
+  const anonStatus = await call(jar(), "/api/auth/status");
+  check("anonymous status is public", anonStatus.status, 200);
+  check("status reports registration closed", anonStatus.body?.registrationOpen, false);
+  check("status reports accounts exist", anonStatus.body?.hasAccounts, true);
+
+  // ------------------------------------------------------------- admin host close
+  const hosts = await call(alice, "/api/admin/hosts");
+  check("alice lists open shards", hosts.status, 200);
+  const closed = await call(alice, `/api/admin/hosts/${bobId}`, { method: "DELETE", csrf: aliceCsrf });
+  check("alice force-closes bob's shard", closed.status, 200);
+  const afterClose = await call(alice, "/api/admin/hosts");
+  check("closed shard leaves the open set", afterClose.body?.open?.includes(bobId), false);
 
   // ------------------------------------------------------------------- logout
   const logout = await call(alice, "/api/auth/logout", { method: "POST", csrf: aliceCsrf });

@@ -907,7 +907,7 @@
     app: $("#app"),
   };
 
-  const authView = { mode: "login", busy: false };
+  const authView = { mode: "login", busy: false, registrationOpen: true };
 
   function showAuthError(message) {
     authEls.error.textContent = message || "";
@@ -917,13 +917,28 @@
   function setAuthMode(mode) {
     authView.mode = mode;
     const registering = mode === "register";
+    const canRegister = authView.registrationOpen;
     authEls.displayRow.hidden = !registering;
     authEls.subtitle.textContent = registering ? "创建你的工作台" : "登录你的工作台";
     authEls.submit.textContent = registering ? "注册" : "登录";
-    authEls.switchText.textContent = registering ? "已经有账号？" : "还没有账号？";
+    authEls.switchText.textContent = registering
+      ? "已经有账号？"
+      : canRegister
+        ? "还没有账号？"
+        : "注册已由管理员关闭";
     authEls.switchBtn.textContent = registering ? "登录" : "注册";
+    authEls.switchBtn.hidden = !registering && !canRegister;
     authEls.password.autocomplete = registering ? "new-password" : "current-password";
     showAuthError("");
+  }
+
+  async function loadAuthStatus() {
+    try {
+      const status = await authRequest("/api/auth/status");
+      authView.registrationOpen = Boolean(status.registrationOpen) || !status.hasAccounts;
+    } catch {
+      authView.registrationOpen = false;
+    }
   }
 
   function showGate(note) {
@@ -978,14 +993,17 @@
       const me = await authRequest("/api/auth/me");
       auth.csrf = me.csrf || csrfCookie();
       auth.user = me.user || null;
+      authView.registrationOpen = Boolean(me.registrationOpen);
       hideGate();
       return true;
     } catch (error) {
       if (error.status === 401) {
+        await loadAuthStatus();
         setAuthMode("login");
         showGate("");
         return false;
       }
+      await loadAuthStatus();
       showGate("无法连接服务");
       return false;
     }

@@ -2451,6 +2451,10 @@ html.vt-drawer::view-transition-new(root) {
   cursor: pointer;
 }
 
+.auth-switch button[hidden] {
+  display: none;
+}
+
 .auth-note {
   margin: 0;
   text-align: center;

@@ -73,6 +73,16 @@ export async function handleAuthRoutes(
   const method = req.method ?? "GET";
   const { service } = context;
 
+  // Public: the login gate needs to know whether to offer "register" before
+  // anyone is signed in. It exposes only two booleans, no account data.
+  if (path === "/api/auth/status" && method === "GET") {
+    sendJson(res, 200, {
+      hasAccounts: service.store.countUsers() > 0,
+      registrationOpen: service.store.registrationOpen(),
+    });
+    return true;
+  }
+
   if (path === "/api/auth/register" && method === "POST") {
     const body = await readJson(req);
     const result = await service.register({
@@ -226,6 +236,20 @@ export async function handleAuthRoutes(
     if (!principal) throw new HttpError(401, "not signed in");
     requireAdmin(principal);
     sendJson(res, 200, { open: service.registry.openIds(), count: service.registry.size() });
+    return true;
+  }
+
+  const hostMatch = path.match(/^\/api\/admin\/hosts\/([^/]+)$/);
+  if (hostMatch && method === "DELETE") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const id = decodeURIComponent(hostMatch[1] ?? "");
+    // Closing an unknown or already-closed shard is a no-op, not an error:
+    // the point is "make sure this directory is quiescent before backup".
+    if (!service.store.findUserById(id)) throw new HttpError(404, "unknown user");
+    await service.registry.close(id);
+    service.store.audit(principal.user.id, "host_close", id, "admin");
+    sendJson(res, 200, { ok: true, open: service.registry.openIds(), count: service.registry.size() });
     return true;
   }
 

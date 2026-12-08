@@ -346,8 +346,9 @@ that change.
 ## Backup and restore
 
 - Whole-instance backup: `data/auth.sqlite` plus `data/users/`.
-- Per-account backup: copy `data/users/<id>/` while that host is closed. The
-  admin endpoint can force-close a host before copying.
+- Per-account backup: copy `data/users/<id>/` while that host is closed.
+  `DELETE /api/admin/hosts/<id>` force-closes one shard first, so a backup
+  script can quiesce an account without stopping the process.
 - Restore an account into a new id: copy the directory, insert a `users` row,
   and the next login opens the shard.
 - `deploy/backup.sh` snapshots `auth.sqlite`, then loops over `data/users/*/`
