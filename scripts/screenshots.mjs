@@ -1,0 +1,287 @@
+/**
+ * Regenerate the README screenshots from a real instance.
+ *
+ * Boots a throwaway server, seeds memory items (including one superseded by a
+ * revision and one expired) and two goals (one in progress, one finished with
+ * evidence), then drives headless Chrome over the DevTools protocol to capture
+ * the drawers. Nothing here is a mockup: every pixel comes from the same web
+ * client a user loads.
+ *
+ * Chrome is skipped (exit 0 with a notice) when it is not installed.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import WebSocket from "ws";
+
+const CHROME_CANDIDATES = [
+  "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+  "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+  "/usr/bin/google-chrome",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+];
+
+const chrome = CHROME_CANDIDATES.find((path) => existsSync(path));
+if (!chrome) {
+  console.log("SKIP  Chrome is not installed; screenshots not regenerated.");
+  process.exit(0);
+}
+
+const root = process.cwd();
+const outDir = join(root, "docs", "screenshots");
+mkdirSync(outDir, { recursive: true });
+
+const dataDir = mkdtempSync(join(tmpdir(), "nova-shot-"));
+const piDir = mkdtempSync(join(tmpdir(), "nova-shot-pi-"));
+const profileDir = mkdtempSync(join(tmpdir(), "nova-shot-chrome-"));
+const port = 4800 + Math.floor(Math.random() * 90);
+const debugPort = port + 200;
+const base = `http://127.0.0.1:${port}`;
+const password = "{{SECRET_shot5r2m8x}}";
+
+const server = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
+  cwd: root,
+  env: {
+    ...process.env,
+    NOVA_PORT: String(port),
+    NOVA_DATA_DIR: dataDir,
+    NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_SANDBOX: "none",
+    NOVA_MEMORY_VECTORS: "off",
+    NOVA_PROVIDER: "openai",
+    NOVA_MODEL: "test-model",
+    NOVA_API_KEY: "{{SECRET_shot3kq7wv}}",
+    PI_AGENT_DIR: piDir,
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let serverLog = "";
+server.stdout.on("data", (chunk) => (serverLog += chunk));
+server.stderr.on("data", (chunk) => (serverLog += chunk));
+
+const browser = spawn(
+  chrome,
+  [
+    "--headless=new",
+    "--disable-gpu",
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--hide-scrollbars",
+    `--user-data-dir=${profileDir}`,
+    `--remote-debugging-port=${debugPort}`,
+    "about:blank",
+  ],
+  { stdio: "ignore" },
+);
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function waitFor(fn, label, attempts = 160) {
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const value = await fn().catch(() => undefined);
+    if (value) return value;
+    await sleep(150);
+  }
+  throw new Error(`timed out waiting for ${label}`);
+}
+
+async function connect() {
+  const target = await waitFor(async () => {
+    const list = await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json();
+    return list.find((entry) => entry.type === "page" && entry.webSocketDebuggerUrl);
+  }, "the Chrome page target");
+  const socket = new WebSocket(target.webSocketDebuggerUrl, { perMessageDeflate: false });
+  await new Promise((resolve, reject) => {
+    socket.once("open", resolve);
+    socket.once("error", reject);
+  });
+  let nextId = 1;
+  const pending = new Map();
+  socket.on("message", (raw) => {
+    const message = JSON.parse(raw.toString());
+    if (message.id && pending.has(message.id)) {
+      const { resolve, reject } = pending.get(message.id);
+      pending.delete(message.id);
+      if (message.error) reject(new Error(message.error.message));
+      else resolve(message.result);
+    }
+  });
+  const send = (method, params = {}) =>
+    new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(id, { resolve, reject });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  return { send, close: () => socket.close() };
+}
+
+async function evaluate(cdp, expression) {
+  const result = await cdp.send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (result.exceptionDetails) {
+    throw new Error(result.exceptionDetails.exception?.description || "evaluation failed");
+  }
+  return result.result?.value;
+}
+
+async function shot(cdp, name) {
+  // The drawers scroll inside the viewport, so a viewport-sized capture cuts
+  // off the part of the list that shows revisions and expiry. Measure the real
+  // page height first and capture the full surface.
+  const height = await evaluate(
+    cdp,
+    "Math.min(2400, Math.max(720, Math.ceil(document.querySelector('#drawerBody')?.scrollHeight || 0) + 120))",
+  );
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1120,
+    height,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+  await sleep(350);
+  const { data } = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true });
+  const file = join(outDir, `${name}.png`);
+  writeFileSync(file, Buffer.from(data, "base64"));
+  console.log(`wrote ${file}`);
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1120,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+}
+
+let cdp;
+try {
+  await waitFor(async () => (await fetch(`${base}/api/health`)).ok, "the server");
+  cdp = await connect();
+  await cdp.send("Runtime.enable");
+  await cdp.send("Page.enable");
+  await cdp.send("Emulation.setDeviceMetricsOverride", {
+    width: 1120,
+    height: 720,
+    deviceScaleFactor: 1,
+    mobile: false,
+  });
+
+  await cdp.send("Page.navigate", { url: base });
+  await waitFor(() => evaluate(cdp, "document.readyState === 'complete'"), "the first paint");
+
+  const registered = await evaluate(
+    cdp,
+    `fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ username: "screenshots", password: ${JSON.stringify(password)} }),
+    }).then(async (response) => ({ status: response.status, body: await response.json() }))`,
+  );
+  if (registered.status !== 201) throw new Error(`registration failed: ${JSON.stringify(registered.body)}`);
+  const csrf = registered.body.csrf;
+
+  const seeded = await evaluate(
+    cdp,
+    `(async () => {
+      const csrf = ${JSON.stringify(csrf)};
+      const call = (path, method, body) =>
+        fetch(path, {
+          method,
+          headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+          credentials: "same-origin",
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }).then(async (response) => ({ status: response.status, body: await response.json().catch(() => null) }));
+
+      await call("/api/admin/model", "PUT", { provider: "openai", model: "test-model", apiKey: "test-key" });
+
+      const remember = async (item) => (await call("/api/memory", "POST", item)).body.item;
+
+      await remember({
+        text: "The user prefers concise Chinese answers, conclusion first.",
+        kind: "preference",
+        scope: "global",
+        tags: ["style"],
+      });
+      await remember({
+        text: "The user ships releases on Fridays after the checklist passes.",
+        kind: "procedure",
+        scope: "global",
+        tags: ["release"],
+      });
+      const oldDeploy = await remember({
+        text: "The user's deploy target is a single VPS.",
+        kind: "fact",
+        scope: "global",
+        tags: ["deploy"],
+      });
+      await remember({
+        text: "The user's deploy target moved to two VPS nodes behind a proxy.",
+        kind: "fact",
+        scope: "global",
+        tags: ["deploy"],
+        supersedes: [oldDeploy.id],
+      });
+      const expired = await remember({
+        text: "The user is evaluating a trial plan until the end of the month.",
+        kind: "fact",
+        scope: "global",
+        tags: ["billing"],
+      });
+      await call("/api/memory/" + encodeURIComponent(expired.id), "PATCH", {
+        validUntil: Date.now() - 24 * 60 * 60 * 1000,
+      });
+
+      const active = (await call("/api/goals", "POST", {
+        title: "Ship the personal site v1",
+        objective: "The site is reachable from the public internet with an about page, a project list and contact details.",
+        criteria: ["DNS resolves", "Readable on mobile"],
+        turns: 20,
+      })).body.goal;
+      await call("/api/goals/" + active.id + "/evidence", "POST", {
+        text: "Draft deployed to staging",
+        kind: "note",
+      });
+
+      const done = (await call("/api/goals", "POST", {
+        title: "Cut the 0.1.0 release",
+        objective: "A tagged release exists with notes and a passing test run.",
+        criteria: ["Tag pushed", "Release notes written"],
+      })).body.goal;
+      for (const criterion of done.criteria) {
+        await call("/api/goals/" + done.id + "/criterion", "POST", { criterionId: criterion.id, done: true });
+      }
+      await call("/api/goals/" + done.id + "/evidence", "POST", { text: "v0.1.0 tagged", kind: "check" });
+      await call("/api/goals/" + done.id + "/status", "POST", { status: "done" });
+
+      return { active: active.id, done: done.id };
+    })()`,
+  );
+  if (!seeded?.active) throw new Error("seeding failed");
+
+  await cdp.send("Page.reload", { ignoreCache: true });
+  // `#nav` is static markup, so it is present before app.js binds any listener.
+  // The chat list is rendered only after a successful bootstrap, which makes it
+  // the real "the client is live" signal.
+  await waitFor(() => evaluate(cdp, "document.querySelectorAll('#chatList .chat-item').length >= 1"), "the chat list");
+
+  await evaluate(cdp, `document.querySelector('[data-drawer="memory"]').click()`);
+  await sleep(900);
+  await shot(cdp, "memory");
+
+  await evaluate(cdp, `document.querySelector('[data-drawer="goals"]').click()`);
+  await sleep(900);
+  await shot(cdp, "goals");
+} catch (error) {
+  console.error("Screenshots failed:", error.message);
+  console.error(serverLog.slice(-1500));
+  process.exitCode = 1;
+} finally {
+  cdp?.close();
+  browser.kill();
+  server.kill();
+  await sleep(700);
+  for (const dir of [dataDir, piDir, profileDir]) {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}

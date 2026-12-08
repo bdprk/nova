@@ -19,13 +19,14 @@ policy and channel bindings. The account model is specified in
 | Check | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 188 tests pass |
-| `npm run demo` | 14 steps pass on a throwaway instance with no model key |
+| `npm test` | 193 tests pass |
+| `npm run demo` | 15 steps pass on a throwaway instance with no model key |
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
 | `node scripts/test-multiuser.mjs` | 73 checks pass, including per-shard databases and admin-only audit |
 | `node scripts/test-search.mjs` | 15 checks pass: a real model round-trip, then search finds the committed user and assistant messages, ANDs multiple words, and returns nothing from another account |
 | `node scripts/test-workspace.mjs` | 47 checks pass: per-account listing, nested folders, exact reads, create/update/rename/delete from the browser, literal content search scoped to a folder, CSRF required, 400 on traversal and absolute paths, 404 on a missing file, a rename never overwrites, a populated folder needs an explicit recursive delete, one account can neither read nor overwrite nor rename nor delete nor search another workspace, and archiving a chat is reversible |
 | `node scripts/test-ui.mjs` | 12 checks pass in headless Chrome: register, configure a model, reload, nine nav entries, nova branding, the search drawer opens, the workspace drawer creates, searches, previews, renames and deletes a file, and no uncaught page errors |
+| `npm run screenshots` | regenerates `docs/screenshots/memory.png` and `goals.png` from a seeded instance; skips cleanly when Chrome is absent |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
@@ -86,7 +87,7 @@ file that remains, because it is the default policy.
 ## How to run
 
 ```powershell
-cd "D:\用户\trevv\桌面\nova"
+cd "D:\用户\trevv\桌面\aedot"
 npm run typecheck
 npm test
 npm start

@@ -29,7 +29,7 @@ The architectural choices and the alternatives that were rejected are in
 ![Goal cards in the transcript: in progress and completed with evidence](docs/screenshots/goals.png)
 
 Both images are captured from a seeded local instance with a headless browser,
-not mockups.
+not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
 
