@@ -390,6 +390,12 @@ async function handleApi(
     sendJson(res, 200, { imported: result.imported, skipped: result.skipped, errors: result.errors, items: result.items });
     return;
   }
+  if (path === "/api/search" && method === "GET") {
+    const query = (url.searchParams.get("q") ?? "").trim();
+    const limitRaw = Number(url.searchParams.get("limit") ?? "40");
+    sendJson(res, 200, await host.searchTranscripts(query, Number.isFinite(limitRaw) ? limitRaw : 40));
+    return;
+  }
 
   if (path === "/api/reminders" && method === "GET") {
     sendJson(res, 200, await host.reminders());
