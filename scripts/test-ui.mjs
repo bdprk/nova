@@ -281,6 +281,23 @@ try {
   );
   check("a file can be deleted in the drawer", deleted, 0);
 
+  const admin = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('#drawerClose')?.click();
+      document.querySelector('#settingsBtn').click();
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const user = document.querySelector(".admin-user")?.textContent || "";
+      const audit = document.querySelector(".audit-row")?.textContent || "";
+      return {
+        member: /上次登录|尚未登录/.test(user) && /会话/.test(user) && /创建于/.test(user),
+        audit: audit.includes("登录") || audit.includes("会话") || audit.includes("模型"),
+      };
+    })()`,
+  );
+  check("the member list shows presence and age", admin.member, true);
+  check("the audit trail uses readable labels", admin.audit, true);
+
   const pageErrors = cdp.events.filter(
     (event) =>
       event.method === "Runtime.exceptionThrown" ||

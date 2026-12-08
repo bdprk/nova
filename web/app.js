@@ -70,6 +70,7 @@
     policy: null,
     sandbox: null,
     usage: null,
+    adminUsers: [],
     search: { query: "", hits: [], scanned: 0, busy: false },
     archivedOpen: false,
     workspace: {
@@ -152,6 +153,30 @@
 
   function iconSvg(name) {
     return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+  }
+
+  // Audit rows are read by a person, not by a log parser. Unknown actions keep
+  // their raw name so a new server-side action is visible before it is labelled.
+  const AUDIT_LABELS = {
+    login: "登录",
+    login_failed: "登录失败",
+    logout: "退出登录",
+    session_start: "会话开始",
+    session_end: "会话结束",
+    register: "注册账号",
+    shard_created: "创建工作区",
+    legacy_data_adopted: "接管旧数据",
+    reset_password: "重置密码",
+    disable: "禁用账号",
+    enable: "启用账号",
+    registration_toggle: "注册开关",
+    model_config: "模型配置",
+    model_test: "模型测试",
+    host_close: "关闭工作区进程",
+  };
+
+  function auditLabel(action) {
+    return AUDIT_LABELS[action] || action;
   }
 
   function prefersReducedMotion() {
@@ -3439,17 +3464,28 @@
       return;
     }
     const users = data.users || [];
+    state.adminUsers = users;
     panel.innerHTML = `
       <div class="section-title">成员 ${users.length}</div>
       <label class="switch-row"><input type="checkbox" id="registrationOpen" ${
         data.registrationOpen ? "checked" : ""
       } /> 开放注册</label>
       ${users
-        .map(
-          (entry) => `<div class="kv admin-user">
-            <span>${escapeHtml(entry.displayName || entry.username)} <span class="tag">${escapeHtml(entry.role)}</span>${
-              entry.status === "disabled" ? ' <span class="tag">已禁用</span>' : ""
-            }</span>
+        .map((entry) => {
+          const name = escapeHtml(entry.displayName || entry.username);
+          const role = entry.role === "admin" ? "管理员" : "成员";
+          const lastSeen = entry.lastLoginAt
+            ? `上次登录 ${new Date(entry.lastLoginAt).toLocaleString()}`
+            : "尚未登录";
+          const created = new Date(entry.createdAt).toLocaleDateString();
+          const sessions = `${entry.sessions} 个会话`;
+          return `<div class="kv admin-user">
+            <span class="admin-identity">
+              <strong>${name}</strong> <span class="tag">${role}</span>${
+                entry.status === "disabled" ? ' <span class="tag">已禁用</span>' : ""
+              }
+              <span class="admin-meta">${escapeHtml(lastSeen)} · ${sessions} · 创建于 ${escapeHtml(created)}</span>
+            </span>
             <span class="admin-actions">
               ${
                 entry.id === auth.user?.id
@@ -3460,8 +3496,8 @@
               }
               <button class="btn small" data-reset-user="${escapeHtml(entry.id)}">重置密码</button>
             </span>
-          </div>`,
-        )
+          </div>`;
+        })
         .join("")}`;
 
     $("#registrationOpen", panel)?.addEventListener("change", async (event) => {
@@ -3538,17 +3574,19 @@
       panel.innerHTML = '<div class="section-title">审计</div><div class="empty-note">暂无记录</div>';
       return;
     }
+    const names = new Map((state.adminUsers || []).map((user) => [user.id, user.displayName || user.username]));
     panel.innerHTML = `
       <div class="section-title">审计 ${entries.length}</div>
       <div class="audit-list">
         ${entries
           .map((entry) => {
             const when = new Date(entry.at).toLocaleString();
-            const who = entry.actorUserId ? entry.actorUserId.slice(0, 8) : "系统";
+            const actor = names.get(entry.actorUserId) || "系统";
+            const target = entry.target ? ` → ${names.get(entry.target) || entry.target}` : "";
             const detail = entry.detail ? ` · ${escapeHtml(entry.detail)}` : "";
             return `<div class="audit-row">
-              <span class="audit-action">${escapeHtml(entry.action)}</span>
-              <span class="audit-meta">${escapeHtml(who)} · ${escapeHtml(when)}${detail}</span>
+              <span class="audit-action">${escapeHtml(auditLabel(entry.action))}${escapeHtml(target)}</span>
+              <span class="audit-meta">${escapeHtml(actor)} · ${escapeHtml(when)}${detail}</span>
             </div>`;
           })
           .join("")}
