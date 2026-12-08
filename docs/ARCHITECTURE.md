@@ -239,6 +239,20 @@ Owner binding is per channel. Telegram and Feishu use unrelated sender ids, so a
 single global owner would lock the second platform out. A configured `ownerId`
 overrides automatic binding; clearing it rebinds on the next message.
 
+Files follow the same split. An adapter downloads what the sender attached and
+puts it on the `InboundMessage`; the manager writes it to
+`workspace/inbox/<channel>/<message>/` with a sanitized name and appends the
+relative paths to the prompt. The agent then reads them with its ordinary file
+tools, so no channel-specific attachment code exists in the runtime. Outbound
+files work in reverse: anything a turn writes to `workspace/outbox/` is sent by
+adapters that implement `sendFiles`, then moved to `outbox/sent/` so it is not
+delivered twice. Telegram and Discord implement both directions; the remaining
+adapters keep text-only delivery until their media APIs are verified.
+
+The cap is 20 MB per file and five files per message. A download that exceeds
+it is dropped rather than truncated, because a half-file is worse than a clear
+"could not attach this" turn.
+
 WeChat and WhatsApp are the two integrations with real operational caveats:
 WeChat iLink sessions expire, and WhatsApp uses an unofficial Web client that can
 get a number banned. Both are disabled by default and carry that warning in the

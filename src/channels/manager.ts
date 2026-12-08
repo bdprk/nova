@@ -13,6 +13,12 @@ import type {
 } from "./types.ts";
 import { chunkText, configBoolean, DedupeCache, errorMessage } from "./util.ts";
 import { NotFoundError } from "../errors.ts";
+import {
+  archiveOutbox,
+  collectOutbox,
+  describeAttachments,
+  saveInboundAttachments,
+} from "./attachments.ts";
 
 type PersistedChannels = {
   version: 1;
@@ -184,6 +190,7 @@ export class ChannelManager {
   private readonly dataDir: string;
   private readonly host: ChannelHostBridge;
   private readonly logger: NonNullable<ChannelManagerOptions["logger"]>;
+  private readonly workspaceDir: string | undefined;
   private readonly definitions = new Map<ChannelId, ChannelDefinition>();
   private readonly adapters = new Map<ChannelId, ChannelAdapter>();
   private readonly runtimeErrors = new Map<ChannelId, string>();
@@ -199,6 +206,7 @@ export class ChannelManager {
   constructor(options: ChannelManagerOptions) {
     this.dataDir = options.dataDir;
     this.host = options.host;
+    this.workspaceDir = options.workspaceDir;
     this.logger =
       options.logger ??
       ((level, message, detail) => {
@@ -536,7 +544,7 @@ export class ChannelManager {
 
   private enqueueInbound(id: ChannelId, message: InboundMessage): Promise<void> {
     if (this.dedupe.isDuplicate(`${id}:${message.messageId}`)) return Promise.resolve();
-    if (message.text.trim().length === 0) return Promise.resolve();
+    if (message.text.trim().length === 0 && (message.attachments?.length ?? 0) === 0) return Promise.resolve();
     const key = `${id}:${message.chatId}`;
     const previous = this.queues.get(key) ?? Promise.resolve();
     const next = previous
@@ -575,7 +583,9 @@ export class ChannelManager {
       }
       const conversationId = await this.ensureConversation(id);
       await adapter.setTyping?.(target, true).catch(() => undefined);
-      const result = await this.host.ask(conversationId, message.text);
+      const saved = await this.saveInbound(id, message);
+      const prompt = `${message.text.trim()}${describeAttachments(saved)}`.trim();
+      const result = await this.host.ask(conversationId, prompt);
       const answer =
         result.status === "done" && result.answer?.trim()
           ? result.answer.trim()
@@ -583,6 +593,7 @@ export class ChannelManager {
             ? "Something went wrong while processing this message."
             : "I could not produce an answer. Please try again.";
       for (const part of chunkText(answer, CHUNK_LIMITS[id])) await adapter.sendText(target, part);
+      await this.deliverOutbox(id, adapter, target);
     } catch (error) {
       this.logger("error", "Channel message processing failed", {
         channel: id,
@@ -592,6 +603,54 @@ export class ChannelManager {
       await adapter.sendText(target, "Something went wrong while processing this message.").catch(() => undefined);
     } finally {
       await adapter.setTyping?.(target, false).catch(() => undefined);
+    }
+  }
+
+  /**
+   * Saves any attached files under the account workspace so the agent can read
+   * them with its normal file tools. A channel without a workspace still
+   * answers text; the attachments are simply skipped.
+   */
+  private async saveInbound(id: ChannelId, message: InboundMessage) {
+    if (!this.workspaceDir || !message.attachments?.length) return [];
+    try {
+      return await saveInboundAttachments(
+        join(this.workspaceDir, "inbox"),
+        id,
+        message.messageId,
+        message.attachments,
+      );
+    } catch (error) {
+      this.logger("warn", "Could not save inbound attachments", {
+        channel: id,
+        messageId: message.messageId,
+        error: errorMessage(error),
+      });
+      return [];
+    }
+  }
+
+  /**
+   * Files the agent wrote into `outbox/` are sent to the chat, then archived.
+   * Only adapters that implement `sendFiles` take part; the rest keep text.
+   */
+  private async deliverOutbox(
+    id: ChannelId,
+    adapter: ChannelAdapter,
+    target: ChannelTarget,
+  ): Promise<void> {
+    if (!this.workspaceDir || !adapter.sendFiles) return;
+    const outboxDir = join(this.workspaceDir, "outbox");
+    const files = await collectOutbox(outboxDir);
+    if (files.length === 0) return;
+    try {
+      await adapter.sendFiles(target, files);
+      await archiveOutbox(outboxDir, files);
+    } catch (error) {
+      this.logger("warn", "Could not deliver outbound files", {
+        channel: id,
+        error: errorMessage(error),
+      });
     }
   }
 

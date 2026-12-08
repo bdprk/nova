@@ -93,3 +93,53 @@ test("test send refuses a disabled channel before touching the adapter", async (
   );
   await manager.stop();
 });
+
+test("an inbound file is saved in the workspace and named in the prompt", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
+  const workspaceDir = join(dataDir, "workspace");
+  let asked: string | undefined;
+  const recording: ChannelHostBridge = {
+    async ensureConversation(channelId) {
+      return `conversation-${channelId}`;
+    },
+    async ask(_conversationId, text) {
+      asked = text;
+      return { status: "done", answer: "ok" };
+    },
+  };
+  const manager = new ChannelManager({ dataDir, workspaceDir, host: recording });
+  await manager.start();
+  const sent: string[] = [];
+  (manager as unknown as { adapters: Map<string, unknown> }).adapters.set("telegram", {
+    id: "telegram",
+    label: "Telegram",
+    async start() {},
+    async stop() {},
+    async sendText(_target: unknown, text: string) {
+      sent.push(text);
+    },
+    onMessage() {},
+    status() {
+      return { status: "connected" };
+    },
+  });
+
+  await (manager as unknown as {
+    processInbound(id: ChannelId, message: unknown): Promise<void>;
+  }).processInbound("telegram", {
+    channel: "telegram",
+    messageId: "77",
+    chatId: "chat-1",
+    chatType: "direct",
+    senderId: "sender-1",
+    text: "summarize this",
+    timestamp: Date.now(),
+    attachments: [{ name: "notes.txt", mimeType: "text/plain", data: new TextEncoder().encode("hello") }],
+  });
+
+  assert.match(asked ?? "", /summarize this/);
+  assert.match(asked ?? "", /inbox\/telegram\/77\/notes\.txt/);
+  assert.deepEqual(sent, ["ok"]);
+  assert.equal(await readFile(join(workspaceDir, "inbox", "telegram", "77", "notes.txt"), "utf8"), "hello");
+  await manager.stop();
+});
