@@ -147,6 +147,46 @@ try {
 
   const bobListing = await call(bob, "/api/workspace");
   check("bob sees only his own workspace", bobListing.body?.entries?.[0]?.name, "secret.md");
+
+  const written = await call(alice, "/api/workspace/file", {
+    method: "PUT",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ path: "notes/todo.md", text: "- ship\n- rest\n" }),
+  });
+  check("alice creates a file from the browser", written.status, 200);
+  check("the response says it was created", written.body?.file?.created, true);
+
+  const reread = await call(alice, "/api/workspace/file?path=notes/todo.md");
+  check("the new file reads back exactly", reread.body?.text, "- ship\n- rest\n");
+
+  const overwritten = await call(alice, "/api/workspace/file", {
+    method: "PUT",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ path: "notes/todo.md", text: "done\n" }),
+  });
+  check("an existing file is updated, not recreated", overwritten.body?.file?.created, false);
+
+  const noCsrf = await call(alice, "/api/workspace/file", {
+    method: "PUT",
+    body: JSON.stringify({ path: "notes/evil.md", text: "x" }),
+  });
+  check("a write without CSRF is refused", noCsrf.status, 403);
+
+  const writeTraversal = await call(alice, "/api/workspace/file", {
+    method: "PUT",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ path: "../escape.md", text: "x" }),
+  });
+  check("a write cannot escape the workspace", writeTraversal.status, 400);
+
+  const bobOverwrite = await call(bob, "/api/workspace/file", {
+    method: "PUT",
+    csrf: bobReg.body?.csrf,
+    body: JSON.stringify({ path: "notes/plan.md", text: "bob was here" }),
+  });
+  check("bob's write lands in his own shard", bobOverwrite.status, 200);
+  const alicePlan = await call(alice, "/api/workspace/file?path=notes/plan.md");
+  check("alice's file is unchanged", alicePlan.body?.text, "# Plan\nship it\n");
 } catch (error) {
   console.error("Workspace test failed:", error.message);
   console.error(log.slice(-2000));

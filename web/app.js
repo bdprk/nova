@@ -71,7 +71,7 @@
     sandbox: null,
     usage: null,
     search: { query: "", hits: [], scanned: 0, busy: false },
-    workspace: { path: "", entries: [], file: null, busy: false, loaded: false },
+    workspace: { path: "", entries: [], file: null, busy: false, loaded: false, editing: false, draft: "" },
     knownNotifications: new Set(),
     drawer: null,
     drawerTrigger: null,
@@ -1597,6 +1597,10 @@
     els.drawerBody.innerHTML = `
       <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看。换行保存的文本、笔记和代码都在这里。</div>
       <div class="ws-crumbs">${crumbs}</div>
+      <div class="ws-actions">
+        <input id="wsNewName" type="text" placeholder="新文件名，例如 notes/ideas.md" autocomplete="off" />
+        <button class="btn small" id="wsNewFile">新建文件</button>
+      </div>
       <div class="ws-list">
         ${ws.busy ? '<div class="empty-note">正在读取…</div>' : ""}
         ${
@@ -1618,10 +1622,18 @@
           ? `<div class="ws-file">
               <div class="ws-file-head">
                 <strong>${escapeHtml(ws.file.path)}</strong>
-                <button class="btn small" id="wsFileClose">关闭</button>
+                <span class="ws-file-actions">
+                  <button class="btn small" id="wsFileEdit">${ws.editing ? "取消" : "编辑"}</button>
+                  ${ws.editing ? '<button class="btn small primary" id="wsFileSave">保存</button>' : ""}
+                  <button class="btn small" id="wsFileClose">关闭</button>
+                </span>
               </div>
               <div class="ws-file-meta">${formatBytes(ws.file.bytes)}</div>
-              <pre class="ws-file-body">${escapeHtml(ws.file.text)}</pre>
+              ${
+                ws.editing
+                  ? `<textarea class="ws-file-body ws-editor" id="wsFileText" spellcheck="false">${escapeHtml(ws.draft)}</textarea>`
+                  : `<pre class="ws-file-body">${escapeHtml(ws.file.text)}</pre>`
+              }
             </div>`
           : ""
       }`;
@@ -1637,7 +1649,20 @@
     });
     $("#wsFileClose", els.drawerBody)?.addEventListener("click", () => {
       state.workspace.file = null;
+      state.workspace.editing = false;
+      state.workspace.draft = "";
       renderWorkspaceDrawer();
+    });
+    $("#wsFileEdit", els.drawerBody)?.addEventListener("click", () => {
+      state.workspace.editing = !state.workspace.editing;
+      state.workspace.draft = state.workspace.editing ? state.workspace.file?.text || "" : "";
+      renderWorkspaceDrawer();
+      if (state.workspace.editing) $("#wsFileText", els.drawerBody)?.focus();
+    });
+    $("#wsFileSave", els.drawerBody)?.addEventListener("click", () => void saveWorkspaceFile());
+    $("#wsNewFile", els.drawerBody)?.addEventListener("click", () => void createWorkspaceFile());
+    $("#wsNewName", els.drawerBody)?.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") void createWorkspaceFile();
     });
   }
 
@@ -1649,7 +1674,15 @@
     try {
       const data = await api(`/api/workspace?path=${encodeURIComponent(path)}`);
       if (state.drawer !== "workspace") return;
-      state.workspace = { path: data.path || path, entries: data.entries || [], file: null, busy: false, loaded: true };
+      state.workspace = {
+        path: data.path || path,
+        entries: data.entries || [],
+        file: null,
+        busy: false,
+        loaded: true,
+        editing: false,
+        draft: "",
+      };
     } catch (error) {
       state.workspace.busy = false;
       toast("读取工作区失败", error.message, "error");
@@ -1662,10 +1695,58 @@
       const file = await api(`/api/workspace/file?path=${encodeURIComponent(path)}`);
       if (state.drawer !== "workspace") return;
       state.workspace.file = file;
+      state.workspace.editing = false;
+      state.workspace.draft = "";
       renderWorkspaceDrawer();
       $(".ws-file", els.drawerBody)?.scrollIntoView({ block: "nearest" });
     } catch (error) {
       toast("无法打开文件", error.message, "error");
+    }
+  }
+
+  async function saveWorkspaceFile() {
+    const file = state.workspace.file;
+    const area = $("#wsFileText", els.drawerBody);
+    if (!file || !area) return;
+    const button = $("#wsFileSave", els.drawerBody);
+    if (button) button.disabled = true;
+    try {
+      const saved = await api("/api/workspace/file", {
+        method: "PUT",
+        body: JSON.stringify({ path: file.path, text: area.value }),
+      });
+      if (state.drawer !== "workspace") return;
+      state.workspace.file = { path: saved.file.path, text: area.value, bytes: saved.file.bytes, truncated: false };
+      state.workspace.editing = false;
+      state.workspace.draft = "";
+      renderWorkspaceDrawer();
+      toast("已保存", saved.file.path, "info");
+    } catch (error) {
+      if (button) button.disabled = false;
+      toast("保存失败", error.message, "error");
+    }
+  }
+
+  async function createWorkspaceFile() {
+    const input = $("#wsNewName", els.drawerBody);
+    const name = input?.value.trim() || "";
+    if (!name) {
+      input?.focus();
+      return;
+    }
+    const dir = state.workspace.path;
+    const path = dir ? `${dir}/${name.replace(/^\/+/, "")}` : name.replace(/^\/+/, "");
+    try {
+      await api("/api/workspace/file", { method: "PUT", body: JSON.stringify({ path, text: "" }) });
+      if (state.drawer !== "workspace") return;
+      await openWorkspaceDir(dir);
+      await openWorkspaceFile(path);
+      state.workspace.editing = true;
+      state.workspace.draft = "";
+      renderWorkspaceDrawer();
+      $("#wsFileText", els.drawerBody)?.focus();
+    } catch (error) {
+      toast("新建失败", error.message, "error");
     }
   }
 

@@ -498,6 +498,15 @@ async function handleApi(
     sendJson(res, 200, await host.readWorkspaceFile(file));
     return;
   }
+  if (path === "/api/workspace/file" && method === "PUT") {
+    const body = await readJson(req);
+    const file = textField(body, "path");
+    const text = textField(body, "text");
+    if (!file) throw new HttpError(400, "path is required");
+    if (text === undefined) throw new HttpError(400, "text is required");
+    sendJson(res, 200, { file: await host.writeWorkspaceFile(file, text) });
+    return;
+  }
 
   if (path === "/api/skills" && method === "GET") {
     sendJson(res, 200, { skills: await host.skills.list(), errors: host.skills.listErrors() });

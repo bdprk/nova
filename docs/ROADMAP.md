@@ -169,7 +169,9 @@ runner is never silently used as a fallback.
   instance without a model key. Screenshots are still pending.
 - **Done**: workspace browser. The drawer lists one directory at a time,
   previews text files, and is guarded by the same containment module as the
-  agent's file tools; a traversal is a 400 and a missing file is a 404.
+  agent's file tools; a traversal is a 400 and a missing file is a 404. Files
+  can be created and edited from the drawer, so a user can write a note the
+  agent reads on its next turn.
 
 Exit criteria: a new user can install, configure one channel, and chat without
 reading source code.

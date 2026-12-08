@@ -90,9 +90,9 @@ not mockups.
 - **Routines** — scheduled prompts ("every day at 08:00", "every 2 hours", "once at..."). Each run posts into its conversation, survives restarts, and adds a notification when it finishes.
 - **Private workspace** — `list_files`, `read_file`, `write_file`, `edit_file`, and
   `search_files` confined to `data/workspace`, plus a workspace drawer that
-  browses and previews the same files. One path-containment module guards both
-  the tools and the HTTP API, so a traversal the UI rejects is also rejected by
-  the agent, and each account can only see its own shard.
+  browses, previews, creates and edits the same files. One path-containment
+  module guards both the tools and the HTTP API, so a traversal the UI rejects
+  is also rejected by the agent, and each account can only see its own shard.
 - **Approvals for file changes** — overwriting or editing an existing workspace file parks the tool on a durable approval signal. The web UI shows a pending bar; the run resumes only after Allow or Deny, even across a restart.
 - **Approvals for commands** — the default policy answers `ask` for `run_command`, so a command parks on the same durable signal before anything executes.
 - **Web fetch** — `fetch_url` with private-network blocking; disabled networking simply returns a tool error.
