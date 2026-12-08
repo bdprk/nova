@@ -1,4 +1,6 @@
 import { DWClient, TOPIC_ROBOT } from "dingtalk-stream";
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+import { downloadFile, guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
 import { errorMessage, requiredString } from "./util.ts";
 
@@ -17,6 +19,11 @@ type DingTalkRobotMessage = {
   createAt?: number;
   msgtype?: string;
   text?: { content?: string };
+  content?: {
+    downloadCode?: string;
+    fileName?: string;
+    pictureDownloadCode?: string;
+  };
   sessionWebhook?: string;
   sessionWebhookExpiredTime?: number;
 };
@@ -106,11 +113,41 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
     }
   }
 
+  /**
+   * DingTalk never puts bytes in the stream frame. A picture or file arrives as
+   * a download code that has to be exchanged for a short-lived URL first.
+   */
+  async function fetchAttachment(data: DingTalkRobotMessage): Promise<InboundAttachment[]> {
+    const downloadCode = data.content?.downloadCode ?? data.content?.pictureDownloadCode;
+    if (!downloadCode || !data.msgId) return [];
+    try {
+      const token = await accessToken();
+      const response = await fetch("https://api.dingtalk.com/v1.0/robot/messageFiles/download", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-acs-dingtalk-access-token": token },
+        body: JSON.stringify({ downloadCode, robotCode }),
+      });
+      if (!response.ok) return [];
+      const payload = (await response.json()) as { downloadUrl?: string };
+      if (!payload.downloadUrl) return [];
+      const bytes = await downloadFile(payload.downloadUrl);
+      const isPicture = data.msgtype === "picture";
+      const fallback = isPicture ? `picture-${data.msgId}.jpg` : `file-${data.msgId}`;
+      const name = safeFileName(data.content?.fileName || fallback, fallback);
+      return [{ name, mimeType: guessMimeType(name), data: bytes }];
+    } catch {
+      // A failed download must not lose the message itself.
+      return [];
+    }
+  }
+
   async function processMessage(raw: DingTalkStreamMessage): Promise<void> {
     const data = JSON.parse(raw.data) as DingTalkRobotMessage;
-    if (data.msgtype && data.msgtype !== "text") return;
-    const text = data.text?.content?.trim();
-    if (!text || !data.msgId) return;
+    const supported = !data.msgtype || ["text", "picture", "file"].includes(data.msgtype);
+    if (!supported || !data.msgId) return;
+    const text = data.text?.content?.trim() ?? "";
+    const attachments = await fetchAttachment(data);
+    if (!text && attachments.length === 0) return;
     const isGroup = data.conversationType === "2";
     const directId = data.senderStaffId || data.senderId;
     if (!isGroup && !directId) return;
@@ -135,7 +172,25 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
       senderName: data.senderNick,
       text,
       timestamp: data.createAt ?? Date.now(),
+      ...(attachments.length > 0 ? { attachments } : {}),
     });
+  }
+
+  /** Uploads a file and returns the media id the robot message refers to. */
+  async function uploadMedia(file: OutboundAttachment): Promise<string> {
+    const token = await accessToken();
+    const form = new FormData();
+    form.append("type", "file");
+    form.append("media", new Blob([Buffer.from(file.data)], { type: file.mimeType }), safeFileName(file.name));
+    const response = await fetch(
+      `https://oapi.dingtalk.com/media/upload?access_token=${encodeURIComponent(token)}`,
+      { method: "POST", body: form },
+    );
+    const data = (await response.json()) as { errcode?: number; errmsg?: string; media_id?: string };
+    if (!response.ok || (data.errcode !== undefined && data.errcode !== 0) || !data.media_id) {
+      throw new Error(`DingTalk upload failed: ${data.errmsg ?? response.statusText}`);
+    }
+    return data.media_id;
   }
 
   return {
@@ -210,6 +265,57 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
         return;
       }
       throw new Error("Unknown DingTalk chat target");
+    },
+
+    async sendFiles(target: ChannelTarget, files: OutboundAttachment[]): Promise<void> {
+      const context = chatContexts.get(target.chatId);
+      const token = await accessToken();
+      for (const file of files) {
+        if (file.data.byteLength > MAX_ATTACHMENT_BYTES) continue;
+        const mediaId = await uploadMedia(file);
+        const name = safeFileName(file.name);
+        const isPicture = file.mimeType.startsWith("image/");
+        const fileType = name.split(".").pop() ?? "file";
+        const body = isPicture
+          ? { msgtype: "picture", picture: { media_id: mediaId } }
+          : {
+              msgtype: "file",
+              file: { media_id: mediaId, file_name: name, file_type: fileType },
+            };
+        if (context?.sessionWebhook && (!context.sessionWebhookExpiry || context.sessionWebhookExpiry > Date.now())) {
+          await postJson(context.sessionWebhook, body, token);
+          continue;
+        }
+        if (target.chatId.startsWith("c2c:")) {
+          const userId = context?.senderStaffId ?? target.chatId.slice("c2c:".length);
+          if (!userId) throw new Error("DingTalk direct recipient is unknown");
+          await postJson(
+            "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend",
+            {
+              robotCode,
+              userIds: [userId],
+              msgKey: isPicture ? "sampleImageMsg" : "sampleFile",
+              msgParam: JSON.stringify(isPicture ? { photoURL: mediaId } : { mediaId, fileName: name, fileType }),
+            },
+            token,
+          );
+          continue;
+        }
+        if (target.chatId.startsWith("group:")) {
+          await postJson(
+            "https://api.dingtalk.com/v1.0/robot/groupMessages/send",
+            {
+              openConversationId: target.chatId.slice("group:".length),
+              robotCode,
+              msgKey: isPicture ? "sampleImageMsg" : "sampleFile",
+              msgParam: JSON.stringify(isPicture ? { photoURL: mediaId } : { mediaId, fileName: name, fileType }),
+            },
+            token,
+          );
+          continue;
+        }
+        throw new Error("Unknown DingTalk chat target");
+      }
     },
 
     onMessage(next: InboundHandler): void {

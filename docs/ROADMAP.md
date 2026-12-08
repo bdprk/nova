@@ -31,7 +31,7 @@ Non-goals for v1.0:
 | MCP | `@earendil-works/pi-mcp` client for stdio and Streamable HTTP servers, manifest at `data/mcp/servers.json`, status and tools API |
 | Policy | First-match rule engine at `data/policy.json`, evaluated by sandbox command execution and exposed through the API |
 | Sandbox | `none` by default; `microsandbox` microVM (Windows/desktop), `opensandbox` remote container (VPS), or `local` host runner; deny-by-default network, durable approval before `run_command`, no host fallback |
-| Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, file in/out on Telegram and Discord, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
+| Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, file in/out on every channel except WeChat, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
 | UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
 | Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage, per-account persona and name |
@@ -54,8 +54,9 @@ return the new fields; the web client renders memory, channels, and skills.
 - Reconnect/backoff verification for Telegram, Discord, DingTalk, QQ, WeChat,
   WhatsApp.
 - Per-channel rate limiting and duplicate suppression under load.
-- Attachment send/receive for Telegram, Discord, Feishu, DingTalk, QQ; WeChat
-  text-only until media upload is validated.
+- **Done**: attachment send/receive for Telegram, Discord, Feishu, DingTalk, QQ,
+  and WhatsApp. WeChat (iLink) stays text-only until its media upload contract
+  is published or validated against a live tenant.
 
 Exit criteria: a message sent from each platform produces one agent run and one
 reply, and a restart does not duplicate or drop messages.

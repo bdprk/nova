@@ -3,11 +3,14 @@ import { join } from "node:path";
 import makeWASocket, {
   Browsers,
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   type WASocket,
   useMultiFileAuthState,
 } from "baileys";
 import QRCode from "qrcode";
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+import { guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
 import { errorMessage } from "./util.ts";
 
@@ -36,6 +39,29 @@ const silentLogger: SilentLogger = {
   warn: () => undefined,
   error: () => undefined,
 };
+
+/**
+ * Baileys exposes media as a message part, not as bytes. This returns the part
+ * plus a sensible file name, or `undefined` when the message carries no file.
+ */
+function mediaPart(message: Record<string, unknown>): { part: Record<string, unknown>; fallbackName: string } | undefined {
+  const documentWithCaption = message.documentWithCaptionMessage as
+    | { message?: Record<string, unknown> }
+    | undefined;
+  const inner = documentWithCaption?.message ?? message;
+  const candidates: Array<[string, string]> = [
+    ["imageMessage", "image.jpg"],
+    ["videoMessage", "video.mp4"],
+    ["audioMessage", "audio.ogg"],
+    ["documentMessage", "document"],
+    ["stickerMessage", "sticker.webp"],
+  ];
+  for (const [key, fallbackName] of candidates) {
+    const part = inner[key] as Record<string, unknown> | undefined;
+    if (part) return { part, fallbackName };
+  }
+  return undefined;
+}
 
 export function createWhatsAppAdapter(_config: Record<string, unknown>, dataDir: string): ChannelAdapter {
   const authDir = join(dataDir, "channels", "whatsapp-auth");
@@ -129,8 +155,12 @@ export function createWhatsAppAdapter(_config: Record<string, unknown>, dataDir:
         const text =
           message.message.conversation ??
           message.message.extendedTextMessage?.text ??
+          (message.message.imageMessage as { caption?: string } | undefined)?.caption ??
+          (message.message.videoMessage as { caption?: string } | undefined)?.caption ??
+          (message.message.documentMessage as { caption?: string } | undefined)?.caption ??
           "";
-        if (!text.trim()) continue;
+        const media = mediaPart(message.message as Record<string, unknown>);
+        if (!text.trim() && !media) continue;
         const rawTimestamp = message.messageTimestamp;
         const seconds =
           typeof rawTimestamp === "number"
@@ -139,16 +169,33 @@ export function createWhatsAppAdapter(_config: Record<string, unknown>, dataDir:
               ? Number(rawTimestamp.toString())
               : undefined;
         const senderId = jid.endsWith("@g.us") ? (message.key.participant ?? jid) : jid;
-        void handler?.({
-          channel: "whatsapp",
-          messageId,
-          chatId: jid,
-          chatType,
-          senderId,
-          ...(message.pushName ? { senderName: message.pushName } : {}),
-          text: text.trim(),
-          timestamp: seconds && Number.isFinite(seconds) ? seconds * 1_000 : Date.now(),
-        }).catch(() => undefined);
+        const timestamp = seconds && Number.isFinite(seconds) ? seconds * 1_000 : Date.now();
+        void (async () => {
+          const attachments: InboundAttachment[] = [];
+          if (media) {
+            try {
+              const buffer = await downloadMediaMessage(message as never, "buffer", {});
+              const declared = typeof media.part.fileName === "string" ? media.part.fileName : "";
+              const name = safeFileName(declared || media.fallbackName, media.fallbackName);
+              if (buffer.byteLength > 0 && buffer.byteLength <= MAX_ATTACHMENT_BYTES) {
+                attachments.push({ name, mimeType: guessMimeType(name, typeof media.part.mimetype === "string" ? media.part.mimetype : undefined), data: new Uint8Array(buffer) });
+              }
+            } catch {
+              // A failed media download keeps the caption; the turn still runs.
+            }
+          }
+          await handler?.({
+            channel: "whatsapp",
+            messageId,
+            chatId: jid,
+            chatType,
+            senderId,
+            ...(message.pushName ? { senderName: message.pushName } : {}),
+            text: text.trim(),
+            timestamp,
+            ...(attachments.length > 0 ? { attachments } : {}),
+          });
+        })().catch(() => undefined);
       }
     });
   }
@@ -179,6 +226,24 @@ export function createWhatsAppAdapter(_config: Record<string, unknown>, dataDir:
     async sendText(target: ChannelTarget, text: string): Promise<void> {
       if (!socket) throw new Error("WhatsApp is not connected");
       await socket.sendMessage(target.chatId, { text });
+    },
+
+    async sendFiles(target: ChannelTarget, files: OutboundAttachment[]): Promise<void> {
+      if (!socket) throw new Error("WhatsApp is not connected");
+      for (const file of files) {
+        if (file.data.byteLength === 0 || file.data.byteLength > MAX_ATTACHMENT_BYTES) continue;
+        const buffer = Buffer.from(file.data);
+        const name = safeFileName(file.name);
+        if (file.mimeType.startsWith("image/")) {
+          await socket.sendMessage(target.chatId, { image: buffer, mimetype: file.mimeType, fileName: name });
+        } else if (file.mimeType.startsWith("video/")) {
+          await socket.sendMessage(target.chatId, { video: buffer, mimetype: file.mimeType, fileName: name });
+        } else if (file.mimeType.startsWith("audio/")) {
+          await socket.sendMessage(target.chatId, { audio: buffer, mimetype: file.mimeType, fileName: name });
+        } else {
+          await socket.sendMessage(target.chatId, { document: buffer, mimetype: file.mimeType, fileName: name });
+        }
+      }
     },
 
     async setTyping(target: ChannelTarget, typing: boolean): Promise<void> {

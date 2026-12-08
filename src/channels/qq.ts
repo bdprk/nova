@@ -1,6 +1,8 @@
 import WebSocket from "ws";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+import { downloadFile, guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
 import { configBoolean, errorMessage, requiredString } from "./util.ts";
 
@@ -20,6 +22,12 @@ type QQMessage = {
   timestamp?: string | number;
   group_openid?: string;
   author?: { user_openid?: string; member_openid?: string };
+  attachments?: Array<{
+    content_type?: string;
+    filename?: string;
+    url?: string;
+    size?: number;
+  }>;
 };
 
 type QQPayload = {
@@ -152,7 +160,8 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
     if (!payload.id || !senderId || !conversationId) return;
     const chatId = isGroup ? `group:${conversationId}` : `c2c:${conversationId}`;
     const text = (payload.content ?? "").replace(/^<@!?[^>]+>\s*/, "").trim();
-    if (!text) return;
+    const files = payload.attachments ?? [];
+    if (!text && files.length === 0) return;
     replyContexts.set(chatId, {
       messageId: payload.id,
       sequence: 0,
@@ -166,15 +175,31 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
         : payload.timestamp
           ? Date.parse(payload.timestamp)
           : Date.now();
-    void handler?.({
-      channel: "qq",
-      messageId: payload.id,
-      chatId,
-      chatType: isGroup ? "group" : "direct",
-      senderId,
-      text,
-      timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
-    }).catch(() => undefined);
+    void (async () => {
+      const attachments: InboundAttachment[] = [];
+      for (const file of files.slice(0, 5)) {
+        if (!file.url) continue;
+        try {
+          const data = await downloadFile(file.url);
+          if (data.byteLength === 0 || data.byteLength > MAX_ATTACHMENT_BYTES) continue;
+          const fallback = file.content_type?.startsWith("image/") ? `image-${payload.id}.png` : `file-${payload.id}`;
+          const name = safeFileName(file.filename || fallback, fallback);
+          attachments.push({ name, mimeType: guessMimeType(name, file.content_type), data });
+        } catch {
+          // QQ attachment URLs expire quickly; a miss leaves the text intact.
+        }
+      }
+      await handler?.({
+        channel: "qq",
+        messageId: payload.id as string,
+        chatId,
+        chatType: isGroup ? "group" : "direct",
+        senderId,
+        text,
+        timestamp: Number.isFinite(timestamp) ? timestamp : Date.now(),
+        ...(attachments.length > 0 ? { attachments } : {}),
+      });
+    })().catch(() => undefined);
   }
 
   function handlePayload(payload: QQPayload): void {
@@ -328,6 +353,65 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
     }
   }
 
+  function mediaKind(mimeType: string): 1 | 2 | 3 | 4 {
+    if (mimeType.startsWith("image/")) return 1;
+    if (mimeType.startsWith("video/")) return 2;
+    if (mimeType.startsWith("audio/")) return 3;
+    return 4;
+  }
+
+  async function sendFiles(target: ChannelTarget, files: OutboundAttachment[]): Promise<void> {
+    const token = await accessToken();
+    const context = replyContexts.get(target.chatId);
+    if (!context) throw new Error("QQ cannot reply before receiving a message in this chat");
+    if (context.expiresAt <= Date.now()) {
+      replyContexts.delete(target.chatId);
+      saveContexts();
+      throw new Error("QQ passive reply window expired; wait for the user to send a new message");
+    }
+    const isGroup = target.chatId.startsWith("group:");
+    const openId = target.chatId.slice(isGroup ? "group:".length : "c2c:".length);
+    if (!openId) throw new Error("QQ chat target is invalid");
+    const scope = isGroup ? `groups/${encodeURIComponent(openId)}` : `users/${encodeURIComponent(openId)}`;
+    for (const file of files) {
+      if (file.data.byteLength === 0 || file.data.byteLength > MAX_ATTACHMENT_BYTES) continue;
+      const name = safeFileName(file.name);
+      const kind = mediaKind(file.mimeType);
+      // QQ accepts local bytes as base64 for the file-upload step and returns a
+      // file_info token that the following media message refers to.
+      const upload = await fetch(`${apiBase}/v2/${scope}/files`, {
+        method: "POST",
+        headers: { authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          file_type: kind,
+          file_data: Buffer.from(file.data).toString("base64"),
+          srv_send_msg: false,
+        }),
+      });
+      const uploaded = (await upload.json()) as { file_info?: string; message?: string };
+      if (!upload.ok || !uploaded.file_info) {
+        throw new Error(`QQ file upload failed (${upload.status}): ${uploaded.message ?? "unknown error"}`);
+      }
+      context.sequence += 1;
+      saveContexts();
+      const response = await fetch(`${apiBase}/v2/${scope}/messages`, {
+        method: "POST",
+        headers: { authorization: `QQBot ${token}`, "content-type": "application/json" },
+        body: JSON.stringify({
+          content: name,
+          msg_type: 7,
+          media: { file_info: uploaded.file_info },
+          msg_id: context.messageId,
+          msg_seq: context.sequence,
+        }),
+      });
+      if (!response.ok) {
+        const detail = await response.text();
+        throw new Error(`QQ media send failed (${response.status}): ${detail.slice(0, 200)}`);
+      }
+    }
+  }
+
   return {
     id: "qq",
     label: "QQ",
@@ -354,6 +438,7 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
     },
 
     sendText: sendMessage,
+    sendFiles,
 
     onMessage(next: InboundHandler): void {
       handler = next;
