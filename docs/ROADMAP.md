@@ -163,7 +163,8 @@ runner is never silently used as a fallback.
   (`desktop/sync-app.ps1` + `go tool mygo build`).
 - **Done**: transcript search. `GET /api/search?q=` scans every conversation in
   the account newest-first, returns user and assistant hits with excerpts, and
-  the search drawer jumps to the message and highlights it.
+  the search drawer jumps to the message and highlights it. `Ctrl+K` opens the
+  drawer; multiple words are ANDed and quoted phrases match literally.
 - **Done**: `npm run demo` walks thirteen product surfaces on a throwaway
   instance without a model key. Screenshots are still pending.
 

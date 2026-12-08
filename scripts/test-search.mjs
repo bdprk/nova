@@ -163,6 +163,12 @@ try {
   const userHits = await call(alice, "/api/search?q=RELEASE");
   check("search is case-insensitive and finds both sides", userHits.body?.hits?.length, 2);
 
+  const multi = await call(alice, "/api/search?q=friday%20migration");
+  check("multiple words are ANDed", multi.body?.hits?.length, 1);
+
+  const partial = await call(alice, "/api/search?q=friday%20zzz-not-here");
+  check("one missing word rejects the message", partial.body?.hits?.length, 0);
+
   const miss = await call(alice, "/api/search?q=zzz-not-here");
   check("an absent phrase finds nothing", miss.body?.hits?.length, 0);
 

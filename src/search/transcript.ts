@@ -36,11 +36,26 @@ export function entryText(entry: EntryRecord): { kind: "user" | "assistant"; tex
 
 export function makeExcerpt(text: string, query: string, radius = 70): string {
   const flat = text.replace(/\s+/g, " ").trim();
-  const at = flat.toLowerCase().indexOf(query.trim().toLowerCase());
+  const haystack = flat.toLowerCase();
+  const positions = queryTerms(query)
+    .map((term) => haystack.indexOf(term))
+    .filter((index) => index >= 0);
+  const at = positions.length > 0 ? Math.min(...positions) : -1;
   if (at < 0) return flat.slice(0, radius * 2);
+  const matchLength = queryTerms(query).find((term) => haystack.startsWith(term, at))?.length ?? query.trim().length;
   const start = Math.max(0, at - radius);
-  const end = Math.min(flat.length, at + query.length + radius);
+  const end = Math.min(flat.length, at + matchLength + radius);
   return `${start > 0 ? "…" : ""}${flat.slice(start, end)}${end < flat.length ? "…" : ""}`;
+}
+
+/** Split a query into lowercase terms. Quoted phrases stay whole. */
+export function queryTerms(query: string): string[] {
+  const terms: string[] = [];
+  for (const raw of query.toLowerCase().match(/"[^"]+"|\S+/g) ?? []) {
+    const term = raw.replace(/^"|"$/g, "").trim();
+    if (term.length > 0 && !terms.includes(term)) terms.push(term);
+  }
+  return terms;
 }
 
 export function rankTranscriptHits(
@@ -49,14 +64,14 @@ export function rankTranscriptHits(
   query: string,
   limit: number,
 ): TranscriptHit[] {
-  const needle = query.trim().toLowerCase();
-  if (needle.length === 0) return [];
+  const terms = queryTerms(query);
+  if (terms.length === 0) return [];
   const hits: TranscriptHit[] = [];
   for (const entry of entries) {
     const content = entryText(entry);
     if (!content) continue;
-    const at = content.text.toLowerCase().indexOf(needle);
-    if (at < 0) continue;
+    const haystack = content.text.toLowerCase();
+    if (!terms.every((term) => haystack.includes(term))) continue;
     hits.push({
       conversationId,
       entryId: entry.id,

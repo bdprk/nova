@@ -98,7 +98,11 @@ try {
     method: "POST",
     body: JSON.stringify({ title: "Demo" }),
   });
-  step(4, "conversation created", conversation.conversation.title);
+  await call(`/api/conversations/${conversation.conversation.id}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ text: "The demo release ships on Friday." }),
+  });
+  step(4, "conversation created with one message", conversation.conversation.title);
 
   const memory = await call("/api/memory", {
     method: "POST",
@@ -157,6 +161,7 @@ try {
 
   const search = await call("/api/search?q=demo");
   if (!Array.isArray(search.hits) || search.scanned < 1) throw new Error("search returned an unexpected shape");
+  if (search.hits.length < 1) throw new Error("search did not find the demo message");
   step(
     13,
     "transcript search scanned every conversation",

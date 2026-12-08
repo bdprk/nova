@@ -49,11 +49,12 @@ not mockups.
 - **Portable memory** — the whole memory store exports as readable JSON from the
   memory drawer and imports back with text-level deduplication, so a user can
   back up, edit or move their memory without touching SQLite.
-- **Transcript search** — one query scans every conversation in the account
-  (newest first) and returns the matching user and assistant messages with a
-  short excerpt. Clicking a hit opens that conversation and highlights the
-  message, loading older pages when needed. Tool output and system prompts are
-  not searched.
+- **Transcript search** — `Ctrl+K` opens search; one query scans every
+  conversation in the account (newest first) and returns the matching user and
+  assistant messages with a highlighted excerpt. Space-separated words must all
+  appear, and a quoted phrase must appear literally. Clicking a hit opens that
+  conversation and flashes the message, loading older pages when needed. Tool
+  output and system prompts are not searched.
 - **Skills** — a `SKILL.md` registry under `data/skills`. The agent sees names and
   descriptions, then loads full instructions with `load_skill`. Create and delete
   skills from the web UI or the API.

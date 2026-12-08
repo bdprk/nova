@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { entryText, makeExcerpt, rankTranscriptHits } from "./transcript.ts";
+import { entryText, makeExcerpt, queryTerms, rankTranscriptHits } from "./transcript.ts";
 
 function entry(value: Record<string, unknown>): EntryRecord {
   return { conversationId: 1, ...value } as unknown as EntryRecord;
@@ -68,4 +68,28 @@ test("empty query matches nothing and limit truncates", () => {
   const entries = [user(1, "same phrase"), user(2, "same phrase"), user(3, "same phrase")];
   assert.deepEqual(rankTranscriptHits(entries, "c", "   ", 10), []);
   assert.equal(rankTranscriptHits(entries, "c", "same", 2).length, 2);
+});
+
+test("queryTerms splits words, dedupes, and keeps quoted phrases", () => {
+  assert.deepEqual(queryTerms("Deploy  to the vps deploy"), ["deploy", "to", "the", "vps"]);
+  assert.deepEqual(queryTerms('"deploy to" vps'), ["deploy to", "vps"]);
+  assert.deepEqual(queryTerms("   "), []);
+});
+
+test("multiple terms must all appear, in any order", () => {
+  const entries = [user(1, "Deploy the app to the VPS"), user(2, "Deploy only"), user(3, "VPS only")];
+  const hits = rankTranscriptHits(entries, "c", "vps deploy", 10);
+  assert.deepEqual(hits.map((hit) => hit.entryId), [1]);
+});
+
+test("a quoted phrase is matched literally", () => {
+  const entries = [user(1, "we should deploy to the vps"), user(2, "deploy the vps")];
+  assert.deepEqual(rankTranscriptHits(entries, "c", '"deploy to"', 10).map((hit) => hit.entryId), [1]);
+});
+
+test("the excerpt centers on the earliest term", () => {
+  const text = `${"a".repeat(100)} first ${"b".repeat(100)} second ${"c".repeat(100)}`;
+  const excerpt = makeExcerpt(text, "second first", 15);
+  assert.ok(excerpt.includes("first"));
+  assert.ok(!excerpt.includes("second"));
 });
