@@ -3479,7 +3479,7 @@
             : "尚未登录";
           const created = new Date(entry.createdAt).toLocaleDateString();
           const sessions = `${entry.sessions} 个会话`;
-          return `<div class="kv admin-user">
+          return `<div class="admin-user">
             <span class="admin-identity">
               <strong>${name}</strong> <span class="tag">${role}</span>${
                 entry.status === "disabled" ? ' <span class="tag">已禁用</span>' : ""

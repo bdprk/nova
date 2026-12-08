@@ -32,7 +32,9 @@ it deliberately does not copy, is in
 
 ![Workspace drawer: browse folders, open a Markdown preview, search file contents](docs/screenshots/workspace.png)
 
-All three images are captured from a seeded local instance with a headless
+![Admin settings: member list with presence and a readable audit trail](docs/screenshots/admin.png)
+
+All four images are captured from a seeded local instance with a headless
 browser, not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
