@@ -165,13 +165,23 @@ runner is never silently used as a fallback.
   the account newest-first, returns user and assistant hits with excerpts, and
   the search drawer jumps to the message and highlights it. `Ctrl+K` opens the
   drawer; multiple words are ANDed and quoted phrases match literally.
-- **Done**: `npm run demo` walks fourteen product surfaces on a throwaway
-  instance without a model key. Screenshots are still pending.
+- **Done**: `npm run demo` walks fifteen product surfaces on a throwaway
+  instance without a model key.
 - **Done**: workspace browser. The drawer lists one directory at a time,
   previews text files, and is guarded by the same containment module as the
   agent's file tools; a traversal is a 400 and a missing file is a 404. Files
-  can be created and edited from the drawer, so a user can write a note the
-  agent reads on its next turn.
+  can be created, edited, renamed and deleted from the drawer, so a user can
+  write a note the agent reads on its next turn. A rename refuses to overwrite
+  an existing path, and a populated folder needs an explicit recursive delete.
+- **Done**: workspace content search. `GET /api/workspace/search` and the
+  agent's `search_files` tool share one bounded walker, so the drawer and the
+  agent see the same matches; a search is scoped to the current folder and
+  cannot leave the workspace.
+- **Done**: Markdown preview. Opening a `.md` file renders it with the same
+  renderer the transcript uses, with a one-click switch back to the source.
+- **Done**: drawer transitions are guarded. A fast open/close used to start a
+  second view transition while the first still owned the `drawer-origin` name,
+  which Chrome rejects; a lock now falls back to the CSS animation instead.
 
 Exit criteria: a new user can install, configure one channel, and chat without
 reading source code.

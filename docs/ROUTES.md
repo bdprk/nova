@@ -118,8 +118,15 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 59 | GET | `/api/channels/:id/qr` | 758 | no | `host.channels.getQr` | channel id | no | account |
 | 60 | POST | `/api/channels/:id/test` | 762 | yes | `host.channels.sendTest` | channel id | no | account |
 | 61 | GET | `/api/events` | 773 | no | `host.harness.observeDoc` for `ChatsDoc`, `RemindersDoc`, `NotificationsDoc`, `RoutinesDoc`, `ApprovalsDoc`, `MemoryDoc`, `GoalsDoc` | no | yes | account |
+| 62 | GET | `/api/search` | 394 | no | `host.searchTranscript` | no | no | account |
+| 63 | GET | `/api/workspace` | 490 | no | `host.listWorkspace` | no | no | account |
+| 64 | GET | `/api/workspace/search` | 495 | no | `host.searchWorkspaceFiles` | no | no | account |
+| 65 | GET | `/api/workspace/file` | 504 | no | `host.readWorkspaceFile` | no | no | account |
+| 66 | PUT | `/api/workspace/file` | 510 | yes | `host.writeWorkspaceFile` | no | no | account |
+| 67 | POST | `/api/workspace/move` | 519 | yes | `host.renameWorkspaceEntry` | no | no | account |
+| 68 | DELETE | `/api/workspace/file` | 527 | yes | `host.deleteWorkspaceEntry` | no | no | account |
 
-Totals: 61 shard-scoped API routes, of which 35 are mutating and 2 are SSE
+Totals: 68 shard-scoped API routes, of which 38 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -137,6 +144,13 @@ Notes on individual handlers:
   answers `502` when the probe reports failure (line 627).
 - `/api/events` attaches seven document observers and streams `doc` / `end`
   events until the client disconnects.
+- The workspace block (lines 490-533) answers `400` for a traversal or an
+  absolute path, `404` for a missing entry, and `413` for a write over 2 MB. A
+  `DELETE` on a populated folder needs `recursive=true`; a `POST` to
+  `/api/workspace/move` refuses to overwrite an existing destination.
+- `/api/workspace/search` and the agent's `search_files` tool call the same
+  walker in `src/workspace/search.ts`, so both apply the same skip list, file
+  size cap and result limit.
 
 ## Static routes
 
