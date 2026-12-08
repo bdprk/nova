@@ -38,6 +38,13 @@ export type NovaConfig = {
   readonly trustProxy: boolean;
   /** How often the shard scheduler looks for due reminders and routines. */
   readonly schedulerIntervalMs: number;
+  /**
+   * How long a channel turn may wait for the agent before giving up. A tool
+   * call that needs an approval can legitimately take much longer than the
+   * web UI's default, and replying "it failed" while the task is still running
+   * is worse than staying quiet.
+   */
+  readonly channelAskTimeoutMs: number;
 };
 
 type FileConfig = {
@@ -68,6 +75,7 @@ type FileConfig = {
   logEvents?: boolean;
   trustProxy?: boolean;
   schedulerIntervalMs?: number;
+  channelAskTimeoutMs?: number;
 };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -240,6 +248,10 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     schedulerIntervalMs: positiveMilliseconds(
       process.env.NOVA_SCHEDULER_INTERVAL_MS ?? file.schedulerIntervalMs,
       30_000,
+    ),
+    channelAskTimeoutMs: positiveMilliseconds(
+      process.env.NOVA_CHANNEL_TIMEOUT_MS ?? file.channelAskTimeoutMs,
+      900_000,
     ),
   };
 

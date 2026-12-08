@@ -326,7 +326,9 @@ export class AgentHost {
       host: {
         ensureConversation: async (channelId, title) => host.ensureChannelConversation(channelId, title),
         ask: async (conversationId, text) => {
-          const result = await host.ask(conversationId, text);
+          // A channel turn can sit on an approval for a while; the web UI's
+          // default would turn that into a false "it failed" reply.
+          const result = await host.ask(conversationId, text, undefined, config.channelAskTimeoutMs);
           return { status: result.status, answer: result.answer, reason: result.reason };
         },
         resolveAgent: async (agentId) => host.resolveChannelAgent(agentId),

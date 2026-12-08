@@ -26,6 +26,7 @@ function baseConfig(overrides: Partial<NovaConfig>): NovaConfig {
     logEvents: false,
     trustProxy: false,
     schedulerIntervalMs: 60_000,
+    channelAskTimeoutMs: 900_000,
     ...overrides,
   };
 }
