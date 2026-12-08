@@ -1623,6 +1623,105 @@ summary:focus-visible {
   color: inherit;
 }
 
+.ws-crumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 12px 0;
+  font-size: 12px;
+}
+
+.ws-crumb {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.ws-crumb:hover {
+  background: var(--sunken);
+}
+
+.ws-sep {
+  color: var(--muted-dim);
+}
+
+.ws-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 16px;
+}
+
+.ws-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 10px;
+  border-radius: var(--radius-row);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.ws-row:hover {
+  background: var(--sunken);
+}
+
+.ws-icon {
+  font-size: 13px;
+}
+
+.ws-name {
+  flex: 1;
+  overflow: hidden;
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ws-meta {
+  color: var(--muted-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.ws-file {
+  border-top: 1px solid var(--hairline);
+  padding-top: 12px;
+}
+
+.ws-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.ws-file-meta {
+  margin: 4px 0 8px;
+  color: var(--muted-dim);
+  font-size: 11px;
+}
+
+.ws-file-body {
+  max-height: 340px;
+  overflow: auto;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-row);
+  background: var(--sunken);
+  font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .search-flash {
   animation: search-flash 1.6s var(--ease-standard);
 }

@@ -1,45 +1,13 @@
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative } from "node:path";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { approvalGate } from "./approval.ts";
+import { resolveSafe } from "../workspace/paths.ts";
 
 const MAX_WRITE_BYTES = 2 * 1024 * 1024;
 const MAX_SEARCH_FILE_BYTES = 512 * 1024;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".cache"]);
-
-function inside(root: string, target: string): boolean {
-  const rel = relative(root, target);
-  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
-}
-
-async function resolveSafe(root: string, input: string, mustExist: boolean): Promise<string> {
-  const text = input.trim();
-  if (text.length === 0) return root;
-  if (isAbsolute(text) || /^[A-Za-z]:[\\/]/.test(text)) {
-    throw new Error("Use a path relative to the workspace.");
-  }
-  const target = resolve(root, text);
-  if (!inside(root, target)) throw new Error("Path escapes the workspace.");
-  const rootReal = await realpath(root);
-  if (!inside(rootReal, target)) throw new Error("Path escapes the workspace.");
-  if (mustExist) {
-    const real = await realpath(target);
-    if (!inside(rootReal, real)) throw new Error("Path escapes the workspace through a link.");
-    return real;
-  }
-  let probe = dirname(target);
-  while (probe !== root && probe.startsWith(root)) {
-    try {
-      const real = await realpath(probe);
-      if (!inside(rootReal, real)) throw new Error("Path escapes the workspace through a link.");
-      break;
-    } catch {
-      probe = dirname(probe);
-    }
-  }
-  return target;
-}
 
 function errorResult(text: string) {
   return { isError: true, output: [{ type: "text" as const, text }] };

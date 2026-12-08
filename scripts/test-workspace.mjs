@@ -1,0 +1,165 @@
+/**
+ * Workspace API test.
+ *
+ * Boots a real server, creates two accounts, drops a file into each account's
+ * own workspace directory, and checks that the browser API lists and reads only
+ * that account's files, rejects traversal, and never sees the other account.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+
+const root = process.cwd();
+const dataDir = mkdtempSync(join(tmpdir(), "nova-ws-http-"));
+const piDir = mkdtempSync(join(tmpdir(), "nova-ws-http-pi-"));
+const port = 4600 + Math.floor(Math.random() * 90);
+const base = `http://127.0.0.1:${port}`;
+
+const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
+  cwd: root,
+  env: {
+    ...process.env,
+    NOVA_PORT: String(port),
+    NOVA_DATA_DIR: dataDir,
+    NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_SANDBOX: "none",
+    NOVA_MEMORY_VECTORS: "off",
+    NOVA_PROVIDER: "openai",
+    NOVA_MODEL: "test-model",
+    NOVA_API_KEY: "test-key",
+    PI_AGENT_DIR: piDir,
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let log = "";
+child.stdout.on("data", (chunk) => (log += chunk));
+child.stderr.on("data", (chunk) => (log += chunk));
+
+const results = [];
+function check(name, actual, expected) {
+  const ok = actual === expected;
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${actual} vs ${expected})`);
+}
+
+function jar() {
+  const cookies = new Map();
+  return {
+    header: () => [...cookies].map(([key, value]) => `${key}=${value}`).join("; "),
+    absorb(response) {
+      for (const line of response.headers.getSetCookie?.() ?? []) {
+        const [pair] = line.split(";");
+        const eq = pair.indexOf("=");
+        if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+      }
+    },
+  };
+}
+
+async function call(session, path, init = {}) {
+  const headers = { ...(init.headers ?? {}) };
+  if (init.body !== undefined) headers["content-type"] = "application/json";
+  const cookie = session.header();
+  if (cookie) headers.cookie = cookie;
+  if (init.csrf) headers["x-nova-csrf"] = init.csrf;
+  const response = await fetch(`${base}${path}`, { ...init, headers });
+  session.absorb(response);
+  const text = await response.text();
+  let body = null;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = { raw: text };
+  }
+  return { status: response.status, body };
+}
+
+try {
+  let ready = false;
+  for (let attempt = 0; attempt < 240; attempt += 1) {
+    try {
+      const probe = await fetch(`${base}/api/health`);
+      if (probe.ok) {
+        ready = true;
+        break;
+      }
+    } catch {
+      // still booting
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  if (!ready) throw new Error(`server never became ready\n${log}`);
+
+  const alice = jar();
+  const bob = jar();
+  const aliceReg = await call(alice, "/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username: "alice", password: "{{SECRET_w8kq2m5z}}" }),
+  });
+  check("alice registers", aliceReg.status, 201);
+  const aliceCsrf = aliceReg.body?.csrf;
+  const bobReg = await call(bob, "/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username: "bob", password: "{{SECRET_w8kq2m5z}}" }),
+  });
+  check("bob registers", bobReg.status, 201);
+
+  // The shard directory is created on first host open, which the workspace
+  // request itself triggers; seed Alice's file after that first call.
+  const empty = await call(alice, "/api/workspace");
+  check("alice lists an empty workspace", empty.status, 200);
+  check("alice sees no entries", empty.body?.entries?.length, 0);
+
+  const aliceShard = join(dataDir, "users", aliceReg.body.user.id);
+  mkdirSync(join(aliceShard, "workspace", "notes"), { recursive: true });
+  writeFileSync(join(aliceShard, "workspace", "notes", "plan.md"), "# Plan\nship it\n");
+  const bobShard = join(dataDir, "users", bobReg.body.user.id);
+  mkdirSync(join(bobShard, "workspace"), { recursive: true });
+  writeFileSync(join(bobShard, "workspace", "secret.md"), "bob only\n");
+
+  const listing = await call(alice, "/api/workspace");
+  check("alice lists her workspace", listing.status, 200);
+  check("alice sees her folder", listing.body?.entries?.[0]?.name, "notes");
+  check("the folder is typed as dir", listing.body?.entries?.[0]?.type, "dir");
+  check("alice cannot see bob's file", JSON.stringify(listing.body).includes("secret.md"), false);
+
+  const nested = await call(alice, "/api/workspace?path=notes");
+  check("alice opens a subfolder", nested.body?.entries?.[0]?.path, "notes/plan.md");
+
+  const file = await call(alice, "/api/workspace/file?path=notes/plan.md");
+  check("alice reads her file", file.status, 200);
+  check("the file content is exact", file.body?.text, "# Plan\nship it\n");
+  check("the byte count is reported", file.body?.bytes, 15);
+
+  const traversal = await call(alice, "/api/workspace/file?path=../../auth.sqlite");
+  check("traversal is a 400", traversal.status, 400);
+  check("traversal is not leaked", String(traversal.body?.error).includes("escapes"), true);
+
+  const absolute = await call(alice, "/api/workspace?path=C:%5CWindows");
+  check("absolute paths are a 400", absolute.status, 400);
+
+  const missing = await call(alice, "/api/workspace/file?path=nope.md");
+  check("a missing file is a 404", missing.status, 404);
+
+  const bobFile = await call(bob, "/api/workspace/file?path=notes/plan.md");
+  check("bob cannot read alice's file", bobFile.status, 404);
+
+  const bobListing = await call(bob, "/api/workspace");
+  check("bob sees only his own workspace", bobListing.body?.entries?.[0]?.name, "secret.md");
+} catch (error) {
+  console.error("Workspace test failed:", error.message);
+  console.error(log.slice(-2000));
+  process.exitCode = 1;
+} finally {
+  child.kill();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  rmSync(dataDir, { recursive: true, force: true });
+  rmSync(piDir, { recursive: true, force: true });
+  const failed = results.filter((result) => !result.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+  if (failed.length > 0) {
+    console.log(`failed: ${failed.map((result) => result.name).join(", ")}`);
+    process.exitCode = 1;
+  }
+}

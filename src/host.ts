@@ -69,6 +69,7 @@ import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
 import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
 import { rankTranscriptHits, type TranscriptHit } from "./search/transcript.ts";
+import { listDirectory, resolveSafe, type WorkspaceEntry } from "./workspace/paths.ts";
 
 import { NotFoundError } from "./errors.ts";
 export { NotFoundError };
@@ -92,6 +93,20 @@ export type MessagePage = {
   entries: unknown[];
   hasMore: boolean;
 };
+
+export type WorkspaceListing = {
+  path: string;
+  entries: WorkspaceEntry[];
+};
+
+export type WorkspaceFile = {
+  path: string;
+  text: string;
+  bytes: number;
+  truncated: boolean;
+};
+
+const WORKSPACE_READ_LIMIT = 256 * 1024;
 
 export type AskResult = {
   status: "done" | "unanswered";
@@ -540,6 +555,34 @@ export class AgentHost {
       hits.push(...found);
     }
     return { query: needle, hits, scanned };
+  }
+
+  /** One directory of the account's private workspace. */
+  async listWorkspace(dir: string): Promise<WorkspaceListing> {
+    const entries = await listDirectory(this.config.workspaceDir, dir);
+    return { path: dir.trim(), entries };
+  }
+
+  /**
+   * A text file from the workspace. Binary files and files over the read limit
+   * are reported rather than streamed: this powers a viewer, not a download.
+   */
+  async readWorkspaceFile(rawPath: string): Promise<WorkspaceFile> {
+    if (rawPath.trim().length === 0) throw new Error("A file path is required.");
+    const target = await resolveSafe(this.config.workspaceDir, rawPath, true).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new NotFoundError("Unknown file");
+      throw error;
+    });
+    const { readFile, stat } = await import("node:fs/promises");
+    const info = await stat(target).catch(() => undefined);
+    if (!info) throw new NotFoundError("Unknown file");
+    if (!info.isFile()) throw new Error("Not a file.");
+    if (info.size > WORKSPACE_READ_LIMIT) {
+      throw new Error(`File is ${info.size} bytes; the viewer reads at most ${WORKSPACE_READ_LIMIT}.`);
+    }
+    const buffer = await readFile(target);
+    if (buffer.includes(0)) throw new Error("This looks like a binary file.");
+    return { path: rawPath.trim(), text: buffer.toString("utf8"), bytes: buffer.length, truncated: false };
   }
 
   async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {

@@ -33,7 +33,7 @@ Non-goals for v1.0:
 | Sandbox | `none` by default; `microsandbox` microVM (Windows/desktop), `opensandbox` remote container (VPS), or `local` host runner; deny-by-default network, durable approval before `run_command`, no host fallback |
 | Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, file in/out on every channel except WeChat, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
-| UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
+| UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, workspace browser, MCP status in settings |
 | Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage, per-account persona and name |
 
 ## Milestones
@@ -165,8 +165,11 @@ runner is never silently used as a fallback.
   the account newest-first, returns user and assistant hits with excerpts, and
   the search drawer jumps to the message and highlights it. `Ctrl+K` opens the
   drawer; multiple words are ANDed and quoted phrases match literally.
-- **Done**: `npm run demo` walks thirteen product surfaces on a throwaway
+- **Done**: `npm run demo` walks fourteen product surfaces on a throwaway
   instance without a model key. Screenshots are still pending.
+- **Done**: workspace browser. The drawer lists one directory at a time,
+  previews text files, and is guarded by the same containment module as the
+  agent's file tools; a traversal is a 400 and a missing file is a 404.
 
 Exit criteria: a new user can install, configure one channel, and chat without
 reading source code.

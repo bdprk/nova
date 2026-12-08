@@ -29,6 +29,7 @@ import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durab
 import { loadConfig, type NovaConfig } from "./config.ts";
 import type { ChannelId } from "./channels/types.ts";
 import type { MemoryKind, MemoryScope } from "./memory/types.ts";
+import { WorkspacePathError } from "./workspace/paths.ts";
 
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
 
@@ -486,6 +487,18 @@ async function handleApi(
     return;
   }
 
+  if (path === "/api/workspace" && method === "GET") {
+    const dir = url.searchParams.get("path") ?? "";
+    sendJson(res, 200, await host.listWorkspace(dir));
+    return;
+  }
+  if (path === "/api/workspace/file" && method === "GET") {
+    const file = url.searchParams.get("path") ?? "";
+    if (file.trim().length === 0) throw new HttpError(400, "path is required");
+    sendJson(res, 200, await host.readWorkspaceFile(file));
+    return;
+  }
+
   if (path === "/api/skills" && method === "GET") {
     sendJson(res, 200, { skills: await host.skills.list(), errors: host.skills.listErrors() });
     return;
@@ -891,6 +904,10 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
         sendJson(res, mapped.status, { error: mapped.message });
       } else if (error instanceof NotFoundError) {
         sendJson(res, 404, { error: error.message });
+      } else if (error instanceof WorkspacePathError) {
+        // A traversal attempt is a bad request, not a server fault, and its
+        // message is already safe to show.
+        sendJson(res, 400, { error: error.message });
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
       } else if (error instanceof ModelNotConfiguredError) {
