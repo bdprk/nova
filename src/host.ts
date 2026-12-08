@@ -66,7 +66,8 @@ import {
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
 
-export class NotFoundError extends Error {}
+import { NotFoundError } from "./errors.ts";
+export { NotFoundError };
 
 export type ConversationSummary = {
   id: string;

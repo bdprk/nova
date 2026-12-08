@@ -4,7 +4,9 @@ nova is multi-user by construction, not by adding a `user_id` column. This
 document specifies the account model, the storage layout, the request path, and
 the tests that have to pass before the feature is considered done.
 
-Status: specification. `src/` does not implement it yet.
+Status: implemented. The account model, the shard layout, the request path and
+the acceptance tests below exist in `src/` and are exercised by
+`scripts/test-multiuser.mjs`.
 
 ## The decision that drives everything else
 
@@ -82,6 +84,7 @@ CREATE TABLE users (
   id             TEXT PRIMARY KEY,
   username       TEXT NOT NULL UNIQUE,
   username_fold  TEXT NOT NULL UNIQUE,          -- lowercased, for case-insensitive login
+  display_name   TEXT NOT NULL,
   password_hash  BLOB NOT NULL,                 -- scrypt output, 64 bytes
   password_salt  BLOB NOT NULL,                 -- 16 bytes
   role           TEXT NOT NULL CHECK (role IN ('admin', 'member')),
@@ -99,7 +102,7 @@ CREATE TABLE sessions (
   expires_at     INTEGER NOT NULL,
   last_seen_at   INTEGER NOT NULL,
   user_agent_hash TEXT,                         -- SHA-256, for "was this the same browser"
-  ip_hash        TEXT                           -- SHA-256, never the raw address
+  ip_hash         TEXT                          -- SHA-256, never the raw address
 ) STRICT;
 CREATE INDEX sessions_by_user ON sessions (user_id, expires_at);
 
@@ -110,8 +113,7 @@ CREATE TABLE audit (
   action         TEXT NOT NULL,                 -- register, login, login_failed, logout,
                                                 -- disable, enable, reset_password, registration_toggle
   target         TEXT,                          -- username or user id
-  detail         TEXT,
-  ip_hash        TEXT
+  detail         TEXT
 ) STRICT;
 CREATE INDEX audit_by_time ON audit (at DESC);
 
@@ -192,27 +194,18 @@ is acceptable because the account lock is persisted in `users.locked_until`.
 
 ## Request path
 
-Today `startServer` opens one `AgentHost` and passes it to `handleApi`:
+The implemented request path in `startServer` (`src/server.ts`) is:
 
 ```ts
-const host = await AgentHost.open(config);
-await handleApi(host, config, req, res, url);       // src/server.ts:838
-```
-
-It becomes:
-
-```ts
-const registry = new HostRegistry(config, auth);
 const server = createServer(async (req, res) => {
   const url = new URL(...);
-  if (isPublicRoute(req.method, url.pathname)) return handlePublic(...);   // /api/health, /api/auth/*
-
-  const session = await auth.requireSession(req);                          // 401 when absent or expired
-  if (!session) return sendJson(res, 401, { error: "Unauthorized" });
-  if (!isGet(req) && !auth.checkCsrf(req)) return sendJson(res, 403, { error: "Bad CSRF token" });
-
-  const host = await registry.acquire(session.userId);                     // lazy open, LRU
-  await handleApi(host, configFor(session.userId), req, res, url);
+  const principal = auth.authenticate(parseCookies(req.headers.cookie).get(SESSION_COOKIE));
+  if (await handleAuthRoutes(authContext, principal, req, res, url)) return;  // /api/auth/*, /api/admin/*
+  if (url.pathname === "/api/health") return sendJson(res, 200, {...});     // public liveness
+  if (!principal) return sendJson(res, 401, { error: "not signed in" });
+  if (mutating && !auth.checkCsrf(principal, cookie, header)) return sendJson(res, 403, {...});
+  const host = await registry.acquire(principal.user.id);                   // lazy open, LRU
+  await handleApi(host, registry.configFor(principal.user.id), req, res, url);
 });
 ```
 
@@ -302,15 +295,17 @@ need a live process while it waits. It does need one at the moment it becomes
 due. With shards closed on idle, a due reminder in a closed shard would never
 run.
 
-Two-part fix:
+The implemented fix is `src/scheduler.ts`:
 
-1. **Startup sweep.** On boot, scan `data/users/*/nova.sqlite`, open each shard
-   once, let the harness resume, and close it. This re-arms any sleep that was
-   persisted but not scheduled.
-2. **Due check every 60 seconds.** Query each shard's `tasks` table for
-   `status = 'sleeping'` with the earliest `until` in the record. If the
-   earliest due time is in the past (or within the next minute), acquire that
-   host so its scheduler fires, then let the normal idle sweep close it again.
+1. Every `NOVA_SCHEDULER_INTERVAL_MS` (default 30 seconds), enumerate
+   `data/users/<id>/` for 128-bit hex ids.
+2. Open each `nova.sqlite` read-only and select the live task records
+   (`pending`, `running`, `waiting`, `sleeping`).
+3. A `pending` or `running` task is due now. A `sleeping` task is due when its
+   record's `state.until` has passed. A `waiting` task is not time-driven.
+4. Acquire the host of every shard with due work, which lets pi-durable resume
+   the task. A shard the scheduler opened is closed again after five idle
+   minutes with no due work.
 
 This keeps the process at O(open hosts) instead of O(accounts), and it means a
 user who never opens the web client still gets their 08:00 routine.
@@ -318,12 +313,16 @@ user who never opens the web client still gets their 08:00 routine.
 The query is read-only and cheap:
 
 ```sql
-SELECT id FROM tasks WHERE status = 'sleeping' ORDER BY id LIMIT 1;
+SELECT record FROM tasks
+ WHERE status IN ('pending', 'running', 'waiting', 'sleeping')
+ LIMIT 200;
 ```
 
-The exact due time lives in the task record JSON, so the sweep reads the record
-for sleeping tasks only. A shard with no sleeping tasks costs one indexed
-lookup per minute.
+The exact due time lives at `state.until` in the record JSON. The record shape
+is pinned by `src/scheduler.test.ts`; the shard-level behaviour is covered by
+`src/scheduler-shard.test.ts`, and `scripts/test-multiuser.mjs` plus a manual
+end-to-end run confirm that a reminder created in a shard that is then closed
+still fires and lands its notification in that shard.
 
 ## Migrating an existing single-shard install
 
@@ -395,19 +394,15 @@ These run against a live server with two accounts, A and B.
 | 17 | Two tabs request the same never-opened shard at once | exactly one `AgentHost` is constructed |
 | 18 | `data/users/<A>` deleted while A is logged in | A's next request re-creates an empty shard or `404`s, and never reads B's data |
 
-## Open questions before implementation
+## Decisions taken
 
-1. **Username policy** — allow any Unicode name up to 32 characters, or restrict
-   to `[a-z0-9._-]`? Recommendation: restrict to ASCII `[a-zA-Z0-9._-]{3,32}`
-   for predictable URLs and logs, and store a separate display name.
-2. **Session lifetime** — 7 days sliding, or 30 days with a shorter absolute
-   cap? Recommendation: 7 days sliding, 30-day absolute, both configurable.
-3. **Admin bootstrap on an existing install** — reuse the current data
-   directory as the first admin, or start empty and import? Recommendation:
-   migrate in place (the sequence above), because the existing data is the
-   operator's own.
-4. **Per-account quota** — enforce a disk quota now, or defer? Recommendation:
-   record bytes used per shard and surface it in the admin view, enforce later.
-5. **Registration default** — open or closed on a fresh install? Recommendation:
-   open, with a banner in the admin view that says it is open and one click to
-   close it.
+1. **Username policy** — ASCII `[a-zA-Z0-9._-]{3,32}`, stored with a separate
+   display name, so logs and URLs stay predictable.
+2. **Session lifetime** — 7 days sliding with a 30-day absolute cap.
+3. **Admin bootstrap on an existing install** — migrate in place, because the
+   existing data is the operator's own. The sequence is above; the rename half
+   is `scripts/migrate-nova.mjs`.
+4. **Per-account quota** — deferred; the admin view reports sessions and open
+   hosts, and disk usage is left to the operator.
+5. **Registration default** — open on a fresh install, with an admin toggle and
+   no invite code, as requested.

@@ -12,6 +12,7 @@ import type {
   InboundMessage,
 } from "./types.ts";
 import { chunkText, configBoolean, DedupeCache, errorMessage } from "./util.ts";
+import { NotFoundError } from "../errors.ts";
 
 type PersistedChannels = {
   version: 1;
@@ -342,7 +343,7 @@ export class ChannelManager {
 
   private requireDefinition(id: ChannelId): ChannelDefinition {
     const definition = this.definitions.get(id);
-    if (!definition) throw new Error(`Unknown channel: ${String(id)}`);
+    if (!definition) throw new NotFoundError(`Unknown channel: ${String(id)}`);
     return definition;
   }
 

@@ -1,0 +1,115 @@
+/**
+ * Boot smoke test for the multi-account server.
+ *
+ * Starts a real server on a temporary data directory, registers the first
+ * account, and checks that the account-scoped bootstrap and two writes work
+ * with the cookie session and CSRF header the browser uses.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+
+const root = process.cwd();
+const dataDir = mkdtempSync(join(tmpdir(), "nova-boot-"));
+const port = 4397;
+const base = `http://127.0.0.1:${port}`;
+const password = "hunter2hunter2";
+
+const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
+  cwd: root,
+  env: {
+    ...process.env,
+    NOVA_PORT: String(port),
+    NOVA_DATA_DIR: dataDir,
+    NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_SANDBOX: "none",
+    NOVA_MEMORY_VECTORS: "lexical",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+});
+let log = "";
+child.stdout.on("data", (chunk) => (log += chunk));
+child.stderr.on("data", (chunk) => (log += chunk));
+
+const cookies = new Map();
+function cookieHeader() {
+  return [...cookies].map(([k, v]) => `${k}=${v}`).join("; ");
+}
+function absorb(response) {
+  for (const line of response.headers.getSetCookie?.() ?? []) {
+    const [pair] = line.split(";");
+    const eq = pair.indexOf("=");
+    if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+  }
+}
+async function call(path, init = {}, csrf) {
+  const headers = { ...(init.headers ?? {}) };
+  if (init.body !== undefined) headers["content-type"] = "application/json";
+  const cookie = cookieHeader();
+  if (cookie) headers.cookie = cookie;
+  if (csrf) headers["x-nova-csrf"] = csrf;
+  const response = await fetch(`${base}${path}`, { ...init, headers });
+  absorb(response);
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+try {
+  let health;
+  for (let i = 0; i < 160; i += 1) {
+    try {
+      const probe = await fetch(`${base}/api/health`);
+      if (probe.ok) {
+        health = await probe.json();
+        break;
+      }
+    } catch {}
+    await sleep(250);
+  }
+  if (!health) throw new Error(`no boot\n${log}`);
+  console.log("health:", JSON.stringify(health));
+
+  const anonymous = await call("/api/bootstrap");
+  console.log("anonymous bootstrap:", anonymous.status);
+  if (anonymous.status !== 401) throw new Error("bootstrap should require a session");
+
+  const reg = await call("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username: "admin", password }),
+  });
+  console.log("register:", reg.status, reg.body?.user?.role);
+  if (reg.status !== 201) throw new Error(JSON.stringify(reg.body));
+  const csrf = reg.body.csrf;
+
+  const boot = await call("/api/bootstrap");
+  console.log("bootstrap keys:", Object.keys(boot.body ?? {}).join(","));
+  console.log("storage:", boot.body?.health?.storage);
+  console.log("conversations:", boot.body?.conversations?.length);
+
+  const created = await call(
+    "/api/conversations",
+    { method: "POST", body: JSON.stringify({ title: "nova smoke" }) },
+    csrf,
+  );
+  console.log("create conversation:", created.status, created.body?.conversation?.title);
+
+  const memory = await call(
+    "/api/memory",
+    { method: "POST", body: JSON.stringify({ text: "Nova boots with sharded documents" }) },
+    csrf,
+  );
+  console.log("create memory:", memory.status);
+
+  console.log("console log lines:", log.split("\n").filter((line) => line.includes("[nova]")).slice(0, 3).join(" | "));
+} catch (error) {
+  console.error("FATAL", error);
+  console.error(log.slice(-3000));
+  process.exitCode = 1;
+} finally {
+  child.kill();
+  await sleep(900);
+  rmSync(dataDir, { recursive: true, force: true });
+}

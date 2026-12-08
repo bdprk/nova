@@ -5,14 +5,33 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-  const params = new URLSearchParams(location.search);
-  const storedToken = localStorage.getItem("nova.token") || "";
-  const token = params.get("token") || storedToken;
-  if (token) localStorage.setItem("nova.token", token);
-  if (params.has("token")) {
-    params.delete("token");
-    const query = params.toString();
-    history.replaceState(null, "", location.pathname + (query ? `?${query}` : ""));
+  // Session lives in HttpOnly cookies; the CSRF token is the only secret in JS.
+  const auth = { csrf: "", user: null };
+
+  function csrfCookie() {
+    const match = document.cookie.match(/(?:^|;\s*)nova_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  async function authRequest(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+    const csrf = auth.csrf || csrfCookie();
+    if (csrf) headers["x-nova-csrf"] = csrf;
+    const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
+    const text = await response.text();
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch {
+      payload = { error: text };
+    }
+    if (!response.ok) {
+      const error = new Error(payload?.error || `HTTP ${response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return payload;
   }
 
   const state = {
@@ -843,28 +862,9 @@
     els.statusBtn.setAttribute("aria-label", label);
   }
 
-  async function api(path, options = {}) {
-    const headers = { ...(options.headers || {}) };
-    if (options.body !== undefined) headers["content-type"] = "application/json";
-    if (token) headers.authorization = `Bearer ${token}`;
-    const separator = path.includes("?") ? "&" : "?";
-    const url = token ? `${path}${separator}token=${encodeURIComponent(token)}` : path;
-    const response = await fetch(url, { ...options, headers });
-    const text = await response.text();
-    let payload = null;
-    try {
-      payload = text ? JSON.parse(text) : null;
-    } catch {
-      payload = { error: text };
-    }
-    if (!response.ok) throw new Error(payload?.error || `HTTP ${response.status}`);
-    return payload;
-  }
+  const api = authRequest;
 
-  const eventUrl = (path) => {
-    if (!token) return path;
-    return `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
-  };
+  const eventUrl = (path) => path;
 
   function toast(title, body, kind = "info") {
     const element = document.createElement("div");
@@ -886,6 +886,108 @@
       new Notification(title, { body, icon: "/favicon.svg" });
     } catch {
       // ignore
+    }
+  }
+
+  // ---------------------------------------------------------------- auth gate
+
+  const authEls = {
+    gate: $("#authGate"),
+    form: $("#authForm"),
+    username: $("#authUsername"),
+    password: $("#authPassword"),
+    displayRow: $("#authDisplayRow"),
+    displayName: $("#authDisplayName"),
+    error: $("#authError"),
+    submit: $("#authSubmit"),
+    switchBtn: $("#authSwitch"),
+    switchText: $("#authSwitchText"),
+    subtitle: $("#authSubtitle"),
+    note: $("#authNote"),
+    app: $("#app"),
+  };
+
+  const authView = { mode: "login", busy: false };
+
+  function showAuthError(message) {
+    authEls.error.textContent = message || "";
+    authEls.error.hidden = !message;
+  }
+
+  function setAuthMode(mode) {
+    authView.mode = mode;
+    const registering = mode === "register";
+    authEls.displayRow.hidden = !registering;
+    authEls.subtitle.textContent = registering ? "创建你的工作台" : "登录你的工作台";
+    authEls.submit.textContent = registering ? "注册" : "登录";
+    authEls.switchText.textContent = registering ? "已经有账号？" : "还没有账号？";
+    authEls.switchBtn.textContent = registering ? "登录" : "注册";
+    authEls.password.autocomplete = registering ? "new-password" : "current-password";
+    showAuthError("");
+  }
+
+  function showGate(note) {
+    authEls.gate.hidden = false;
+    authEls.app.classList.add("locked");
+    authEls.note.hidden = !note;
+    authEls.note.textContent = note || "";
+    authEls.username.focus();
+  }
+
+  function hideGate() {
+    authEls.gate.hidden = true;
+    authEls.app.classList.remove("locked");
+  }
+
+  authEls.switchBtn.addEventListener("click", () => {
+    setAuthMode(authView.mode === "login" ? "register" : "login");
+  });
+
+  authEls.form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (authView.busy) return;
+    authView.busy = true;
+    authEls.submit.disabled = true;
+    showAuthError("");
+    try {
+      const registering = authView.mode === "register";
+      const body = {
+        username: authEls.username.value.trim(),
+        password: authEls.password.value,
+      };
+      if (registering) body.displayName = authEls.displayName.value.trim();
+      const result = await authRequest(registering ? "/api/auth/register" : "/api/auth/login", {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+      auth.csrf = result.csrf || "";
+      auth.user = result.user || null;
+      authEls.password.value = "";
+      hideGate();
+      await bootstrap();
+    } catch (error) {
+      showAuthError(error.message || "登录失败");
+    } finally {
+      authView.busy = false;
+      authEls.submit.disabled = false;
+    }
+  });
+
+  async function ensureSession() {
+    try {
+      const me = await authRequest("/api/auth/me");
+      auth.csrf = me.csrf || csrfCookie();
+      auth.user = me.user || null;
+      hideGate();
+      return true;
+    } catch (error) {
+      if (error.status === 401) {
+        setAuthMode("login");
+        showGate("");
+        return false;
+      }
+      showGate("无法连接服务");
+      return false;
     }
   }
 
@@ -919,6 +1021,11 @@
       connectGlobal();
       renderAll();
     } catch (error) {
+      if (error.status === 401) {
+        setAuthMode("login");
+        showGate("登录已过期，请重新登录");
+        return;
+      }
       els.statusDot.className = "status-dot offline";
       els.statusBtn.title = "无法连接服务";
       els.emptyState.hidden = true;
@@ -1731,7 +1838,7 @@
         try {
           const data = await api(`/api/skill-drafts/${encodeURIComponent(id)}/approve`, { method: "POST" });
           state.skillDrafts = state.skillDrafts.map((draft) => (draft.id === id ? data.draft : draft));
-          state.skills = await (await fetch("/api/skills", { headers: token ? { authorization: `Bearer ${token}` } : {} })).json().then((value) => value.skills || []);
+          state.skills = (await api("/api/skills")).skills || [];
           renderSkillsDrawer();
           renderCounts();
           toast("技能已启用", data.draft.approvedSkillId || id);
@@ -2279,7 +2386,17 @@
     const health = state.health || {};
     const sandbox = state.sandbox || health.sandbox || {};
     const mcp = state.mcp || [];
+    const user = auth.user;
     els.drawerBody.innerHTML = `
+      <div class="section-title">账户</div>
+      <div class="kv"><span>当前账号</span><span>${escapeHtml(
+        user ? `${user.displayName || user.username} · ${user.username}` : "未登录",
+      )}${user ? ` <span class="tag">${user.role === "admin" ? "管理员" : "成员"}</span>` : ""}</span></div>
+      <div class="field-row">
+        <button class="btn" id="logoutBtn">退出登录</button>
+        ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
+      </div>
+      ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       <div class="section-title">当前对话</div>
       <div class="field">
         <label for="drawerModel">模型</label>
@@ -2356,12 +2473,8 @@
         probeButton.disabled = true;
         result.textContent = "检查中…";
         try {
-          const response = await fetch("/api/sandbox/probe", {
-            method: "POST",
-            headers: token ? { authorization: `Bearer ${token}` } : {},
-          });
-          const payload = await response.json().catch(() => ({}));
-          result.textContent = payload.ok ? "可用" : payload.detail || `不可用（HTTP ${response.status}）`;
+          const payload = await api("/api/sandbox/probe", { method: "POST" });
+          result.textContent = payload.ok ? "可用" : payload.detail || "不可用";
         } catch (error) {
           result.textContent = error instanceof Error ? error.message : String(error);
         } finally {
@@ -2369,6 +2482,113 @@
         }
       });
     }
+    $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
+    $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => void loadAdminPanel());
+    if (user?.role === "admin") void loadAdminPanel();
+  }
+
+  async function signOut() {
+    try {
+      await authRequest("/api/auth/logout", { method: "POST" });
+    } catch {
+      // The cookie may already be gone; still return to the gate.
+    }
+    auth.csrf = "";
+    auth.user = null;
+    closeDrawer();
+    setAuthMode("login");
+    showGate("");
+  }
+
+  async function loadAdminPanel() {
+    const panel = $("#adminPanel", els.drawerBody);
+    if (!panel) return;
+    panel.innerHTML = '<div class="empty-note">正在读取成员…</div>';
+    let data;
+    try {
+      data = await api("/api/admin/users");
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const users = data.users || [];
+    panel.innerHTML = `
+      <div class="section-title">成员 ${users.length}</div>
+      <label class="switch-row"><input type="checkbox" id="registrationOpen" ${
+        data.registrationOpen ? "checked" : ""
+      } /> 开放注册</label>
+      ${users
+        .map(
+          (entry) => `<div class="kv admin-user">
+            <span>${escapeHtml(entry.displayName || entry.username)} <span class="tag">${escapeHtml(entry.role)}</span>${
+              entry.status === "disabled" ? ' <span class="tag">已禁用</span>' : ""
+            }</span>
+            <span class="admin-actions">
+              ${
+                entry.id === auth.user?.id
+                  ? ""
+                  : `<button class="btn small" data-toggle-user="${escapeHtml(entry.id)}" data-disabled="${
+                      entry.status === "disabled" ? "1" : "0"
+                    }">${entry.status === "disabled" ? "启用" : "禁用"}</button>`
+              }
+              <button class="btn small" data-reset-user="${escapeHtml(entry.id)}">重置密码</button>
+            </span>
+          </div>`,
+        )
+        .join("")}`;
+
+    $("#registrationOpen", panel)?.addEventListener("change", async (event) => {
+      try {
+        await api("/api/admin/settings", {
+          method: "PATCH",
+          body: JSON.stringify({ registrationOpen: event.target.checked }),
+        });
+        toast(event.target.checked ? "注册已开放" : "注册已关闭");
+      } catch (error) {
+        event.target.checked = !event.target.checked;
+        toast("修改失败", error.message, "error");
+      }
+    });
+    $$("[data-toggle-user]", panel).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-toggle-user");
+        const disabled = button.getAttribute("data-disabled") === "1";
+        button.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ disabled: !disabled }),
+          });
+          await loadAdminPanel();
+        } catch (error) {
+          toast("操作失败", error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    $$("[data-reset-user]", panel).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-reset-user");
+        const password = window.prompt("输入新密码（至少 8 位）");
+        if (password === null) return;
+        if (password.length < 8) {
+          toast("密码太短", "至少 8 位", "error");
+          return;
+        }
+        button.disabled = true;
+        try {
+          await api(`/api/admin/users/${encodeURIComponent(id)}`, {
+            method: "PATCH",
+            body: JSON.stringify({ password }),
+          });
+          toast("密码已重置", "该账号的会话已全部失效");
+        } catch (error) {
+          toast("重置失败", error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
   }
 
   // ---- events ----
@@ -2434,5 +2654,7 @@
   });
 
   resizeInput();
-  void bootstrap();
+  void (async () => {
+    if (await ensureSession()) await bootstrap();
+  })();
 })();

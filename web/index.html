@@ -150,6 +150,37 @@
         <div class="drawer-body" id="drawerBody"></div>
       </aside>
 
+<div class="auth-gate" id="authGate" hidden>
+      <div class="auth-card">
+        <div class="auth-brand">
+          <span class="auth-mark" aria-hidden="true">a</span>
+          <h1>nova</h1>
+          <p id="authSubtitle">登录你的工作台</p>
+        </div>
+        <form id="authForm" autocomplete="on" novalidate>
+          <label class="auth-field">
+            <span>用户名</span>
+            <input id="authUsername" name="username" autocomplete="username" spellcheck="false" required />
+          </label>
+          <label class="auth-field">
+            <span>密码</span>
+            <input id="authPassword" name="password" type="password" autocomplete="current-password" required />
+          </label>
+          <label class="auth-field" id="authDisplayRow" hidden>
+            <span>显示名</span>
+            <input id="authDisplayName" name="displayName" autocomplete="nickname" />
+          </label>
+          <p class="auth-error" id="authError" role="alert" hidden></p>
+          <button class="auth-submit" id="authSubmit" type="submit">登录</button>
+        </form>
+        <p class="auth-switch">
+          <span id="authSwitchText">还没有账号？</span>
+          <button type="button" id="authSwitch">注册</button>
+        </p>
+        <p class="auth-note" id="authNote" hidden></p>
+      </div>
+    </div>
+
       <div class="toasts" id="toasts" aria-live="assertive"></div>
       <div class="sr-only" id="srStatus" aria-live="polite"></div>
     </div>
