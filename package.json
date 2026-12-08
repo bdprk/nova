@@ -17,6 +17,7 @@
     "bench:memory": "node --import tsx scripts/bench-memory.mjs",
     "test:recovery": "node scripts/test-recovery.mjs",
     "test:multiuser": "node scripts/test-multiuser.mjs",
+    "test:search": "node scripts/test-search.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
