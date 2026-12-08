@@ -71,6 +71,7 @@
     sandbox: null,
     usage: null,
     search: { query: "", hits: [], scanned: 0, busy: false },
+    archivedOpen: false,
     workspace: { path: "", entries: [], file: null, busy: false, loaded: false, editing: false, draft: "" },
     knownNotifications: new Set(),
     drawer: null,
@@ -83,6 +84,9 @@
     app: $("#app"),
     sidebar: $("#sidebar"),
     chatList: $("#chatList"),
+    archivedList: $("#archivedList"),
+    archivedToggle: $("#archivedToggle"),
+    archivedLabel: $("#archivedLabel"),
     chatTitle: $("#chatTitle"),
     messageList: $("#messageList"),
     messages: $("#messages"),
@@ -823,6 +827,36 @@
       });
       els.chatList.append(button);
     }
+    renderArchived();
+  }
+
+  function renderArchived() {
+    const archived = state.conversations
+      .filter((conversation) => conversation.archived)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    els.archivedToggle.hidden = archived.length === 0;
+    els.archivedLabel.textContent = `已归档 ${archived.length}`;
+    els.archivedToggle.classList.toggle("open", state.archivedOpen === true);
+    els.archivedList.hidden = archived.length === 0 || state.archivedOpen !== true;
+    els.archivedList.replaceChildren();
+    for (const conversation of archived) {
+      const row = document.createElement("div");
+      row.className = "chat-item archived";
+      const title = document.createElement("span");
+      title.className = "chat-title";
+      title.textContent = conversation.title || "未命名对话";
+      const restore = document.createElement("button");
+      restore.type = "button";
+      restore.className = "chat-restore";
+      restore.textContent = "恢复";
+      restore.title = "恢复到对话列表";
+      restore.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void restoreConversation(conversation.id);
+      });
+      row.append(title, restore);
+      els.archivedList.append(row);
+    }
   }
 
   function activeConversation() {
@@ -1296,6 +1330,21 @@
       }
     } catch (error) {
       toast("归档失败", error.message, "error");
+    }
+  }
+
+  async function restoreConversation(id) {
+    try {
+      await api(`/api/conversations/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ archived: false }),
+      });
+      const conversation = state.conversations.find((entry) => entry.id === id);
+      if (conversation) conversation.archived = false;
+      renderSidebar();
+      toast("已恢复", conversation?.title || "对话已回到列表");
+    } catch (error) {
+      toast("恢复失败", error.message, "error");
     }
   }
 
@@ -3350,6 +3399,10 @@
   $("#sidebarClose").addEventListener("click", closeSidebar);
   $("#sidebarScrim").addEventListener("click", closeSidebar);
   $("#settingsBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  els.archivedToggle.addEventListener("click", () => {
+    state.archivedOpen = state.archivedOpen !== true;
+    renderArchived();
+  });
   $("#statusBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
   $$("[data-drawer]").forEach((button) => {

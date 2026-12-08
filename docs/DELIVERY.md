@@ -24,7 +24,7 @@ policy and channel bindings. The account model is specified in
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
 | `node scripts/test-multiuser.mjs` | 73 checks pass, including per-shard databases and admin-only audit |
 | `node scripts/test-search.mjs` | 15 checks pass: a real model round-trip, then search finds the committed user and assistant messages, ANDs multiple words, and returns nothing from another account |
-| `node scripts/test-workspace.mjs` | 26 checks pass: per-account listing, nested folders, exact reads, create/update from the browser, CSRF required, 400 on traversal and absolute paths, 404 on a missing file, and one account can neither read nor overwrite another's workspace |
+| `node scripts/test-workspace.mjs` | 28 checks pass: per-account listing, nested folders, exact reads, create/update from the browser, CSRF required, 400 on traversal and absolute paths, 404 on a missing file, one account can neither read nor overwrite another workspace, and archiving a chat is reversible |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
