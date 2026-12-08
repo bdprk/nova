@@ -398,7 +398,13 @@ npm run typecheck
 npm test           # unit tests for memory, policy, and channel ownership
 npm run dev        # tsx watch
 npm run smoke      # one model round-trip through the configured provider
+npm run test:agent # a whole turn against a stub model, including a tool call
 ```
+
+`test:agent` needs no provider key: it starts a local OpenAI-compatible stub in
+this process, streams a `remember` tool call and an answer, and asserts that the
+harness wrote the memory and recorded both turns. It is the check that covers
+the tool-call path, which the durable-state tests never reach.
 
 `npm run dev` and `npm start` run TypeScript directly with `tsx`. There is no build output to manage.
 

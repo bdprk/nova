@@ -22,6 +22,7 @@
     "test:ui": "node scripts/test-ui.mjs",
     "test:migrate": "node scripts/test-migrate.mjs",
     "test:adopt": "node scripts/test-adopt.mjs",
+    "test:agent": "node scripts/test-agent-loop.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:brand": "node scripts/check-brand.mjs",
