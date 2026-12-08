@@ -182,6 +182,22 @@ try {
     9,
   );
 
+  // The gate is a child of #app, so a blur on the container used to smear the
+  // sign-in card itself. It must sit on the background layers instead.
+  const gateBlur = await evaluate(
+    cdp,
+    `(() => {
+      const app = document.querySelector("#app");
+      app.classList.add("locked");
+      const card = getComputedStyle(document.querySelector(".auth-card")).filter;
+      const sidebar = getComputedStyle(document.querySelector(".sidebar")).filter;
+      app.classList.remove("locked");
+      return { card, sidebar };
+    })()`,
+  );
+  check("the login card stays sharp", gateBlur.card, "none");
+  check("the workspace behind the gate is blurred", gateBlur.sidebar.includes("blur"), true);
+
   const openedSearch = await evaluate(
     cdp,
     `(() => {
