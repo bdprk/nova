@@ -1,0 +1,19 @@
+{
+  "name": "magpie-agent-aedot",
+  "version": "0.1.0",
+  "description": "aedot as a magpie agent: pick aedot's default model on magpie's Agents page",
+  "type": "module",
+  "files": [
+    "aedot.agent.js"
+  ],
+  "keywords": [
+    "magpie",
+    "magpie-agent",
+    "aedot"
+  ],
+  "license": "MIT",
+  "private": true,
+  "magpie": {
+    "agent": "./aedot.agent.js"
+  }
+}

@@ -1,0 +1,174 @@
+# aedot 2.0 Roadmap
+
+This document defines what "product-ready" means for aedot and the order in which
+the remaining work lands. It is the reference for scope decisions: anything not
+listed here is out of scope until it earns a place.
+
+## Product statement
+
+aedot is a single-user, local-first personal agent. It owns its SQLite state,
+runs on the user's machine or a small VPS, and reaches the user through a web
+client and seven chat platforms. It is not a multi-tenant SaaS and does not try
+to be one.
+
+Non-goals for v1.0:
+
+- Multi-user accounts, tenants, ACLs, billing.
+- Smart-home integrations.
+- A hosted model gateway. aedot reuses pi config or provider environment keys.
+- A second agent runtime. pi-durable stays the only orchestrator.
+
+## What ships in v1.0
+
+| Area | v1.0 behaviour |
+| --- | --- |
+| Runtime | pi-durable harness, durable conversations, compaction, approvals, reminders, routines |
+| Memory | Structured memory items with kind, scope, confidence, revision, expiry, supersede history, and hybrid keyword + vector ranking; legacy `facts` migrated on open |
+| Skills | `SKILL.md` registry under `data/skills`, list/load/create/delete tools, web UI management, Skill Forge drafts with human approval |
+| Goals | Durable multi-turn delegation with objective, completion criteria, turn/minute budget, evidence, and a UI that blocks premature completion |
+| Flight Recorder | Timeline over committed entries, fork from any message, distil a transcript into a skill draft |
+| MCP | `@earendil-works/pi-mcp` client for stdio and Streamable HTTP servers, manifest at `data/mcp/servers.json`, status and tools API |
+| Policy | First-match rule engine at `data/policy.json`, evaluated by sandbox command execution and exposed through the API |
+| Sandbox | `none` by default; `microsandbox` microVM (Windows/desktop), `opensandbox` remote container (VPS), or `local` host runner; deny-by-default network, durable approval before `run_command`, no host fallback |
+| Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
+| Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
+| UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
+
+## Milestones
+
+### M1 — Core integration (current)
+
+- Managers own their own state: skills, MCP, policy, sandbox, channels, events.
+- `AgentHost.open()` wires every manager and every extension.
+- `ensureDocs`, memory migration, and channel links are durable.
+- Startup and shutdown are ordered and failure-tolerant.
+
+Exit criteria: `npm run typecheck` passes; `/api/health` and `/api/bootstrap`
+return the new fields; the web client renders memory, channels, and skills.
+
+### M2 — Channel hardening
+
+- Live smoke test each channel with real credentials.
+- Reconnect/backoff verification for Telegram, Discord, DingTalk, QQ, WeChat,
+  WhatsApp.
+- Per-channel rate limiting and duplicate suppression under load.
+- Attachment send/receive for Telegram, Discord, Feishu, DingTalk, QQ; WeChat
+  text-only until media upload is validated.
+
+Exit criteria: a message sent from each platform produces one agent run and one
+reply, and a restart does not duplicate or drop messages.
+
+### M3 — Memory quality (done)
+
+- **Done**: `EmbeddingProvider` interface with two implementations: an offline
+  feature-hashing provider (word terms, ASCII trigrams, CJK characters, L2
+  normalized) and an OpenAI-compatible remote provider that fails soft to
+  keyword ranking.
+- **Done**: a separate `data/memory-vectors.sqlite` index keyed by memory id and
+  provider hash. Vectors are brute-force cosine ranked in memory (cap 5,000,
+  batch 32). `sqlite-vec` was evaluated and rejected for now: it is pre-1.0 and
+  not installed, and the vector count is small enough that an in-process scan is
+  faster than a loadable extension.
+- **Done**: hybrid score = keyword (authoritative) + up to 12 points from cosine
+  similarity at ≥0.35, which rescues keyword misses without outranking a direct
+  keyword hit.
+- **Done**: contradiction handling via `supersedes`: the older item gets
+  `validUntil`, keeps its content and revision for audit, and drops out of
+  ranking.
+- **Done**: expiry and revision surfaced in the memory drawer (strikethrough,
+  `已过期`, `v{n}`), plus a summary line that reports keyword vs hybrid mode.
+
+Exit criteria: vector smoke script passes (index, typo rescue, CJK ordering,
+supersede, expiry) and the agent can `remember` then `recall` across turns with
+a real model. Remaining: a 30-query recall fixture on a real corpus.
+
+Note on full-text search: FTS5 was evaluated and deliberately not adopted. A
+`trigram` tokenizer cannot match two-character CJK terms, and the `unicode61`
+path needs pre-segmentation maintained in a side table inside the same
+transaction as every memory write. The existing ranker answers 2,000 items in
+about 2 ms and orders the adversarial CJK fixtures correctly, so the added
+write-path complexity buys nothing yet. Revisit only if recall is measured to be
+insufficient on a real corpus.
+
+### M4 — Skills and MCP depth
+
+- Skill validation (frontmatter schema, allowed-tools enforcement).
+- **Done**: Skill Forge turns a completed task into a draft `SKILL.md` for
+  review; drafts are inert until approved.
+- MCP OAuth flow, tool-result size limits, per-tool policy rules.
+
+Exit criteria: one filesystem MCP server and one HTTP MCP server work end to end;
+a skill created in the UI is loaded by the agent in the next run.
+
+### M5 — Isolation and operations
+
+- **Done**: `microsandbox` provider (hardware-isolated microVM, verified on
+  Windows) and `opensandbox` provider (remote container on a VPS control plane)
+  behind the existing `SandboxProvider` interface. Four modes: `none`, `local`,
+  `microsandbox`, `opensandbox`; deny-by-default network; no host fallback.
+- `POST /api/sandbox/probe` for reachability, surfaced in the settings drawer.
+- Backup/restore command for `data/`, including SQLite checkpoint.
+- Log rotation verified; crash recovery test.
+
+Exit criteria: commands run inside a microVM when configured, and the host
+runner is never silently used as a fallback.
+
+### M6 — Product surface
+
+- First-run onboarding: model, persona, one channel.
+- Desktop build with the new drawers.
+- Demo script and screenshots for the README.
+
+Exit criteria: a new user can install, configure one channel, and chat without
+reading source code.
+
+## Architecture
+
+```
+Browser / CLI / IM channels
+          |
+          v
+  ChannelManager (dedupe, owner lock, chunking)
+          |
+          v
+  AgentHost (one Harness, one SQLite file)
+      |        |        |        |
+   Memory    Skills    MCP    Policy/Sandbox
+      |        |        |        |
+      +--------+--------+--------+
+               |
+      Goals / Flight Recorder / Skill Forge
+         (projections over committed state)
+               |
+          pi-durable extensions
+               |
+          pi-ai model providers
+```
+
+Invariants:
+
+- One process writes the SQLite file.
+- Secrets live in channel config or environment, never in the event log.
+- Sandbox `local` is never described as isolation.
+- Channels fail closed: an unconfigured or unverified channel does not answer.
+
+## Risks
+
+| Risk | Mitigation |
+| --- | --- |
+| WhatsApp unofficial client ban | Dedicated number, explicit risk notice, disabled by default |
+| WeChat iLink protocol drift | QR onboarding verification, session-expired status, manual reconnect |
+| QQ/DingTalk credential complexity | Clear field help, test-send endpoint, status errors surfaced in UI |
+| Memory growth | Per-kind caps, expiry, UI deletion, backup before schema changes |
+| MCP supply chain | Manifest review, per-server enable flag, policy `ask` for calls |
+| Over-scoping into multi-user | Roadmap non-goals; single owner per channel enforced |
+
+## Verification
+
+Each milestone closes with:
+
+1. `npm run typecheck`.
+2. `npm test` for memory ranking, policy rules, and channel ownership.
+3. `npm run smoke` against the configured model.
+4. A manual `/api/health`, `/api/bootstrap`, and one chat round-trip.
+5. For channel work, one real inbound/outbound message per platform.

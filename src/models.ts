@@ -1,0 +1,243 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { createModels, createProvider, type Api, type Model, type Models, type ProviderId } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
+import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
+import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
+import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
+import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
+import { googleProvider } from "@earendil-works/pi-ai/providers/google";
+import { openaiProvider } from "@earendil-works/pi-ai/providers/openai";
+import { openrouterProvider } from "@earendil-works/pi-ai/providers/openrouter";
+import type { AedotConfig, ThinkingLevel } from "./config.ts";
+
+export type ModelInfo = {
+  readonly provider: string;
+  readonly id: string;
+  readonly name: string;
+  readonly reasoning: boolean;
+  readonly contextWindow: number;
+  readonly maxTokens: number;
+  readonly input: readonly string[];
+};
+
+export type AgentModelSetup = {
+  readonly models: Models;
+  readonly providerId: string;
+  readonly modelId: string;
+  readonly thinkingLevel: ThinkingLevel;
+  readonly modelsInfo: readonly ModelInfo[];
+  readonly modelName: string;
+  readonly source: string;
+};
+
+type RawModel = {
+  id: string;
+  name?: string;
+  api?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  input?: Array<"text" | "image">;
+  cost?: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number };
+  thinkingLevelMap?: Record<string, string | null>;
+};
+
+type RawProvider = {
+  api?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  compat?: Record<string, unknown>;
+  models?: RawModel[];
+};
+
+type RawModelsFile = {
+  providers?: Record<string, RawProvider>;
+};
+
+type RawSettings = {
+  defaultProvider?: string;
+  defaultModel?: string;
+};
+
+function apiFor(apiId: string): unknown {
+  switch (apiId) {
+    case "openai-completions":
+      return openAICompletionsApi();
+    case "anthropic-messages":
+      return anthropicMessagesApi();
+    case "openai-responses":
+      return openAIResponsesApi();
+    case "google-generative-ai":
+      return googleGenerativeAIApi();
+    default:
+      return undefined;
+  }
+}
+
+function readJson<T>(path: string): T | undefined {
+  if (!existsSync(path)) return undefined;
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function stripProviderPrefix(modelId: string, providerId: string): string {
+  return modelId.startsWith(`${providerId}/`) ? modelId.slice(providerId.length + 1) : modelId;
+}
+
+function toModel(raw: RawModel, providerId: string, baseUrl: string, providerCompat: Record<string, unknown> | undefined): Model<"openai-completions"> | undefined {
+  const api = raw.api ?? "openai-completions";
+  if (api !== "openai-completions") return undefined;
+  const contextWindow = raw.contextWindow ?? 128_000;
+  return {
+    id: raw.id,
+    name: raw.name ?? raw.id,
+    api: "openai-completions",
+    provider: providerId as ProviderId,
+    baseUrl,
+    reasoning: raw.reasoning ?? false,
+    input: raw.input ?? ["text"],
+    cost: {
+      input: raw.cost?.input ?? 0,
+      output: raw.cost?.output ?? 0,
+      cacheRead: raw.cost?.cacheRead ?? 0,
+      cacheWrite: raw.cost?.cacheWrite ?? 0,
+    },
+    contextWindow,
+    maxTokens: raw.maxTokens ?? Math.min(16_384, Math.max(1_024, Math.floor(contextWindow / 8))),
+    thinkingLevelMap: raw.thinkingLevelMap,
+    compat: providerCompat as never,
+  };
+}
+
+/**
+ * Reuse the model gateway that the local pi CLI already knows about. This keeps
+ * aedot runnable on a machine with pi configured, without copying credentials
+ * into this repository.
+ */
+function fromPiConfig(config: AedotConfig): AgentModelSetup | undefined {
+  const modelsFile = readJson<RawModelsFile>(join(config.piAgentDir, "models.json"));
+  if (!modelsFile?.providers) return undefined;
+  const settings = readJson<RawSettings>(join(config.piAgentDir, "settings.json")) ?? {};
+  const providerId = config.providerId ?? settings.defaultProvider ?? Object.keys(modelsFile.providers)[0];
+  if (!providerId) return undefined;
+  const rawProvider = modelsFile.providers[providerId];
+  if (!rawProvider?.baseUrl || !rawProvider.models?.length) return undefined;
+
+  // Magpie's agent plugin writes the gateway address and a per-agent key into
+  // ~/.aedot/config.env; prefer those over the static pi config.
+  const baseUrl = config.baseUrl ?? rawProvider.baseUrl;
+  const apiKey = config.apiKey ?? rawProvider.apiKey;
+  const models: Model<"openai-completions">[] = [];
+  for (const raw of rawProvider.models) {
+    const model = toModel({ ...raw, api: raw.api ?? rawProvider.api }, providerId, baseUrl, rawProvider.compat);
+    if (model) models.push(model);
+  }
+  if (models.length === 0) return undefined;
+
+  const requested = config.modelId ?? settings.defaultModel ?? models[0]?.id;
+  const modelId = requested ? stripProviderPrefix(requested, providerId) : undefined;
+  if (!modelId || !models.some((model) => model.id === modelId)) return undefined;
+
+  const collection = createModels();
+  collection.setProvider(
+    createProvider({
+      id: providerId,
+      name: providerId,
+      auth: {
+        apiKey: {
+          name: `${providerId} API key`,
+          resolve: async () => ({
+            auth: apiKey ? { apiKey } : {},
+            source: apiKey ? (config.apiKey ? "aedot user config" : "pi models.json") : "keyless",
+          }),
+        },
+      },
+      models,
+      api: openAICompletionsApi(),
+    }),
+  );
+
+  return {
+    models: collection,
+    providerId,
+    modelId,
+    thinkingLevel: config.thinkingLevel,
+    modelsInfo: models.map(modelInfo),
+    modelName: models.find((model) => model.id === modelId)?.name ?? modelId,
+    source: config.baseUrl !== undefined || config.apiKey !== undefined
+      ? "aedot user config (Magpie)"
+      : `pi config (${join(config.piAgentDir, "models.json")})`,
+  };
+}
+
+function fromEnvironment(config: AedotConfig): AgentModelSetup | undefined {
+  const env = process.env;
+  const candidates = [
+    { id: "openrouter", key: env.OPENROUTER_API_KEY, factory: openrouterProvider },
+    { id: "anthropic", key: env.ANTHROPIC_API_KEY, factory: anthropicProvider },
+    { id: "openai", key: env.OPENAI_API_KEY, factory: openaiProvider },
+    { id: "deepseek", key: env.DEEPSEEK_API_KEY, factory: deepseekProvider },
+    { id: "google", key: env.GOOGLE_API_KEY ?? env.GEMINI_API_KEY, factory: googleProvider },
+  ].filter((candidate) => candidate.key !== undefined && candidate.key.length > 0);
+
+  if (candidates.length === 0) return undefined;
+  const selected = candidates.find((candidate) => candidate.id === config.providerId) ?? candidates[0];
+  if (!selected) return undefined;
+
+  const collection = createModels();
+  collection.setProvider(selected.factory());
+  const available = collection.getModels(selected.id);
+  const modelId = config.modelId ?? available[0]?.id;
+  if (!modelId || !available.some((model) => model.id === modelId)) return undefined;
+
+  return {
+    models: collection,
+    providerId: selected.id,
+    modelId,
+    thinkingLevel: config.thinkingLevel,
+    modelsInfo: available.map(modelInfo),
+    modelName: available.find((model) => model.id === modelId)?.name ?? modelId,
+    source: `${selected.id} environment credentials`,
+  };
+}
+
+function modelInfo(model: Model<Api>): ModelInfo {
+  return {
+    provider: model.provider,
+    id: model.id,
+    name: model.name,
+    reasoning: model.reasoning,
+    contextWindow: model.contextWindow,
+    maxTokens: model.maxTokens,
+    input: model.input,
+  };
+}
+
+export function createAgentModelSetup(config: AedotConfig): AgentModelSetup {
+  const setup = fromPiConfig(config) ?? fromEnvironment(config);
+  if (!setup) {
+    throw new Error(
+      [
+        "No model provider found.",
+        "Set OPENROUTER_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY / DEEPSEEK_API_KEY, or configure pi",
+        `with a provider in ${join(config.piAgentDir, "models.json")}.`,
+      ].join(" "),
+    );
+  }
+  return setup;
+}
+
+export function assertModel(setup: AgentModelSetup, providerId: string, modelId: string): void {
+  const model = setup.models.getModel(providerId as ProviderId, modelId);
+  if (!model) throw new Error(`Unknown model ${providerId}/${modelId}`);
+}
+
+export function setThinkingLevel(level: string): ThinkingLevel | undefined {
+  const values: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  return (values as readonly string[]).includes(level) ? (level as ThinkingLevel) : undefined;
+}

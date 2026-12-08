@@ -1,0 +1,902 @@
+import { createReadStream, existsSync, statSync } from "node:fs";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
+import { AgentHost, NotFoundError } from "./host.ts";
+import { ChatsDoc, GoalsDoc, MemoryDoc, NotificationsDoc, RemindersDoc, RoutinesDoc, ApprovalsDoc, type ApprovalsState, type ChatsState, type GoalsState, type MemoryState, type NotificationsState, type RemindersState, type RoutinesState } from "./docs.ts";
+import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durable";
+import { loadConfig, type AedotConfig } from "./config.ts";
+import type { ChannelId } from "./channels/types.ts";
+import type { MemoryKind, MemoryScope } from "./memory/types.ts";
+
+const MAX_JSON_BYTES = 1_000_000;
+const WEB_DIR = resolve(import.meta.dirname, "..", "web");
+
+type SseClient = {
+  readonly res: ServerResponse;
+  cleanup(): void;
+};
+
+function sendJson(res: ServerResponse, status: number, value: unknown): void {
+  const body = JSON.stringify(value);
+  res.writeHead(status, {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+    "content-length": Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of req) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buffer.length;
+    if (total > MAX_JSON_BYTES) throw new HttpError(413, "Request body is too large");
+    chunks.push(buffer);
+  }
+  if (total === 0) return {};
+  try {
+    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new HttpError(400, "Body must be a JSON object");
+    }
+    return parsed as Record<string, unknown>;
+  } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, "Invalid JSON body");
+  }
+}
+
+class HttpError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function textField(body: Record<string, unknown>, key: string): string | undefined {
+  const value = body[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string") throw new HttpError(400, `${key} must be a string`);
+  return value;
+}
+
+function boolField(body: Record<string, unknown>, key: string): boolean | undefined {
+  const value = body[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "boolean") throw new HttpError(400, `${key} must be a boolean`);
+  return value;
+}
+
+function numberField(body: Record<string, unknown>, key: string): number | undefined {
+  const value = body[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "number" || !Number.isFinite(value)) throw new HttpError(400, `${key} must be a number`);
+  return value;
+}
+
+function stringArrayField(body: Record<string, unknown>, key: string): string[] | undefined {
+  const value = body[key];
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value)) throw new HttpError(400, `${key} must be an array`);
+  return value.filter((entry): entry is string => typeof entry === "string");
+}
+
+function objectField(body: Record<string, unknown>, key: string): Record<string, unknown> | undefined {
+  const value = body[key];
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, `${key} must be an object`);
+  return value as Record<string, unknown>;
+}
+
+function sendEvent(res: ServerResponse, event: string, data: unknown): void {
+  if (res.writableEnded || res.destroyed) return;
+  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+function sseStart(res: ServerResponse): void {
+  res.writeHead(200, {
+    "content-type": "text/event-stream; charset=utf-8",
+    "cache-control": "no-cache, no-transform",
+    connection: "keep-alive",
+    "x-accel-buffering": "no",
+  });
+  res.write(": connected\n\n");
+}
+
+function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
+  const files: Record<string, string> = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/app.js": "app.js",
+    "/styles.css": "styles.css",
+    "/favicon.svg": "favicon.svg",
+    "/icon.png": "icon.png",
+  };
+  let file = files[pathname];
+  if (!file && pathname.startsWith("/fonts/")) {
+    const name = pathname.slice("/fonts/".length);
+    if (!/^[A-Za-z0-9._-]+\.(woff2|txt)$/.test(name)) {
+      res.writeHead(404).end("Not found");
+      return true;
+    }
+    file = `fonts/${name}`;
+  }
+  if (!file) return false;
+  const target = join(WEB_DIR, file);
+  if (!existsSync(target) || !statSync(target).isFile()) {
+    res.writeHead(404).end("Not found");
+    return true;
+  }
+  const mime: Record<string, string> = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+  };
+  res.writeHead(200, {
+    "content-type": mime[extname(target)] ?? "application/octet-stream",
+    "cache-control": "no-cache",
+  });
+  createReadStream(target).pipe(res);
+  return true;
+}
+
+function authorized(config: AedotConfig, req: IncomingMessage, url: URL): boolean {
+  if (!config.token) return true;
+  const header = req.headers.authorization;
+  if (header === `Bearer ${config.token}`) return true;
+  return url.searchParams.get("token") === config.token;
+}
+
+async function handleApi(
+  host: AgentHost,
+  config: AedotConfig,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<void> {
+  const path = url.pathname;
+  const method = req.method ?? "GET";
+
+  if (method === "GET" && path === "/api/health") {
+    const sandbox = host.sandbox.status();
+    sendJson(res, 200, {
+      ok: true,
+      name: "aedot",
+      provider: host.setup.providerId,
+      model: host.setup.modelId,
+      modelName: host.setup.modelName,
+      thinkingLevel: host.setup.thinkingLevel,
+      source: host.setup.source,
+      storage: host.storagePath,
+      workspace: config.workspaceDir,
+      sandbox: {
+        mode: sandbox.mode,
+        available: sandbox.available,
+        isolated: sandbox.isolated,
+        label: sandbox.label,
+        detail: sandbox.detail,
+      },
+      uptimeMs: Math.round(process.uptime() * 1_000),
+    });
+    return;
+  }
+
+  if (method === "GET" && path === "/api/bootstrap") {
+    const [conversations, models, memory, reminders, routines, approvals, notifications, usage, channelLinks, goals, skillDrafts] = await Promise.all([
+      host.listChats(true),
+      Promise.resolve(host.setup.modelsInfo),
+      host.memory(),
+      host.reminders(),
+      host.routines(),
+      host.approvals(),
+      host.notifications(),
+      host.usage(),
+      host.channelLinks(),
+      host.goals(),
+      host.skillDrafts(),
+    ]);
+    const sandbox = host.sandbox.status();
+    sendJson(res, 200, {
+      health: {
+        ok: true,
+        provider: host.setup.providerId,
+        model: host.setup.modelId,
+        modelName: host.setup.modelName,
+        thinkingLevel: host.setup.thinkingLevel,
+        storage: host.storagePath,
+        workspace: config.workspaceDir,
+        source: host.setup.source,
+        sandbox: {
+          mode: sandbox.mode,
+          available: sandbox.available,
+          isolated: sandbox.isolated,
+          label: sandbox.label,
+          detail: sandbox.detail,
+        },
+      },
+      conversations,
+      models,
+      memory,
+      reminders,
+      routines,
+      approvals,
+      notifications,
+      usage,
+      channels: host.channels.getStatuses(),
+      channelLinks,
+      skills: await host.skills.list(),
+      skillDrafts,
+      goals,
+      mcp: host.mcp.getStatuses(),
+      policy: host.policy.getConfig(),
+      memoryVectors: host.memorySearch.status,
+    });
+    return;
+  }
+
+  if (path === "/api/conversations" && method === "GET") {
+    sendJson(res, 200, { conversations: await host.listChats(true) });
+    return;
+  }
+
+  if (path === "/api/conversations" && method === "POST") {
+    const body = await readJson(req);
+    const title = textField(body, "title");
+    sendJson(res, 201, { conversation: await host.createChat(title) });
+    return;
+  }
+
+  const conversationMatch = path.match(/^\/api\/conversations\/([^/]+)(?:\/([^/]+))?$/);
+  if (conversationMatch) {
+    const id = decodeURIComponent(conversationMatch[1] ?? "");
+    const action = conversationMatch[2];
+    const conv = await host.conversation(id);
+
+    if (action === "timeline" && method === "GET") {
+      const limitRaw = Number(url.searchParams.get("limit") ?? "2000");
+      const limit = Number.isFinite(limitRaw) ? Math.min(5_000, Math.max(1, Math.floor(limitRaw))) : 2_000;
+      sendJson(res, 200, await host.timeline(id, limit));
+      return;
+    }
+
+    if (action === "fork" && method === "POST") {
+      const body = await readJson(req);
+      const at = numberField(body, "at");
+      if (at === undefined) throw new HttpError(400, "at (entry id) is required");
+      const chat = await host.forkChat(id, at, textField(body, "title"));
+      sendJson(res, 201, { conversation: chat });
+      return;
+    }
+
+    if (action === "forge-skill" && method === "POST") {
+      const body = await readJson(req);
+      const draft = await host.forgeSkillFromChat(id, {
+        title: textField(body, "title"),
+        rationale: textField(body, "rationale"),
+      });
+      sendJson(res, 201, { draft });
+      return;
+    }
+
+    if (action === "stream" && method === "GET") {
+      const cancel = withCancel(BACKGROUND_CONTEXT);
+      const watch = await conv.watch(cancel.context, { min: 60, max: 140 });
+      let newest = 0;
+      for (const entry of watch.value.entries) newest = Math.max(newest, entry.id);
+      sseStart(res);
+      sendEvent(res, "view", {
+        mode: "full",
+        entries: watch.value.entries,
+        conversation: watch.value.conversation,
+        docs: watch.value.docs,
+        before: watch.value.before,
+      });
+      let closed = false;
+      const cleanup = () => {
+        if (closed) return;
+        closed = true;
+        clearInterval(heartbeat);
+        cancel.cancel("client disconnected");
+        void watch.stop();
+      };
+      const heartbeat = setInterval(() => {
+        if (!res.writableEnded) res.write(": ping\n\n");
+      }, 20_000);
+      res.on("close", cleanup);
+      res.on("error", cleanup);
+      watch.start(async (call) => {
+        if (closed) return;
+        if (call.kind === "failed") {
+          sendEvent(res, "error", { message: String(call.error) });
+          cleanup();
+          res.end();
+          return;
+        }
+        if (call.kind !== "value") return;
+        const fresh = call.value.entries.filter((entry) => entry.id > newest);
+        if (fresh.length > 0) newest = fresh[fresh.length - 1]?.id ?? newest;
+        sendEvent(res, "view", {
+          mode: fresh.length > 0 && call.value.entries.length > fresh.length ? "append" : fresh.length > 0 ? "append" : "docs",
+          entries: fresh,
+          conversation: call.value.conversation,
+          docs: call.value.docs,
+          before: call.value.before,
+        });
+      });
+      return;
+    }
+
+    if (action === "messages" && method === "GET") {
+      const beforeRaw = url.searchParams.get("before");
+      const before = beforeRaw ? Number(beforeRaw) : undefined;
+      const limitRaw = url.searchParams.get("limit");
+      const limit = limitRaw ? Number(limitRaw) : 60;
+      sendJson(res, 200, await host.messages(id, before, limit));
+      return;
+    }
+
+    if (action === "messages" && method === "POST") {
+      const body = await readJson(req);
+      const text = textField(body, "text");
+      if (!text) throw new HttpError(400, "text is required");
+      const requestId = textField(body, "requestId");
+      sendJson(res, 202, await host.submit(id, text, requestId));
+      return;
+    }
+
+    if (action === "ask" && method === "POST") {
+      const body = await readJson(req);
+      const text = textField(body, "text");
+      if (!text) throw new HttpError(400, "text is required");
+      const timeout = numberField(body, "timeoutMs");
+      sendJson(res, 200, await host.ask(id, text, textField(body, "requestId"), timeout));
+      return;
+    }
+
+    if (action === "abort" && method === "POST") {
+      await host.abort(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    if (action === "compact" && method === "POST") {
+      const body = await readJson(req);
+      sendJson(res, 202, { taskId: await host.compact(id, textField(body, "instructions")) });
+      return;
+    }
+
+    if (action === undefined && method === "GET") {
+      sendJson(res, 200, await host.messages(id));
+      return;
+    }
+
+    if (action === undefined && method === "PATCH") {
+      const body = await readJson(req);
+      const title = textField(body, "title");
+      const archived = boolField(body, "archived");
+      const modelId = textField(body, "modelId");
+      const provider = textField(body, "provider");
+      const thinkingLevel = textField(body, "thinkingLevel");
+      if (title !== undefined) await host.setChatTitle(id, title);
+      if (archived !== undefined) await host.setArchived(id, archived);
+      if (modelId !== undefined || provider !== undefined || thinkingLevel !== undefined) {
+        await host.configure(id, { modelId, provider, thinkingLevel });
+      }
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+
+  if (path === "/api/memory" && method === "GET") {
+    const kind = url.searchParams.get("kind") ?? undefined;
+    const scope = url.searchParams.get("scope") ?? undefined;
+    const query = url.searchParams.get("q") ?? undefined;
+    const limitRaw = url.searchParams.get("limit");
+    sendJson(
+      res,
+      200,
+      await host.memory({
+        query,
+        kind: kind as MemoryKind | undefined,
+        scope: scope as MemoryScope | undefined,
+        limit: limitRaw ? Number(limitRaw) : undefined,
+      }),
+    );
+    return;
+  }
+  if (path === "/api/memory" && method === "POST") {
+    const body = await readJson(req);
+    const text = textField(body, "text");
+    if (!text) throw new HttpError(400, "text is required");
+    const tags = stringArrayField(body, "tags") ?? [];
+    const item = await host.addMemory(text, tags, {
+      kind: textField(body, "kind") as MemoryKind | undefined,
+      scope: textField(body, "scope") as MemoryScope | undefined,
+      confidence: numberField(body, "confidence"),
+      conversationId: textField(body, "conversationId"),
+      supersedes: stringArrayField(body, "supersedes"),
+    });
+    sendJson(res, 201, { item, fact: { id: item.id, text: item.text, tags: item.tags, createdAt: item.createdAt, updatedAt: item.updatedAt } });
+    return;
+  }
+  const memoryMatch = path.match(/^\/api\/memory\/([^/]+)$/);
+  if (memoryMatch && method === "PATCH") {
+    const body = await readJson(req);
+    const validUntilRaw = body.validUntil;
+    const updated = await host.updateMemory(decodeURIComponent(memoryMatch[1] ?? ""), {
+      text: textField(body, "text"),
+      tags: stringArrayField(body, "tags"),
+      kind: textField(body, "kind") as MemoryKind | undefined,
+      confidence: numberField(body, "confidence"),
+      validUntil: validUntilRaw === null ? null : numberField(body, "validUntil"),
+    });
+    if (!updated) throw new HttpError(404, "Unknown memory");
+    sendJson(res, 200, { item: updated });
+    return;
+  }
+  if (memoryMatch && method === "DELETE") {
+    const removed = await host.deleteMemory(decodeURIComponent(memoryMatch[1] ?? ""));
+    if (!removed) throw new HttpError(404, "Unknown memory fact");
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (path === "/api/reminders" && method === "GET") {
+    sendJson(res, 200, await host.reminders());
+    return;
+  }
+  if (path === "/api/reminders" && method === "POST") {
+    const body = await readJson(req);
+    const conversationId = textField(body, "conversationId");
+    const text = textField(body, "text");
+    const dueAt = numberField(body, "dueAt");
+    if (!conversationId) throw new HttpError(400, "conversationId is required");
+    if (!text) throw new HttpError(400, "text is required");
+    if (dueAt === undefined) throw new HttpError(400, "dueAt is required");
+    sendJson(res, 201, { reminder: await host.addReminder(conversationId, text, dueAt) });
+    return;
+  }
+  const reminderMatch = path.match(/^\/api\/reminders\/([^/]+)\/cancel$/);
+  if (reminderMatch && method === "POST") {
+    const cancelled = await host.cancelReminder(decodeURIComponent(reminderMatch[1] ?? ""));
+    if (!cancelled) throw new HttpError(404, "Unknown or already cancelled reminder");
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (path === "/api/routines" && method === "GET") {
+    sendJson(res, 200, await host.routines());
+    return;
+  }
+  if (path === "/api/routines" && method === "POST") {
+    const body = await readJson(req);
+    const conversationId = textField(body, "conversationId");
+    const title = textField(body, "title");
+    const prompt = textField(body, "prompt");
+    const schedule = body.schedule;
+    if (!conversationId) throw new HttpError(400, "conversationId is required");
+    if (!title) throw new HttpError(400, "title is required");
+    if (!prompt) throw new HttpError(400, "prompt is required");
+    if (schedule === null || typeof schedule !== "object" || Array.isArray(schedule)) {
+      throw new HttpError(400, "schedule is required");
+    }
+    const raw = schedule as Record<string, unknown>;
+    let parsed: import("./docs.ts").RoutineSchedule;
+    if (raw.kind === "daily" && typeof raw.time === "string") {
+      parsed = { kind: "daily", time: raw.time };
+    } else if (raw.kind === "interval" && typeof raw.minutes === "number") {
+      parsed = { kind: "interval", minutes: raw.minutes };
+    } else if (raw.kind === "once" && typeof raw.at === "number") {
+      parsed = { kind: "once", at: raw.at };
+    } else {
+      throw new HttpError(400, "schedule must be {kind:'daily',time} | {kind:'interval',minutes} | {kind:'once',at}");
+    }
+    sendJson(res, 201, { routine: await host.addRoutine(conversationId, title, prompt, parsed) });
+    return;
+  }
+  const routineMatch = path.match(/^\/api\/routines\/([^/]+)\/cancel$/);
+  if (routineMatch && method === "POST") {
+    const cancelled = await host.cancelRoutine(decodeURIComponent(routineMatch[1] ?? ""));
+    if (!cancelled) throw new HttpError(404, "Unknown or already cancelled routine");
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (path === "/api/approvals" && method === "GET") {
+    sendJson(res, 200, await host.approvals());
+    return;
+  }
+  const approvalMatch = path.match(/^\/api\/approvals\/([^/]+)\/decision$/);
+  if (approvalMatch && method === "POST") {
+    const body = await readJson(req);
+    const allow = boolField(body, "allow");
+    if (allow === undefined) throw new HttpError(400, "allow is required");
+    sendJson(res, 200, await host.decideApproval(decodeURIComponent(approvalMatch[1] ?? ""), allow));
+    return;
+  }
+
+  if (path === "/api/notifications" && method === "GET") {
+    sendJson(res, 200, await host.notifications());
+    return;
+  }
+  if (path === "/api/notifications/read" && method === "POST") {
+    await host.markNotificationsRead();
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (path === "/api/usage" && method === "GET") {
+    sendJson(res, 200, await host.usage());
+    return;
+  }
+
+  if (path === "/api/skills" && method === "GET") {
+    sendJson(res, 200, { skills: await host.skills.list(), errors: host.skills.listErrors() });
+    return;
+  }
+  if (path === "/api/skills" && method === "POST") {
+    const body = await readJson(req);
+    if (body.id !== undefined && typeof body.id !== "string") throw new HttpError(400, "id must be a string");
+    const name = textField(body, "name");
+    const description = textField(body, "description");
+    const instructions = textField(body, "instructions");
+    if (!name || !description || !instructions) {
+      throw new HttpError(400, "name, description and instructions are required");
+    }
+    const skill = await host.skills.create({
+      id: textField(body, "id"),
+      name,
+      description,
+      instructions,
+      tags: stringArrayField(body, "tags") ?? [],
+      allowedTools: stringArrayField(body, "allowedTools") ?? [],
+    });
+    host.events.log("skill.created", { id: skill.id });
+    sendJson(res, 201, { skill });
+    return;
+  }
+  const skillMatch = path.match(/^\/api\/skills\/([^/]+)$/);
+  if (skillMatch && method === "GET") {
+    const id = decodeURIComponent(skillMatch[1] ?? "");
+    const skill = await host.skills.get(id);
+    if (!skill) throw new HttpError(404, "Unknown skill");
+    sendJson(res, 200, { skill, body: await host.skills.read(id) });
+    return;
+  }
+  if (skillMatch && method === "DELETE") {
+    const id = decodeURIComponent(skillMatch[1] ?? "");
+    const removed = await host.skills.remove(id);
+    if (!removed) throw new HttpError(404, "Unknown skill");
+    host.events.log("skill.deleted", { id });
+    sendJson(res, 200, { ok: true });
+    return;
+  }
+
+  if (path === "/api/mcp" && method === "GET") {
+    sendJson(res, 200, { servers: host.mcp.getStatuses() });
+    return;
+  }
+  const mcpConnectMatch = path.match(/^\/api\/mcp\/([^/]+)\/connect$/);
+  if (mcpConnectMatch && method === "POST") {
+    const name = decodeURIComponent(mcpConnectMatch[1] ?? "");
+    await host.mcp.connect(name);
+    sendJson(res, 200, { servers: host.mcp.getStatuses() });
+    return;
+  }
+  const mcpToolsMatch = path.match(/^\/api\/mcp\/([^/]+)\/tools$/);
+  if (mcpToolsMatch && method === "GET") {
+    const name = decodeURIComponent(mcpToolsMatch[1] ?? "");
+    sendJson(res, 200, { tools: await host.mcp.listTools(name) });
+    return;
+  }
+
+  if (path === "/api/policy" && method === "GET") {
+    sendJson(res, 200, { policy: host.policy.getConfig() });
+    return;
+  }
+  if (path === "/api/policy" && method === "PUT") {
+    const body = await readJson(req);
+    const policy = objectField(body, "policy") ?? body;
+    try {
+      await host.policy.save(policy as import("./policy/engine.ts").PolicyConfig);
+    } catch (error) {
+      const { PolicyConfigError } = await import("./policy/engine.ts");
+      if (error instanceof PolicyConfigError) throw new HttpError(400, error.message);
+      throw error;
+    }
+    host.events.log("policy.updated");
+    sendJson(res, 200, { policy: host.policy.getConfig() });
+    return;
+  }
+
+  if (path === "/api/sandbox" && method === "GET") {
+    sendJson(res, 200, { sandbox: host.sandbox.status() });
+    return;
+  }
+
+  if (path === "/api/sandbox/probe" && method === "POST") {
+    const result = await host.sandbox.probe();
+    sendJson(res, result.ok ? 200 : 502, result);
+    return;
+  }
+
+  if (path === "/api/goals" && method === "GET") {
+    sendJson(res, 200, await host.goals());
+    return;
+  }
+  if (path === "/api/goals" && method === "POST") {
+    const body = await readJson(req);
+    const title = textField(body, "title");
+    const objective = textField(body, "objective");
+    if (!title || !objective) throw new HttpError(400, "title and objective are required");
+    try {
+      const goal = await host.createGoal({
+        title,
+        objective,
+        criteria: stringArrayField(body, "criteria") ?? [],
+        turns: numberField(body, "turns"),
+        minutes: numberField(body, "minutes"),
+        conversationId: textField(body, "conversationId"),
+      });
+      sendJson(res, 201, { goal });
+    } catch (error) {
+      const { GoalError } = await import("./goals/service.ts");
+      if (error instanceof GoalError) throw new HttpError(400, error.message);
+      throw error;
+    }
+    return;
+  }
+  const goalMatch = path.match(/^\/api\/goals\/([^/]+)(?:\/([^/]+))?$/);
+  if (goalMatch) {
+    const id = decodeURIComponent(goalMatch[1] ?? "");
+    const action = goalMatch[2];
+    try {
+      if (action === undefined && method === "DELETE") {
+        const removed = await host.deleteGoal(id);
+        if (!removed) throw new HttpError(404, "Unknown goal");
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (action === "criterion" && method === "POST") {
+        const body = await readJson(req);
+        const criterionId = textField(body, "criterionId");
+        const done = boolField(body, "done");
+        if (!criterionId || done === undefined) throw new HttpError(400, "criterionId and done are required");
+        sendJson(res, 200, { goal: await host.toggleGoalCriterion(id, criterionId, done) });
+        return;
+      }
+      if (action === "evidence" && method === "POST") {
+        const body = await readJson(req);
+        const text = textField(body, "text");
+        if (!text) throw new HttpError(400, "text is required");
+        const kind = textField(body, "kind") ?? "note";
+        if (!["note", "link", "file", "check"].includes(kind)) throw new HttpError(400, "unknown evidence kind");
+        sendJson(res, 200, {
+          goal: await host.addGoalEvidence(id, text, kind as "note" | "link" | "file" | "check"),
+        });
+        return;
+      }
+      if (action === "status" && method === "POST") {
+        const body = await readJson(req);
+        const status = textField(body, "status");
+        if (!status) throw new HttpError(400, "status is required");
+        sendJson(res, 200, {
+          goal: await host.setGoalStatus(id, status as import("./goals/types.ts").GoalStatus, textField(body, "note")),
+        });
+        return;
+      }
+    } catch (error) {
+      const { GoalError } = await import("./goals/service.ts");
+      if (error instanceof GoalError) throw new HttpError(400, error.message);
+      throw error;
+    }
+  }
+
+  if (path === "/api/skill-drafts" && method === "GET") {
+    sendJson(res, 200, { drafts: await host.skillDrafts() });
+    return;
+  }
+  const draftMatch = path.match(/^\/api\/skill-drafts\/([^/]+)(?:\/(approve|discard))?$/);
+  if (draftMatch) {
+    const id = decodeURIComponent(draftMatch[1] ?? "");
+    const action = draftMatch[2];
+    if (action === "approve" && method === "POST") {
+      sendJson(res, 200, { draft: await host.approveSkillDraft(id) });
+      return;
+    }
+    if (action === "discard" && method === "POST") {
+      sendJson(res, 200, { draft: await host.discardSkillDraft(id) });
+      return;
+    }
+    if (action === undefined && method === "DELETE") {
+      const removed = await host.forge.remove(id);
+      if (!removed) throw new HttpError(404, "Unknown draft");
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+
+  if (path === "/api/events/log" && method === "GET") {
+    const limit = Number(url.searchParams.get("limit") ?? "200");
+    sendJson(res, 200, { events: await host.events.readRecent(Number.isFinite(limit) ? limit : 200), path: host.events.path });
+    return;
+  }
+
+  if (path === "/api/channels" && method === "GET") {
+    sendJson(res, 200, { channels: host.channels.getStatuses(), links: await host.channelLinks() });
+    return;
+  }
+  const channelMatch = path.match(/^\/api\/channels\/([^/]+)$/);
+  if (channelMatch && method === "PUT") {
+    const body = await readJson(req);
+    const id = decodeURIComponent(channelMatch[1] ?? "") as ChannelId;
+    const status = await host.channels.updateChannel(id, body);
+    host.events.log("channel.updated", { channel: id, enabled: status.enabled });
+    sendJson(res, 200, { channel: status });
+    return;
+  }
+  const channelActionMatch = path.match(/^\/api\/channels\/([^/]+)\/(start|stop|qr|test)$/);
+  if (channelActionMatch) {
+    const id = decodeURIComponent(channelActionMatch[1] ?? "") as ChannelId;
+    const action = channelActionMatch[2];
+    if (action === "start" && method === "POST") {
+      sendJson(res, 200, { channel: await host.channels.startChannel(id) });
+      return;
+    }
+    if (action === "stop" && method === "POST") {
+      sendJson(res, 200, { channel: await host.channels.stopChannel(id) });
+      return;
+    }
+    if (action === "qr" && method === "GET") {
+      sendJson(res, 200, { qr: await host.channels.getQr(id) });
+      return;
+    }
+    if (action === "test" && method === "POST") {
+      const body = await readJson(req);
+      const chatId = textField(body, "chatId");
+      const text = textField(body, "text") ?? "aedot channel test";
+      if (!chatId) throw new HttpError(400, "chatId is required");
+      await host.channels.sendTest(id, { chatId }, text);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+
+  if (path === "/api/events" && method === "GET") {
+    const cancel = withCancel(BACKGROUND_CONTEXT);
+    sseStart(res);
+    let closed = false;
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(": ping\n\n");
+    }, 20_000);
+    const detachers: Array<() => void> = [];
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      clearInterval(heartbeat);
+      cancel.cancel("client disconnected");
+      for (const detach of detachers) detach();
+    };
+    res.on("close", cleanup);
+    res.on("error", cleanup);
+
+    const attach = async <T extends JsonObject>(
+      kind: string,
+      start: (observer: Observer<T>) => Promise<Observation<T> | undefined>,
+    ) => {
+      const observer: Observer<T> = {
+        advance(call) {
+          if (closed || call.kind !== "value") return;
+          sendEvent(res, "doc", { kind, value: call.value });
+        },
+        end() {
+          sendEvent(res, "end", { kind });
+        },
+      };
+      const observation = await start(observer);
+      if (observation) {
+        sendEvent(res, "doc", { kind, value: observation.value });
+        detachers.push(observation.detach);
+      }
+    };
+
+    await attach<ChatsState>(ChatsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(ChatsDoc, observer, cancel.context),
+    );
+    await attach<RemindersState>(RemindersDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(RemindersDoc, observer, cancel.context),
+    );
+    await attach<NotificationsState>(NotificationsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(NotificationsDoc, observer, cancel.context),
+    );
+    await attach<RoutinesState>(RoutinesDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(RoutinesDoc, observer, cancel.context),
+    );
+    await attach<ApprovalsState>(ApprovalsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(ApprovalsDoc, observer, cancel.context),
+    );
+    await attach<MemoryState>(MemoryDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(MemoryDoc, observer, cancel.context),
+    );
+    await attach<GoalsState>(GoalsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(GoalsDoc, observer, cancel.context),
+    );
+    return;
+  }
+
+  throw new HttpError(404, "Unknown API route");
+}
+
+export async function startServer(config: AedotConfig): Promise<{ host: AgentHost; server: import("node:http").Server }> {
+  const host = await AgentHost.open(config);
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
+    try {
+      if (url.pathname.startsWith("/api/") && !authorized(config, req, url)) {
+        sendJson(res, 401, { error: "Unauthorized" });
+        return;
+      }
+      if (url.pathname.startsWith("/api/")) {
+        await handleApi(host, config, req, res, url);
+        return;
+      }
+      if (req.method === "GET" && serveStatic(req, res, url.pathname)) return;
+      sendJson(res, 404, { error: "Not found" });
+    } catch (error) {
+      if (res.headersSent) {
+        res.end();
+        return;
+      }
+      if (error instanceof NotFoundError) {
+        sendJson(res, 404, { error: error.message });
+      } else if (error instanceof HttpError) {
+        sendJson(res, error.status, { error: error.message });
+      } else {
+        console.error("[aedot] request failed", error);
+        sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
+      }
+    }
+  });
+
+  server.requestTimeout = 0;
+  server.headersTimeout = 60_000;
+  await new Promise<void>((resolveListen, rejectListen) => {
+    server.once("error", rejectListen);
+    server.listen(config.port, config.host, () => {
+      server.off("error", rejectListen);
+      resolveListen();
+    });
+  });
+
+  console.log(`[aedot] listening on http://${config.host}:${config.port}`);
+  console.log(`[aedot] model ${config.providerId ?? host.setup.providerId}/${host.setup.modelId} via ${host.setup.source}`);
+  console.log(`[aedot] storage ${host.storagePath}`);
+  console.log(`[aedot] workspace ${config.workspaceDir}`);
+
+  return { host, server };
+}
+
+if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || process.argv[1]?.endsWith("server.ts")) {
+  const config = loadConfig();
+  const { host, server } = await startServer(config);
+  let closing = false;
+  const shutdown = async (signal: string) => {
+    if (closing) return;
+    closing = true;
+    console.log(`[aedot] ${signal}, shutting down`);
+    server.closeAllConnections?.();
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    await host.close();
+    process.exit(0);
+  };
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+}

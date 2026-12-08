@@ -1,0 +1,1210 @@
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
+import type { Context } from "@earendil-works/chord/context";
+import {
+  AssistantEntry,
+  createRegistry,
+  Harness,
+  type Conversation,
+  type ConversationId,
+  type EntryId,
+  type Report,
+  type TaskId,
+  type Tx,
+} from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import type { AedotConfig } from "./config.ts";
+import {
+  ChatsDoc,
+  ChannelLinksDoc,
+  MemoryDoc,
+  NotificationsDoc,
+  RemindersDoc,
+  RoutinesDoc,
+  ApprovalsDoc,
+  type ApprovalItem,
+  type ChatMeta,
+  type ChannelLinkItem,
+  type MemoryFact,
+  type ReminderItem,
+  type RoutineItem,
+  type RoutineSchedule,
+} from "./docs.ts";
+import { ReminderExtension, ReminderTask, type ReminderInput } from "./extensions/reminders.ts";
+import { createFilesExtension } from "./extensions/files.ts";
+import { ApprovalDecision } from "./extensions/approval.ts";
+import { createMemoryExtension } from "./extensions/memory.ts";
+import { createPersonaExtension } from "./extensions/persona.ts";
+import { createWebExtension } from "./extensions/web.ts";
+import { RoutineExtension, RoutineTask, nextRunAt, validateSchedule, type RoutineInput } from "./extensions/routines.ts";
+import { assertModel, createAgentModelSetup, type AgentModelSetup } from "./models.ts";
+import { SkillRegistry } from "./skills/registry.ts";
+import { createSkillsExtension } from "./extensions/skills.ts";
+import { McpManager } from "./mcp/manager.ts";
+import { createMcpExtension } from "./extensions/mcp.ts";
+import { PolicyEngine } from "./policy/engine.ts";
+import { SandboxManager } from "./sandbox/manager.ts";
+import { createSandboxExtension } from "./extensions/sandbox.ts";
+import { EventLog } from "./observability/event-log.ts";
+import { ChannelManager } from "./channels/manager.ts";
+import type { ChannelId } from "./channels/types.ts";
+import { GoalsExtension } from "./extensions/goals.ts";
+import { GoalEntry, GoalsDoc, type GoalsState } from "./docs.ts";
+import type { GoalItem, GoalStatus } from "./goals/types.ts";
+import { GOAL_STATUSES, MAX_GOALS, MAX_EVIDENCE, MAX_CRITERIA } from "./goals/types.ts";
+import { GoalError, addEvidence, budgetState, cloneGoal, createGoal, describeGoal, progressOf, setStatus, toggleCriterion } from "./goals/service.ts";
+import { buildTimeline, type Timeline } from "./flight/recorder.ts";
+import { SkillForge, draftFromTranscript, type SkillDraft } from "./skills/forge.ts";
+import {
+  applySupersede,
+  clampConfidence,
+  memoryStats,
+  legacyFactToMemory,
+  memoryToLegacyFact,
+} from "./memory/service.ts";
+import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
+import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
+
+export class NotFoundError extends Error {}
+
+export type ConversationSummary = {
+  id: string;
+  title: string;
+  createdAt: number;
+  updatedAt: number;
+  archived: boolean;
+  agent: {
+    provider: string;
+    modelId: string;
+    modelName: string;
+    thinkingLevel: string;
+  };
+};
+
+export type MessagePage = {
+  conversation: ConversationSummary;
+  entries: unknown[];
+  hasMore: boolean;
+};
+
+export type AskResult = {
+  status: "done" | "unanswered";
+  answer?: string;
+  reason?: string;
+  detail?: string;
+  conversationId: string;
+};
+
+function confidenceFraction(value: number | undefined): number {
+  if (value === undefined) return 1;
+  return clampConfidence(value > 1 ? value / 100 : value);
+}
+
+function asConversationId(raw: string | number): ConversationId {
+  const value = typeof raw === "number" ? raw : Number(raw);
+  if (!Number.isInteger(value) || value <= 0) throw new NotFoundError("Unknown conversation");
+  return value as ConversationId;
+}
+
+function titleFrom(text: string): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  if (clean.length === 0) return "New chat";
+  return clean.length > 60 ? `${clean.slice(0, 57)}...` : clean;
+}
+
+function textOfContent(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (part && typeof part === "object" && "text" in part ? String((part as { text: unknown }).text) : ""))
+      .join("");
+  }
+  return "";
+}
+
+export class AgentHost {
+  readonly config: AedotConfig;
+  readonly setup: AgentModelSetup;
+  readonly harness: Harness;
+  readonly root: Conversation;
+  readonly context: Context = BACKGROUND_CONTEXT;
+  readonly storagePath: string;
+  readonly reports: Report[] = [];
+  readonly skills: SkillRegistry;
+  readonly mcp: McpManager;
+  readonly policy: PolicyEngine;
+  readonly sandbox: SandboxManager;
+  readonly events: EventLog;
+  readonly channels: ChannelManager;
+  readonly forge: SkillForge;
+  readonly memorySearch: MemorySearch;
+
+  private constructor(
+    config: AedotConfig,
+    setup: AgentModelSetup,
+    harness: Harness,
+    root: Conversation,
+    storagePath: string,
+    services: {
+      skills: SkillRegistry;
+      mcp: McpManager;
+      policy: PolicyEngine;
+      sandbox: SandboxManager;
+      events: EventLog;
+      channels: ChannelManager;
+      forge: SkillForge;
+      memorySearch: MemorySearch;
+    },
+  ) {
+    this.config = config;
+    this.setup = setup;
+    this.harness = harness;
+    this.root = root;
+    this.storagePath = storagePath;
+    this.skills = services.skills;
+    this.mcp = services.mcp;
+    this.policy = services.policy;
+    this.sandbox = services.sandbox;
+    this.events = services.events;
+    this.channels = services.channels;
+    this.forge = services.forge;
+    this.memorySearch = services.memorySearch;
+  }
+
+  static async open(config: AedotConfig): Promise<AgentHost> {
+    const setup = createAgentModelSetup(config);
+    const storagePath = join(config.dataDir, "aedot.sqlite");
+    const storage = await openNodeSqliteStorage(storagePath);
+    const context = BACKGROUND_CONTEXT;
+
+    const skills = new SkillRegistry(join(config.dataDir, "skills"));
+    await skills.ensureRoot();
+    const forge = new SkillForge(join(config.dataDir, "skills-drafts"), skills);
+    await forge.ensureRoot();
+    const mcp = new McpManager(join(config.dataDir, "mcp", "servers.json"));
+    await mcp.load();
+    const policy = new PolicyEngine(join(config.dataDir, "policy.json"));
+    await policy.load();
+    const sandbox = new SandboxManager({
+      dataDir: config.dataDir,
+      workspaceDir: config.workspaceDir,
+      settings: {
+        mode: config.sandbox,
+        image: config.sandboxImage,
+        network: config.sandboxNetwork,
+        timeoutSeconds: config.sandboxTimeoutSeconds,
+        server: config.sandboxServer,
+        apiKey: config.sandboxApiKey,
+      },
+    });
+    const events = new EventLog({ dir: join(config.dataDir, "logs") });
+    const memorySearch = createMemorySearch({
+      mode: config.memoryVectors,
+      indexPath: join(config.dataDir, "memory-vectors.sqlite"),
+      embeddingBaseUrl: config.embeddingBaseUrl,
+      embeddingApiKey: config.embeddingApiKey,
+      embeddingModel: config.embeddingModel,
+      embeddingDim: config.embeddingDim,
+    });
+
+    const registry = createRegistry();
+    registry.install(createPersonaExtension(config));
+    registry.install(createMemoryExtension(memorySearch));
+    registry.install(GoalsExtension);
+    registry.install(createSkillsExtension(skills));
+    registry.install(createMcpExtension(mcp));
+    registry.install(createSandboxExtension(sandbox, { evaluate: (input) => policy.evaluate(input) }));
+    registry.install(ReminderExtension);
+    registry.install(createFilesExtension(config.workspaceDir));
+    registry.install(createWebExtension(config.allowPrivateFetch));
+    registry.install(RoutineExtension);
+
+    let hostRef: AgentHost | undefined;
+    const harness = await Harness.open(
+      storage,
+      {
+        models: setup.models,
+        registry,
+        settings: {
+          retry: { maxRetries: 2 },
+          compaction: { enabled: true },
+          toolExecution: "parallel",
+          steeringMode: "all",
+          followUpMode: "all",
+        },
+        onReport: (report) => {
+          hostRef?.reports.push(report);
+          if (hostRef && hostRef.reports.length > 50) hostRef.reports.shift();
+          const detail = report.error instanceof Error ? report.error.message : String(report.error);
+          console.warn(`[aedot] report ${report.kind}: ${detail}`);
+        },
+      },
+      context,
+    );
+
+    const root = await harness.root(context, {
+      agent: {
+        model: { provider: setup.providerId, modelId: setup.modelId },
+        thinkingLevel: setup.thinkingLevel,
+      },
+    });
+    // A model picked in Magpie is the app's default: apply it to the root
+    // conversation when the configured model differs from the stored one.
+    if (config.modelId !== undefined) {
+      const agent = await root.agent(context);
+      if (agent.model?.provider !== setup.providerId || agent.model?.modelId !== setup.modelId) {
+        await root.configure(
+          {
+            model: { provider: setup.providerId, modelId: setup.modelId },
+            thinkingLevel: setup.thinkingLevel,
+          },
+          context,
+        );
+      }
+    }
+
+    const channels = new ChannelManager({
+      dataDir: config.dataDir,
+      host: {
+        ensureConversation: async (channelId, title) => host.ensureChannelConversation(channelId, title),
+        ask: async (conversationId, text) => {
+          const result = await host.ask(conversationId, text);
+          return { status: result.status, answer: result.answer, reason: result.reason };
+        },
+      },
+      logger: (level, message, detail) => {
+        if (level === "error") console.error(`[aedot] ${message}`, detail ?? "");
+        else if (level === "warn") console.warn(`[aedot] ${message}`, detail ?? "");
+      },
+    });
+
+    const host = new AgentHost(config, setup, harness, root, storagePath, {
+      skills,
+      mcp,
+      policy,
+      sandbox,
+      events,
+      channels,
+      forge,
+      memorySearch,
+    });
+    hostRef = host;
+    await host.ensureDocs();
+    await host.migrateMemory();
+    await host.reconcileChats();
+    harness.resume();
+    if (config.channelAutoStart) {
+      await channels.start().catch((error) => {
+        console.warn("[aedot] channel startup failed", error);
+      });
+    }
+    events.log("host.started", {
+      provider: setup.providerId,
+      model: setup.modelId,
+      sandbox: config.sandbox,
+    });
+    return host;
+  }
+
+  private async ensureDocs(): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      await tx.doc(ChatsDoc);
+      await tx.doc(MemoryDoc);
+      await tx.doc(RemindersDoc);
+      await tx.doc(RoutinesDoc);
+      await tx.doc(ApprovalsDoc);
+      await tx.doc(NotificationsDoc);
+      await tx.doc(ChannelLinksDoc);
+      await tx.doc(GoalsDoc);
+    }, this.context);
+  }
+
+  private async migrateMemory(): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const items = (state.items ??= []);
+      if (state.facts.length === 0) return;
+      const now = Date.now();
+      for (const fact of state.facts) {
+        if (items.some((item) => item.id === fact.id)) continue;
+        items.push(legacyFactToMemory(fact));
+      }
+      state.facts = [];
+      state.migratedAt = now;
+      for (const item of items) {
+        if (!Number.isFinite(item.confidence)) item.confidence = 1;
+        if (!Number.isFinite(item.revision)) item.revision = 1;
+        if (!Number.isFinite(item.useCount)) item.useCount = 0;
+      }
+    }, this.context);
+  }
+
+  private async reconcileChats(): Promise<void> {
+    const page = await this.harness.commit(
+      (tx) => tx.scanConversations({ order: "ascending" }, 1_000),
+      this.context,
+    );
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const known = new Set((chats?.items ?? []).map((item) => item.id));
+    const existing = new Set(page.items.map((conversation) => String(conversation.id)));
+    const missing = page.items.filter((conversation) => !known.has(String(conversation.id)));
+    const stale = (chats?.items ?? []).filter((item) => !existing.has(item.id));
+    if (missing.length === 0 && stale.length === 0) return;
+
+    const now = Date.now();
+    const additions: ChatMeta[] = [];
+    for (const conversation of missing) {
+      const conv = await this.harness.conversation(conversation.id, this.context);
+      if (!conv) continue;
+      let title = String(conversation.id) === String(this.root.id) ? "Home" : "New chat";
+      try {
+        const entries = await conv.entries({ order: "ascending" }, 50, undefined, this.context);
+        const firstUser = entries.items.find((entry) => entry.kind === "pi.user");
+        const message = firstUser?.model?.[0];
+        if (message?.role === "user") title = titleFrom(textOfContent(message.content));
+      } catch {
+        // keep the fallback title
+      }
+      additions.push({ id: String(conversation.id), title, createdAt: now, updatedAt: now, archived: false });
+    }
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      if (stale.length > 0) {
+        const staleIds = new Set(stale.map((item) => item.id));
+        doc.items = doc.items.filter((item) => !staleIds.has(item.id));
+      }
+      for (const addition of additions) {
+        if (!doc.items.some((item) => item.id === addition.id)) doc.items.push(addition);
+      }
+    }, this.context);
+  }
+
+  async listChats(includeArchived = false): Promise<ConversationSummary[]> {
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const items = [...(chats?.items ?? [])]
+      .filter((item) => includeArchived || !item.archived)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    const result: ConversationSummary[] = [];
+    for (const item of items) {
+      const summary = await this.summary(item);
+      if (summary) result.push(summary);
+    }
+    return result;
+  }
+
+  private async summary(meta: ChatMeta): Promise<ConversationSummary | undefined> {
+    const id = asConversationId(meta.id);
+    const conv = await this.harness.conversation(id, this.context);
+    if (!conv) return undefined;
+    const agent = await conv.agent(this.context);
+    const model = agent.model;
+    const provider = model?.provider ?? this.setup.providerId;
+    const modelId = model?.modelId ?? this.setup.modelId;
+    return {
+      id: String(id),
+      title: meta.title,
+      createdAt: meta.createdAt,
+      updatedAt: meta.updatedAt,
+      archived: meta.archived,
+      agent: {
+        provider,
+        modelId,
+        modelName: this.setup.models.getModel(provider, modelId)?.name ?? modelId,
+        thinkingLevel: agent.thinkingLevel,
+      },
+    };
+  }
+
+  async conversation(rawId: string): Promise<Conversation> {
+    const conv = await this.harness.conversation(asConversationId(rawId), this.context);
+    if (!conv) throw new NotFoundError("Unknown conversation");
+    return conv;
+  }
+
+  async createChat(title?: string): Promise<ConversationSummary> {
+    const conv = await this.harness.createConversation(
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: this.setup.providerId, modelId: this.setup.modelId },
+          thinkingLevel: this.setup.thinkingLevel,
+        },
+      },
+      this.context,
+    );
+    const now = Date.now();
+    const meta: ChatMeta = {
+      id: String(conv.id),
+      title: title?.trim() || "New chat",
+      createdAt: now,
+      updatedAt: now,
+      archived: false,
+    };
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      doc.items.push(meta);
+    }, this.context);
+    const summary = await this.summary(meta);
+    if (!summary) throw new Error("Created conversation is missing");
+    return summary;
+  }
+
+  private async updateMeta(rawId: string, change: (meta: ChatMeta) => void): Promise<ChatMeta> {
+    const id = asConversationId(rawId);
+    return await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      let meta = doc.items.find((item) => item.id === String(id));
+      if (!meta) {
+        const now = Date.now();
+        meta = { id: String(id), title: "New chat", createdAt: now, updatedAt: now, archived: false };
+        doc.items.push(meta);
+      }
+      change(meta);
+      return { ...meta };
+    }, this.context);
+  }
+
+  async setChatTitle(rawId: string, title: string): Promise<ChatMeta> {
+    const clean = titleFrom(title);
+    return this.updateMeta(rawId, (meta) => {
+      meta.title = clean;
+      meta.updatedAt = Date.now();
+    });
+  }
+
+  async setArchived(rawId: string, archived: boolean): Promise<ChatMeta> {
+    return this.updateMeta(rawId, (meta) => {
+      meta.archived = archived;
+      meta.updatedAt = Date.now();
+    });
+  }
+
+  async messages(rawId: string, before?: number, limit = 60): Promise<MessagePage> {
+    const conv = await this.conversation(rawId);
+    const id = asConversationId(rawId);
+    const query = {
+      order: "descending" as const,
+      ...(before !== undefined ? { maxEntryId: (before - 1) as EntryId } : {}),
+    };
+    const page = await conv.entries(query, Math.min(200, Math.max(1, limit)), undefined, this.context);
+    const entries = [...page.items].reverse();
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const meta = chats?.items.find((item) => item.id === String(id));
+    const summary = meta ? await this.summary(meta) : undefined;
+    if (!summary) throw new NotFoundError("Unknown conversation");
+    return { conversation: summary, entries, hasMore: page.next !== undefined };
+  }
+
+  async view(rawId: string): Promise<unknown> {
+    const conv = await this.conversation(rawId);
+    const watch = await conv.watch(this.context);
+    const value = watch.value;
+    await watch.stop();
+    return value;
+  }
+
+  async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {
+    const conv = await this.conversation(rawId);
+    const text = content.trim();
+    if (text.length === 0) throw new Error("Message is empty");
+    const submission = await conv.submit(
+      { type: "input", content: text, requestId: requestId ?? randomUUID() },
+      this.context,
+    );
+    await this.updateMeta(rawId, (meta) => {
+      if (meta.title === "New chat" || meta.title === "Home") meta.title = titleFrom(text);
+      meta.updatedAt = Date.now();
+    });
+    return { submissionId: String(submission.id), conversationId: String(conv.id) };
+  }
+
+  async ask(rawId: string, content: string, requestId?: string, timeoutMs = 180_000): Promise<AskResult> {
+    const conv = await this.conversation(rawId);
+    const text = content.trim();
+    if (text.length === 0) throw new Error("Message is empty");
+    const submission = await conv.submit(
+      { type: "input", content: text, requestId: requestId ?? randomUUID() },
+      this.context,
+    );
+    await this.updateMeta(rawId, (meta) => {
+      if (meta.title === "New chat" || meta.title === "Home") meta.title = titleFrom(text);
+      meta.updatedAt = Date.now();
+    });
+    const waitContext = withAbortSignal(AbortSignal.timeout(timeoutMs), this.context);
+    const settled = await submission.wait(waitContext);
+    if (settled.status === "done" && settled.type === "input") {
+      const entry = await conv.commit((tx) => tx.entry(AssistantEntry, settled.answer), this.context);
+      const message = entry?.model?.[0];
+      const answer = message?.role === "assistant" ? textOfContent(message.content) : "";
+      return { status: "done", answer, conversationId: String(conv.id) };
+    }
+    return {
+      status: "unanswered",
+      reason: settled.status === "unanswered" ? settled.reason : "unknown",
+      detail: settled.status === "unanswered" && settled.detail !== undefined ? String(settled.detail) : undefined,
+      conversationId: String(conv.id),
+    };
+  }
+
+  async abort(rawId: string): Promise<void> {
+    const conv = await this.conversation(rawId);
+    await conv.abort(this.context);
+  }
+
+  async compact(rawId: string, instructions?: string): Promise<string> {
+    const conv = await this.conversation(rawId);
+    const id = await conv.compact(instructions, this.context);
+    return String(id);
+  }
+
+  async configure(rawId: string, change: { modelId?: string; provider?: string; thinkingLevel?: string }): Promise<void> {
+    const conv = await this.conversation(rawId);
+    const agent = await conv.agent(this.context);
+    const provider = change.provider ?? agent.model?.provider ?? this.setup.providerId;
+    const modelId = change.modelId ?? agent.model?.modelId ?? this.setup.modelId;
+    assertModel(this.setup, provider, modelId);
+    const thinking = change.thinkingLevel as never | undefined;
+    await conv.configure(
+      {
+        model: { provider, modelId },
+        ...(thinking !== undefined ? { thinkingLevel: thinking } : {}),
+      },
+      this.context,
+    );
+    await this.updateMeta(rawId, (meta) => {
+      meta.updatedAt = Date.now();
+    });
+  }
+
+  async memory(query: MemoryQuery = {}): Promise<{
+    items: MemoryItem[];
+    facts: MemoryFact[];
+    stats: ReturnType<typeof memoryStats>;
+    vectors: MemorySearchStatus;
+  }> {
+    const state = await this.harness.snapshot(MemoryDoc, this.context);
+    const items = state?.items ?? [];
+    await this.memorySearch.prepare(items);
+    const selected = query.query?.trim()
+      ? (await this.memorySearch.search(items, query.query, { ...query, limit: query.limit ?? 100 })).items
+      : [...items]
+          .filter((item) => {
+            if (query.kind !== undefined && item.kind !== query.kind) return false;
+            if (query.scope !== undefined && item.scope !== query.scope) return false;
+            return true;
+          })
+          .sort((a, b) => {
+            // Live memories first; superseded/expired ones drop to the bottom
+            // so the drawer reads as "what the agent believes now".
+            const aExpired = a.validUntil !== undefined && a.validUntil <= Date.now() ? 1 : 0;
+            const bExpired = b.validUntil !== undefined && b.validUntil <= Date.now() ? 1 : 0;
+            if (aExpired !== bExpired) return aExpired - bExpired;
+            return b.updatedAt - a.updatedAt;
+          })
+          .slice(0, Math.min(500, query.limit ?? 500));
+    return {
+      items: selected,
+      facts: selected.map(memoryToLegacyFact),
+      stats: memoryStats(items),
+      vectors: this.memorySearch.status,
+    };
+  }
+
+  async addMemory(
+    text: string,
+    tags: string[] = [],
+    options: {
+      kind?: MemoryKind;
+      scope?: MemoryScope;
+      confidence?: number;
+      conversationId?: string;
+      supersedes?: string[];
+    } = {},
+  ): Promise<MemoryItem> {
+    const clean = text.trim();
+    if (clean.length === 0) throw new Error("Memory text is empty");
+    const now = Date.now();
+    const kind = options.kind ?? "fact";
+    const scope = options.scope ?? "global";
+    const item: MemoryItem = {
+      id: randomUUID(),
+      text: clean,
+      kind,
+      scope,
+      tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
+      source: "user",
+      confidence: confidenceFraction(options.confidence),
+      createdAt: now,
+      updatedAt: now,
+      useCount: 0,
+      revision: 1,
+      ...(scope === "conversation" && options.conversationId ? { conversationId: options.conversationId } : {}),
+    };
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const items = (state.items ??= []);
+      const duplicate = items.find((candidate) => candidate.text.trim().toLowerCase() === item.text.toLowerCase());
+      if (duplicate) {
+        duplicate.updatedAt = now;
+        duplicate.tags = [...new Set([...duplicate.tags, ...item.tags])];
+        duplicate.kind = kind;
+        duplicate.confidence = item.confidence;
+        duplicate.revision += 1;
+        item.id = duplicate.id;
+      } else {
+        items.push(item);
+      }
+      if (options.supersedes !== undefined && options.supersedes.length > 0) {
+        applySupersede(items, item.id, options.supersedes, now);
+      }
+    }, this.context);
+    this.events.log("memory.added", { id: item.id, kind, scope });
+    this.memorySearch.markDirty();
+    return item;
+  }
+
+  async updateMemory(
+    id: string,
+    change: {
+      text?: string;
+      tags?: string[];
+      kind?: MemoryKind;
+      confidence?: number;
+      validUntil?: number | null;
+    },
+  ): Promise<MemoryItem | undefined> {
+    let updated: MemoryItem | undefined;
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const item = (state.items ?? []).find((candidate) => candidate.id === id);
+      if (!item) return;
+      if (change.text !== undefined) {
+        const clean = change.text.trim();
+        if (clean.length === 0) throw new Error("Memory text is empty");
+        item.text = clean;
+      }
+      if (change.tags !== undefined) item.tags = [...new Set(change.tags.map((tag) => tag.trim()).filter(Boolean))];
+      if (change.kind !== undefined) item.kind = change.kind;
+      if (change.confidence !== undefined) item.confidence = confidenceFraction(change.confidence);
+      if (change.validUntil === null) delete item.validUntil;
+      else if (change.validUntil !== undefined) item.validUntil = change.validUntil;
+      item.updatedAt = Date.now();
+      item.revision += 1;
+      updated = { ...item };
+    }, this.context);
+    if (updated) this.memorySearch.markDirty();
+    return updated;
+  }
+
+  async deleteMemory(id: string): Promise<boolean> {
+    let removed = false;
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const items = state.items ?? [];
+      const index = items.findIndex((item) => item.id === id);
+      if (index >= 0) {
+        items.splice(index, 1);
+        removed = true;
+      }
+    }, this.context);
+    if (removed) this.events.log("memory.deleted", { id });
+    if (removed) this.memorySearch.markDirty();
+    return removed;
+  }
+
+  async reminders(): Promise<{ items: ReminderItem[] }> {
+    const state = await this.harness.snapshot(RemindersDoc, this.context);
+    return {
+      items: [...(state?.items ?? [])].sort((a, b) => {
+        const aTime = a.status === "scheduled" ? a.dueAt : (a.firedAt ?? a.dueAt);
+        const bTime = b.status === "scheduled" ? b.dueAt : (b.firedAt ?? b.dueAt);
+        return bTime - aTime;
+      }),
+    };
+  }
+
+  async addReminder(rawId: string, text: string, dueAt: number): Promise<ReminderItem> {
+    const conv = await this.conversation(rawId);
+    const clean = text.trim();
+    if (clean.length === 0) throw new Error("Reminder text is empty");
+    const now = Date.now();
+    if (!Number.isFinite(dueAt) || dueAt <= now) throw new Error("Reminder time must be in the future");
+    const input: ReminderInput = { id: randomUUID(), text: clean, dueAt, createdAt: now };
+    const item = await this.harness.commit(async (tx) => {
+      const taskId = await tx.createTask(ReminderTask, input, {
+        ownership: { kind: "conversation" },
+        conversationId: conv.id,
+        background: true,
+      });
+      const doc = await tx.doc(RemindersDoc);
+      const row: ReminderItem = { id: input.id, taskId: String(taskId), text: clean, dueAt, createdAt: now, status: "scheduled" };
+      doc.items.push(row);
+      return row;
+    }, this.context);
+    await this.updateMeta(rawId, (meta) => {
+      meta.updatedAt = now;
+    });
+    return item;
+  }
+
+  async cancelReminder(id: string): Promise<boolean> {
+    let cancelled = false;
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(RemindersDoc);
+      const item = doc.items.find((candidate) => candidate.id === id);
+      if (item && item.status === "scheduled") {
+        item.status = "cancelled";
+        cancelled = true;
+      }
+    }, this.context);
+    return cancelled;
+  }
+
+  async routines(): Promise<{ items: RoutineItem[] }> {
+    const state = await this.harness.snapshot(RoutinesDoc, this.context);
+    return {
+      items: [...(state?.items ?? [])].sort((a, b) => {
+        const aTime = a.status === "active" ? (a.nextRunAt ?? Number.MAX_SAFE_INTEGER) : (a.lastRunAt ?? a.createdAt);
+        const bTime = b.status === "active" ? (b.nextRunAt ?? Number.MAX_SAFE_INTEGER) : (b.lastRunAt ?? b.createdAt);
+        return aTime - bTime;
+      }),
+    };
+  }
+
+  async addRoutine(
+    rawId: string,
+    title: string,
+    prompt: string,
+    schedule: RoutineSchedule,
+  ): Promise<RoutineItem> {
+    const conv = await this.conversation(rawId);
+    const now = Date.now();
+    const cleanTitle = title.trim();
+    const cleanPrompt = prompt.trim();
+    if (cleanTitle.length === 0) throw new Error("Routine title is empty");
+    if (cleanPrompt.length === 0) throw new Error("Routine prompt is empty");
+    const problem = validateSchedule(schedule, now);
+    if (problem) throw new Error(problem);
+    const firstRunAt = nextRunAt(schedule, now + 1_000);
+    if (firstRunAt === undefined) throw new Error("Could not compute the first run");
+    const input: RoutineInput = {
+      id: randomUUID(),
+      conversationId: Number(conv.id),
+      title: cleanTitle,
+      prompt: cleanPrompt,
+      schedule,
+      createdAt: now,
+      firstRunAt,
+    };
+    const row = await this.harness.commit(async (tx) => {
+      const taskId = await tx.createTask(RoutineTask, input, {
+        ownership: { kind: "conversation" },
+        conversationId: conv.id,
+        background: true,
+      });
+      const doc = await tx.doc(RoutinesDoc);
+      const routine: RoutineItem = {
+        id: input.id,
+        taskId: String(taskId),
+        conversationId: String(conv.id),
+        title: input.title,
+        prompt: input.prompt,
+        schedule,
+        status: "active",
+        createdAt: now,
+        nextRunAt: firstRunAt,
+      };
+      doc.items.push(routine);
+      return routine;
+    }, this.context);
+    await this.updateMeta(rawId, (meta) => {
+      meta.updatedAt = now;
+    });
+    return row;
+  }
+
+  async cancelRoutine(id: string): Promise<boolean> {
+    let taskId: string | undefined;
+    let cancelled = false;
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(RoutinesDoc);
+      const item = doc.items.find((candidate) => candidate.id === id);
+      if (item && item.status === "active") {
+        item.status = "cancelled";
+        taskId = item.taskId;
+        cancelled = true;
+      }
+    }, this.context);
+    if (cancelled && taskId !== undefined) {
+      const numeric = Number(taskId);
+      if (Number.isInteger(numeric)) {
+        await this.harness.abortTask(numeric as TaskId, this.context).catch(() => undefined);
+      }
+    }
+    return cancelled;
+  }
+
+  async approvals(): Promise<{ items: ApprovalItem[] }> {
+    const state = await this.harness.snapshot(ApprovalsDoc, this.context);
+    const order = { pending: 0, allowed: 1, denied: 2, expired: 3 };
+    return {
+      items: [...(state?.items ?? [])].sort(
+        (a, b) => order[a.status] - order[b.status] || b.createdAt - a.createdAt,
+      ),
+    };
+  }
+
+  async decideApproval(id: string, allow: boolean): Promise<{ status: string }> {
+    const state = await this.harness.snapshot(ApprovalsDoc, this.context);
+    const item = state?.items.find((candidate) => candidate.id === id);
+    if (!item) throw new NotFoundError("Unknown approval");
+    if (item.status !== "pending") throw new Error(`Approval is already ${item.status}`);
+    const result = await this.harness.signal(Number(item.taskId) as TaskId, ApprovalDecision, id, { allow }, this.context);
+    let status: ApprovalItem["status"] = allow ? "allowed" : "denied";
+    if (result === "closed" || result === "not_found") status = "expired";
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ApprovalsDoc);
+      const row = doc.items.find((candidate) => candidate.id === id);
+      if (row && row.status === "pending") {
+        row.status = status;
+        row.decidedAt = Date.now();
+      }
+    }, this.context);
+    return { status };
+  }
+
+  async notifications(): Promise<unknown> {
+    return (await this.harness.snapshot(NotificationsDoc, this.context)) ?? { items: [] };
+  }
+
+  async markNotificationsRead(): Promise<void> {
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(NotificationsDoc);
+      for (const item of doc.items) item.read = true;
+    }, this.context);
+  }
+
+  async usage(): Promise<unknown> {
+    return this.harness.usage(this.context);
+  }
+
+  async ensureChannelConversation(channelId: ChannelId, title: string): Promise<string> {
+    const links = await this.harness.snapshot(ChannelLinksDoc, this.context);
+    const existing = links?.items.find((item) => item.channelId === channelId);
+    if (existing) {
+      const conversation = await this.harness.conversation(Number(existing.conversationId) as ConversationId, this.context);
+      if (conversation) {
+        const now = Date.now();
+        await this.harness.commit(async (tx) => {
+          const doc = await tx.doc(ChannelLinksDoc);
+          const row = doc.items.find((item) => item.channelId === channelId);
+          if (row) row.updatedAt = now;
+        }, this.context);
+        return existing.conversationId;
+      }
+    }
+    const summary = await this.createChat(title);
+    const now = Date.now();
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChannelLinksDoc);
+      const row: ChannelLinkItem = {
+        channelId,
+        conversationId: summary.id,
+        title,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const index = doc.items.findIndex((item) => item.channelId === channelId);
+      if (index >= 0) doc.items[index] = row;
+      else doc.items.push(row);
+    }, this.context);
+    this.events.log("channel.linked", { channel: channelId, conversationId: summary.id });
+    return summary.id;
+  }
+
+  async channelLinks(): Promise<ChannelLinkItem[]> {
+    const state = await this.harness.snapshot(ChannelLinksDoc, this.context);
+    return [...(state?.items ?? [])];
+  }
+
+  // ---- goals -------------------------------------------------------------
+
+  async goals(): Promise<{ items: GoalItem[] }> {
+    const state = await this.harness.snapshot(GoalsDoc, this.context);
+    const now = Date.now();
+    const order = { active: 0, paused: 1, done: 2, failed: 3, cancelled: 4 };
+    const items = [...(state?.items ?? [])].sort(
+      (a, b) => order[a.status] - order[b.status] || b.updatedAt - a.updatedAt,
+    );
+    return {
+      items: items.map((item) => ({
+        ...item,
+        // Progress and budget are derived; compute them here so clients do not
+        // have to reimplement the rules.
+        ...{ progress: progressOf(item), budget: item.budget, ...budgetState(item, now) },
+      })),
+    };
+  }
+
+  async createGoal(
+    input: { title: string; objective: string; criteria?: string[]; turns?: number; minutes?: number; conversationId?: string },
+  ): Promise<GoalItem> {
+    const now = Date.now();
+    const state = await this.harness.snapshot(GoalsDoc, this.context);
+    const active = (state?.items ?? []).filter((item) => item.status === "active" || item.status === "paused");
+    if (active.length >= MAX_GOALS) throw new Error(`Too many active goals (limit ${MAX_GOALS}).`);
+    const criteria = (input.criteria ?? []).map((text) => text.trim()).filter((text) => text.length > 0);
+    if (criteria.length > MAX_CRITERIA) throw new Error(`At most ${MAX_CRITERIA} criteria are allowed.`);
+    const goal = createGoal(
+      {
+        title: input.title,
+        objective: input.objective,
+        criteria,
+        budget: {
+          ...(input.turns !== undefined ? { turns: input.turns } : {}),
+          ...(input.minutes !== undefined ? { minutes: input.minutes } : {}),
+        },
+        conversationId: input.conversationId,
+      },
+      { id: randomUUID(), now },
+    );
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(GoalsDoc);
+      if (doc.items.some((item) => item.id === goal.id)) return;
+      doc.items.push(goal);
+      await this.appendGoalEntry(tx, goal, now);
+    }, this.context);
+    this.events.log("goal.created", { id: goal.id, criteria: goal.criteria.length });
+    return goal;
+  }
+
+  /**
+   * Append the goal marker to the conversation that owns the goal, when that
+   * conversation still exists. Called inside the same commit as the goal write,
+   * so the transcript and the goal document cannot disagree.
+   */
+  private async appendGoalEntry(tx: Tx, goal: GoalItem, now: number): Promise<void> {
+    if (goal.conversationId === undefined) return;
+    const raw = Number(goal.conversationId);
+    if (!Number.isInteger(raw) || raw <= 0) return;
+    const conversationId = raw as ConversationId;
+    const conversation = await tx.conversation(conversationId);
+    if (!conversation) return;
+    await tx.appendEntry(GoalEntry, conversationId, {
+      data: {
+        id: goal.id,
+        title: goal.title,
+        at: now,
+        status: goal.status,
+        ...(goal.note !== undefined ? { note: goal.note } : {}),
+      },
+    });
+  }
+
+  private async mutateGoal(
+    id: string,
+    change: (goal: GoalItem) => GoalItem,
+    options: { announce?: boolean } = {},
+  ): Promise<GoalItem> {
+    let updated: GoalItem | undefined;
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(GoalsDoc);
+      const goal = doc.items.find((item) => item.id === id);
+      if (!goal) return;
+      const previousStatus = goal.status;
+      const next = change(goal);
+      Object.assign(goal, next);
+      if (options.announce && goal.status !== previousStatus) {
+        await this.appendGoalEntry(tx, goal, Date.now());
+      }
+      // The commit overlay is released once the transaction settles, so any
+      // reference into the document becomes unreadable afterwards. Snapshot the
+      // value into plain objects while the overlay is still open.
+      updated = cloneGoal(goal);
+    }, this.context);
+    if (!updated) throw new NotFoundError("Unknown goal");
+    return updated;
+  }
+
+  async toggleGoalCriterion(id: string, criterionId: string, done: boolean): Promise<GoalItem> {
+    return this.mutateGoal(id, (goal) => toggleCriterion(goal, criterionId, done, Date.now()));
+  }
+
+  async addGoalEvidence(id: string, text: string, kind: "note" | "link" | "file" | "check" = "note"): Promise<GoalItem> {
+    return this.mutateGoal(id, (goal) => {
+      const state = goal.evidence.length;
+      if (state >= MAX_EVIDENCE) throw new Error(`At most ${MAX_EVIDENCE} evidence items are allowed.`);
+      return addEvidence(goal, { id: randomUUID(), text, kind, at: Date.now() });
+    });
+  }
+
+  async setGoalStatus(id: string, status: GoalStatus, note?: string): Promise<GoalItem> {
+    if (!GOAL_STATUSES.includes(status)) throw new Error(`Unknown goal status: ${status}`);
+    const updated = await this.mutateGoal(id, (goal) => setStatus(goal, status, Date.now(), note), {
+      announce: true,
+    });
+    this.events.log("goal.status", { id, status });
+    return updated;
+  }
+
+  async deleteGoal(id: string): Promise<boolean> {
+    let removed = false;
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(GoalsDoc);
+      const index = doc.items.findIndex((item) => item.id === id);
+      if (index >= 0) {
+        doc.items.splice(index, 1);
+        removed = true;
+      }
+    }, this.context);
+    if (removed) this.events.log("goal.deleted", { id });
+    return removed;
+  }
+
+  // ---- flight recorder ---------------------------------------------------
+
+  /**
+   * The whole conversation as a timeline, for the Flight Recorder drawer.
+   * Entry IDs are not contiguous (compaction and forks leave holes), so this
+   * pages by exclusive bounds rather than by arithmetic on IDs.
+   */
+  async timeline(rawId: string, limit = 2_000): Promise<Timeline & { conversation: ConversationSummary }> {
+    const conv = await this.conversation(rawId);
+    const id = asConversationId(rawId);
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const meta = chats?.items.find((item) => item.id === String(id));
+    const summary = meta ? await this.summary(meta) : undefined;
+    if (!summary) throw new NotFoundError("Unknown conversation");
+    const pageSize = 200;
+    const entries: unknown[] = [];
+    let cursor: number | undefined;
+    while (entries.length < limit) {
+      const query = {
+        order: "descending" as const,
+        ...(cursor !== undefined ? { maxEntryId: (cursor - 1) as EntryId } : {}),
+      };
+      const page = await conv.entries(query, Math.min(pageSize, limit - entries.length), undefined, this.context);
+      if (page.items.length === 0) break;
+      entries.push(...page.items);
+      cursor = page.items[page.items.length - 1]?.id;
+      if (page.next === undefined || cursor === undefined) break;
+    }
+    entries.reverse();
+    const timeline = buildTimeline(entries as never[]);
+    return { ...timeline, conversation: summary };
+  }
+
+  /**
+   * Fork a conversation at one entry. The child inherits history up to and
+   * including that entry; it is a separate conversation with its own transcript,
+   * so the original is never mutated.
+   */
+  async forkChat(rawId: string, atEntryId: number, title?: string): Promise<ConversationSummary> {
+    const conv = await this.conversation(rawId);
+    const parent = await conv.entries({ order: "ascending" }, 1, undefined, this.context);
+    if (parent.items.length === 0) throw new Error("Conversation has no entries to fork");
+    const child = await conv.fork(
+      atEntryId as EntryId,
+      {
+        ownership: { kind: "ownerless" },
+        agent: {
+          model: { provider: this.setup.providerId, modelId: this.setup.modelId },
+          thinkingLevel: this.setup.thinkingLevel,
+        },
+      },
+      this.context,
+    );
+    const now = Date.now();
+    const meta: ChatMeta = {
+      id: String(child.id),
+      title: title?.trim() || `Fork of ${rawId}`,
+      createdAt: now,
+      updatedAt: now,
+      archived: false,
+    };
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      if (!doc.items.some((item) => item.id === meta.id)) doc.items.push(meta);
+    }, this.context);
+    const summary = await this.summary(meta);
+    if (!summary) throw new Error("Created fork is missing");
+    this.events.log("chat.forked", { parent: rawId, child: String(child.id), at: atEntryId });
+    return summary;
+  }
+
+  // ---- skill forge -------------------------------------------------------
+
+  async skillDrafts(): Promise<SkillDraft[]> {
+    return this.forge.list();
+  }
+
+  async approveSkillDraft(id: string): Promise<SkillDraft> {
+    const draft = await this.forge.approve(id);
+    this.events.log("skill.draft.approved", { id, skillId: draft.approvedSkillId });
+    return draft;
+  }
+
+  async discardSkillDraft(id: string): Promise<SkillDraft> {
+    const draft = await this.forge.discard(id);
+    this.events.log("skill.draft.discarded", { id });
+    return draft;
+  }
+
+  /**
+   * Distil a conversation into a draft skill. Read-only with respect to the
+   * live registry: the draft waits in `data/skills-drafts` until approved.
+   */
+  async forgeSkillFromChat(rawId: string, options: { title?: string; rationale?: string } = {}): Promise<SkillDraft> {
+    const conv = await this.conversation(rawId);
+    const page = await conv.entries({ order: "ascending" }, 400, undefined, this.context);
+    const userMessages: string[] = [];
+    const toolNames: string[] = [];
+    const entryIds: number[] = [];
+    for (const entry of page.items) {
+      if (entry.kind === "pi.user") {
+        const message = entry.model?.[0];
+        const text = message ? textOfContent(message.content) : "";
+        if (text.trim().length > 0) {
+          userMessages.push(text.trim());
+          entryIds.push(entry.id);
+        }
+      } else if (entry.kind === "pi.assistant") {
+        for (const message of entry.model ?? []) {
+          for (const block of Array.isArray(message.content) ? message.content : []) {
+            if (block && typeof block === "object" && "name" in block && typeof block.name === "string") {
+              toolNames.push(block.name);
+            }
+          }
+        }
+      }
+    }
+    if (userMessages.length === 0) throw new Error("Conversation has no user messages to learn from");
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const meta = chats?.items.find((item) => item.id === rawId);
+    const id = randomUUID();
+    const input = draftFromTranscript(
+      {
+        title: options.title?.trim() || meta?.title || "untitled-procedure",
+        userMessages,
+        toolNames,
+        conversationId: rawId,
+        entryIds,
+        ...(options.rationale !== undefined ? { rationale: options.rationale } : {}),
+      },
+      { id, now: Date.now() },
+    );
+    const draft = await this.forge.create(input);
+    this.events.log("skill.draft.forged", { id: draft.id, conversationId: rawId });
+    return draft;
+  }
+
+  async close(): Promise<void> {
+    this.events.log("host.stopping");
+    await this.channels.stop().catch((error: unknown) => console.warn("[aedot] channel shutdown failed", error));
+    await this.mcp.close().catch((error: unknown) => console.warn("[aedot] MCP shutdown failed", error));
+    await this.sandbox.dispose().catch(() => undefined);
+    this.memorySearch.index?.close();
+    await this.harness.close(this.context);
+  }
+}
