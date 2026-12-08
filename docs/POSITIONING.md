@@ -15,7 +15,8 @@ terms.
 | --- | --- | --- |
 | Deployment | Server product with Docker-hosted execution | One Node process; no Docker required |
 | Tenancy | Workspace membership and ACLs | Shard per account: separate directory, database, workspace, channels |
-| Identity | One "Dot" persona with avatar and role | One agent per account, with a per-account name and persona |
+| Identity | One "Dot" persona with avatar and role | Several named bots per account, each with an avatar, a four-part profile and an optional model; one default per account |
+| Groups | Multi-Dot group chat with explicit `@name` claims | Bot groups of 2–8 with leading `@name` routing, a persistent speaker, and the mention stripped before the prompt |
 | Storage | Platform database plus external services | One SQLite file per account; memory vectors in a second local file |
 | Runtime | Its own agent orchestration | `pi-durable` only: conversations, tasks, approvals, checkpoints |
 | Execution | Host / Docker runner | `none`, `local`, `microsandbox` (microVM), `opensandbox` (remote) |
@@ -29,6 +30,10 @@ These are product patterns worth having, independent of who implemented them
 first:
 
 - A single agent with a name and standing instructions, not a chat toy.
+- Several specialists under one account, each with a name, avatar, voice and
+  optional model, instead of one global persona forced to be everything.
+- A group of those specialists in one chat, where the person addresses the one
+  they want and the transcript still reads as a normal conversation.
 - A conversation-first layout, with the agent's state in side drawers rather
   than in a separate admin console.
 - Long-running goals with explicit completion criteria, so the agent cannot

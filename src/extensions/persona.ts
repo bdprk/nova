@@ -1,6 +1,65 @@
-import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, section, type PromptInput } from "@earendil-works/pi-durable";
+import type { Context } from "@earendil-works/chord/context";
 import { obj, opt, str } from "@earendil-works/pi-schema";
 import type { PersonaRef } from "../persona/store.ts";
+import {
+  BotsDoc,
+  BotBindingsDoc,
+  BotGroupsDoc,
+  BotGroupBindingsDoc,
+  type BotItem,
+} from "../docs.ts";
+
+/**
+ * Resolves the bot bound to a conversation, if any.
+ *
+ * The lookup runs inside the prompt render, so switching a conversation's bot
+ * applies on the very next message without restarting the shard. Failures are
+ * swallowed: a missing document must never break a turn.
+ */
+async function boundBot(input: PromptInput, context: Context): Promise<BotItem | undefined> {
+  try {
+    const bindings = await input.read.snapshot(BotBindingsDoc, context);
+    const binding = bindings?.items.find((item) => item.conversationId === String(input.conversationId));
+    if (!binding) return undefined;
+    const bots = await input.read.snapshot(BotsDoc, context);
+    const bot = bots?.items.find((item) => item.id === binding.botId);
+    return bot;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The roster the current conversation belongs to, if it is a group chat.
+ *
+ * Only names and one-line descriptions are exposed. The agent needs to know
+ * who else is in the room so it can answer a question *about* the team and
+ * point the person at the right member, but it does not get anyone else's
+ * instructions, which would let one profile borrow another's authority.
+ */
+async function boundGroup(
+  input: PromptInput,
+  context: Context,
+): Promise<{ name: string; speaker: string; members: Array<{ name: string; description: string }> } | undefined> {
+  try {
+    const bindings = await input.read.snapshot(BotGroupBindingsDoc, context);
+    const binding = bindings?.items.find((item) => item.conversationId === String(input.conversationId));
+    if (!binding) return undefined;
+    const groups = await input.read.snapshot(BotGroupsDoc, context);
+    const group = groups?.items.find((item) => item.id === binding.groupId);
+    if (!group) return undefined;
+    const bots = await input.read.snapshot(BotsDoc, context);
+    const members = group.botIds
+      .map((id) => bots?.items.find((item) => item.id === id))
+      .filter((bot): bot is BotItem => bot !== undefined)
+      .map((bot) => ({ name: bot.name, description: bot.description }));
+    const speaker = await boundBot(input, context);
+    return { name: group.name, speaker: speaker?.name ?? "nova", members };
+  } catch {
+    return undefined;
+  }
+}
 
 function localParts(timeZone: string | undefined): {
   iso: string;
@@ -47,30 +106,72 @@ export function createPersonaExtension(profile: PersonaRef) {
     sections: [
       section(
         "identity",
-        () =>
-          [
-            `You are nova, ${profile.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
+        async (input, context) => {
+          const bot = await boundBot(input, context);
+          const name = bot?.name ?? "nova";
+          const base = [
+            `You are ${name}, ${profile.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
             "Be warm, direct, and practical. Prefer doing the small useful thing over describing it.",
             "Use Markdown when it helps. Answer in the user's language.",
             "Never claim you did something you did not do. If a tool fails, say what failed and what you tried.",
             "Only describe capabilities that are actually available in this run. Call sandbox_status before claiming command execution, and check skills or MCP status before claiming those integrations.",
             "Ask before destructive or irreversible actions.",
             channelPersona,
-          ].join("\n"),
+          ];
+          // A bot in `replace` mode owns its own identity and behaviour, but
+          // the platform invariants above stay: a profile must not be able to
+          // talk the agent out of reporting failures honestly.
+          const own = bot?.promptMode === "replace" ? [] : base;
+          return own.join("\n");
+        },
+        { tag: false },
+      ),
+      // The bot's own prompt blocks in canonical order: identity, soul, agents,
+      // tools. The order is fixed so a profile reads the same on every turn.
+      section(
+        "bot_profile",
+        async (input, context) => {
+          const bot = await boundBot(input, context);
+          if (!bot) return undefined;
+          const blocks: string[] = [];
+          if (bot.identity?.trim()) blocks.push(`## IDENTITY\n${bot.identity.trim()}`);
+          if (bot.soul?.trim()) blocks.push(`## SOUL\n${bot.soul.trim()}`);
+          if (bot.agents?.trim()) blocks.push(`## AGENTS\n${bot.agents.trim()}`);
+          if (bot.tools?.trim()) blocks.push(`## TOOLS\n${bot.tools.trim()}`);
+          return blocks.length > 0 ? blocks.join("\n\n") : undefined;
+        },
         { tag: false },
       ),
       section("now", (_input) => {
         const parts = localParts(undefined);
         return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
       }),
+      section(
+        "group",
+        async (input, context) => {
+          const group = await boundGroup(input, context);
+          if (!group || group.members.length === 0) return undefined;
+          const roster = group.members
+            .map((member) => (member.name === group.speaker ? `- ${member.name} (you): ${member.description || "member"}` : `- ${member.name}: ${member.description || "member"}`))
+            .join("\n");
+          return [
+            `This conversation is the group "${group.name}". You are speaking as ${group.speaker}.`,
+            "Members:",
+            roster,
+            "Only one member answers each turn. The person picks who answers next by starting a message with `@name`; without a mention the current speaker keeps the floor.",
+            "Do not speak for the other members or invent what they would say. If the person would be better served by another member, say which one and why, and they can mention that name.",
+          ].join("\n");
+        },
+        { tag: false },
+      ),
       // Always registered, and read on every run: a profile save applies to the
       // next message without reopening the shard, including the first save on
       // an account that had no instructions before.
       section(
         "user_instructions",
-        () => {
-          const instructions = profile.instructions?.trim();
-          return instructions ? instructions : undefined;
+        async (input, context) => {
+          const account = profile.instructions?.trim();
+          return account ? account : undefined;
         },
         { tag: false },
       ),

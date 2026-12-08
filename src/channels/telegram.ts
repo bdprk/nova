@@ -9,6 +9,7 @@ import type {
 } from "./types.ts";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { downloadFile } from "./attachments.ts";
+import { probeFailure, probeRequest, probeRequestViaAgent, runProbe } from "./probe.ts";
 import { errorMessage, requiredString } from "./util.ts";
 
 type TelegramAdapterState = {
@@ -195,5 +196,19 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
     status(): { status: ChannelRuntimeStatus; error?: string } {
       return { ...state };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const url = `https://api.telegram.org/bot${botToken}/getMe`;
+        const response = proxyUrl
+          ? await probeRequestViaAgent(url, new HttpsProxyAgent(proxyUrl) as never)
+          : await probeRequest(url);
+        if (!response.ok) return probeFailure(response);
+        const body = response.body as { ok?: boolean; result?: { username?: string; first_name?: string } };
+        if (!body?.ok) return probeFailure(response);
+        const username = body.result?.username;
+        const name = body.result?.first_name;
+        return { ok: true, ...(username ? { identity: `@${username}` } : name ? { identity: name } : {}) };
+      }),
   };
 }

@@ -116,7 +116,7 @@ async function handleApi(
   }
 
   if (method === "GET" && path === "/api/bootstrap") {
-    const [conversations, models, memory, reminders, routines, approvals, notifications, usage, channelLinks, goals, skillDrafts] = await Promise.all([
+    const [conversations, models, memory, reminders, routines, approvals, notifications, usage, channelLinks, goals, skillDrafts, bots, groups] = await Promise.all([
       host.listChats(true),
       Promise.resolve(host.setup.modelsInfo),
       host.memory(),
@@ -128,6 +128,8 @@ async function handleApi(
       host.channelLinks(),
       host.goals(),
       host.skillDrafts(),
+      host.bots(),
+      host.groups(),
     ]);
     const sandbox = host.sandbox.status();
     sendJson(res, 200, {
@@ -149,6 +151,8 @@ async function handleApi(
         },
       },
       conversations,
+      bots,
+      groups,
       models,
       memory,
       reminders,
@@ -319,6 +323,25 @@ async function handleApi(
       sendJson(res, 200, { ok: true });
       return;
     }
+  }
+
+  const botBindMatch = path.match(/^\/api\/conversations\/([^/]+)\/bot$/);
+  if (botBindMatch && method === "PUT") {
+    const id = decodeURIComponent(botBindMatch[1] ?? "");
+    const body = await readJson(req);
+    const botId = textField(body, "botId");
+    await host.bindConversationBot(id, botId || undefined);
+    sendJson(res, 200, { bot: await host.conversationBot(id) });
+    return;
+  }
+  const groupBindMatch = path.match(/^\/api\/conversations\/([^/]+)\/group$/);
+  if (groupBindMatch && method === "PUT") {
+    const id = decodeURIComponent(groupBindMatch[1] ?? "");
+    const body = await readJson(req);
+    const groupId = textField(body, "groupId");
+    await host.bindConversationGroup(id, groupId || undefined);
+    sendJson(res, 200, { group: await host.conversationGroup(id), bot: await host.conversationBot(id) });
+    return;
   }
 
   if (path === "/api/memory" && method === "GET") {
@@ -623,6 +646,52 @@ async function handleApi(
     sendJson(res, 200, { policy: host.policy.getConfig() });
     return;
   }
+  if (path === "/api/bots" && method === "GET") {
+    sendJson(res, 200, { bots: await host.bots() });
+    return;
+  }
+  if (path === "/api/bots" && method === "POST") {
+    const body = await readJson(req);
+    sendJson(res, 201, { bot: await host.createBot(body) });
+    return;
+  }
+  const botMatch = path.match(/^\/api\/bots\/([^/]+)$/);
+  if (botMatch) {
+    const id = decodeURIComponent(botMatch[1] ?? "");
+    if (method === "PUT") {
+      const body = await readJson(req);
+      sendJson(res, 200, { bot: await host.updateBot(id, body) });
+      return;
+    }
+    if (method === "DELETE") {
+      await host.deleteBot(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
+  if (path === "/api/groups" && method === "GET") {
+    sendJson(res, 200, { groups: await host.groups() });
+    return;
+  }
+  if (path === "/api/groups" && method === "POST") {
+    const body = await readJson(req);
+    sendJson(res, 201, { group: await host.createGroup(body) });
+    return;
+  }
+  const groupMatch = path.match(/^\/api\/groups\/([^/]+)$/);
+  if (groupMatch) {
+    const id = decodeURIComponent(groupMatch[1] ?? "");
+    if (method === "PUT") {
+      const body = await readJson(req);
+      sendJson(res, 200, { group: await host.updateGroup(id, body) });
+      return;
+    }
+    if (method === "DELETE") {
+      await host.deleteGroup(id);
+      sendJson(res, 200, { ok: true });
+      return;
+    }
+  }
   if (path === "/api/persona" && method === "GET") {
     sendJson(res, 200, {
       persona: host.persona,
@@ -778,10 +847,16 @@ async function handleApi(
     sendJson(res, 200, { channel: status });
     return;
   }
-  const channelActionMatch = path.match(/^\/api\/channels\/([^/]+)\/(start|stop|qr|test)$/);
+  const channelActionMatch = path.match(/^\/api\/channels\/([^/]+)\/(start|stop|qr|test|probe)$/);
   if (channelActionMatch) {
     const id = decodeURIComponent(channelActionMatch[1] ?? "") as ChannelId;
     const action = channelActionMatch[2];
+    if (action === "probe" && method === "POST") {
+      const body = await readJson(req);
+      const probe = await host.channels.probeChannel(id, body);
+      sendJson(res, 200, { probe });
+      return;
+    }
     if (action === "start" && method === "POST") {
       sendJson(res, 200, { channel: await host.channels.startChannel(id) });
       return;

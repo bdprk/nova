@@ -2,6 +2,7 @@ import { DWClient, TOPIC_ROBOT } from "dingtalk-stream";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { downloadFile, guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import { probeFailure, probeRequest, runProbe } from "./probe.ts";
 import { errorMessage, requiredString } from "./util.ts";
 
 type DingTalkAdapterState = {
@@ -325,5 +326,18 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
     status(): { status: ChannelRuntimeStatus; error?: string } {
       return { ...state };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const response = await probeRequest("https://api.dingtalk.com/v1.0/oauth2/accessToken", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ appKey: clientId, appSecret: clientSecret }),
+        });
+        if (!response.ok) return probeFailure(response);
+        const body = response.body as { accessToken?: string };
+        if (!body.accessToken) return probeFailure(response);
+        return { ok: true, identity: clientId };
+      }),
   };
 }

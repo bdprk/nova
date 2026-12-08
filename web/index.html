@@ -30,6 +30,16 @@
           <span>新对话</span>
         </button>
 
+        <div class="bot-rail" id="botRail">
+          <div class="rail-head">
+            <span class="rail-label">我的 Bot</span>
+            <button class="rail-add" id="botManage" title="管理 Bot" aria-label="管理 Bot">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+            </button>
+          </div>
+          <div class="bot-list" id="botList"></div>
+        </div>
+
         <nav class="nav" id="nav">
           <span class="nav-pill" id="navPill" aria-hidden="true"></span>
           <button class="nav-item" data-drawer="search" title="搜索对话 (Ctrl+K)">
@@ -122,6 +132,14 @@
           </button>
           <h2 id="chatTitle">nova</h2>
           <div class="topbar-actions">
+            <div class="bot-switch" id="botSwitch">
+              <button class="bot-switch-btn" id="botSwitchBtn" type="button" aria-haspopup="listbox" aria-expanded="false" title="切换这个对话的 Bot">
+                <span class="bot-switch-avatar" id="botSwitchAvatar" aria-hidden="true">n</span>
+                <span class="bot-switch-label" id="botSwitchLabel">nova</span>
+                <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
+              </button>
+              <div class="bot-switch-list" id="botSwitchList" role="listbox" hidden></div>
+            </div>
             <label class="model-picker" title="当前对话的模型">
               <span class="sr-only">模型</span>
               <select id="modelSelect"></select>
@@ -140,7 +158,7 @@
         <section class="messages" id="messages" aria-live="polite">
           <div class="message-column" id="messageList"></div>
           <div class="empty-state" id="emptyState" hidden>
-            <div class="empty-wordmark"><span>nova</span><i></i></div>
+            <div class="empty-wordmark" id="emptyWordmark"><span>nova</span><i></i></div>
             <div class="prompt-list">
               <button class="prompt-line" data-prompt="记住：我偏好简洁的中文回答，重要结论放在最前面。">记住一条偏好</button>
               <button class="prompt-line" data-prompt="10 分钟后提醒我喝杯水。">设一个十分钟的提醒</button>
@@ -153,6 +171,7 @@
         <footer class="composer">
           <div class="approval-bar" id="approvalBar" hidden></div>
           <div class="activity" id="activity" hidden><span></span></div>
+          <div class="composer-members" id="composerMembers" hidden></div>
           <div class="composer-box" id="composerBox">
             <textarea id="input" rows="1" placeholder="给 nova 发消息" aria-label="消息"></textarea>
             <button class="send-btn" id="sendBtn" title="发送" aria-label="发送" disabled>

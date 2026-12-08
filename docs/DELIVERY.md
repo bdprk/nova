@@ -19,7 +19,7 @@ policy and channel bindings. The account model is specified in
 | Check | Result |
 | --- | --- |
 | `npm run typecheck` | passes |
-| `npm test` | 198 tests pass |
+| `npm test` | 245 tests pass, including 9 bot-store rules (default naming, bounded fields, hex-only colour, model pairing), 6 persona-profile rules (`replace` drops the built-in identity, `append` keeps the safety invariants, blocks render identity → soul → agents → tools, an unbound chat has no profile block, a group chat lists its roster and names the current speaker, a single-bot chat has no roster section), 11 group-routing rules (leading-only `@name`, longest-name match, case-insensitive, CJK names, `@Sablex` never matches `@Sable`, mid-sentence `@` leaves the speaker alone) and 19 channel-probe checks plus 2 channel-agent routing checks (a chosen bot is applied before the ask, a stale id is skipped rather than blocking the reply) |
 | `node scripts/test-migrate.mjs` | 19 checks pass: a legacy database whose rows live only in the `-wal` sidecar is checkpointed before the rename, the sidecar is removed, rows, revisions and the `record` JSON survive with the new kind, desktop data is copied not moved, and a second run refuses to overwrite |
 | `node scripts/test-adopt.mjs` | 12 checks pass on a real server: a pre-multi-user database and workspace are adopted by the first account, its memory and files are visible there, and a second account sees neither |
 | `npm run demo` | 15 steps pass on a throwaway instance with no model key |
@@ -27,9 +27,13 @@ policy and channel bindings. The account model is specified in
 | `node scripts/test-multiuser.mjs` | 79 checks pass, including per-shard databases, a memory edit that returns plain JSON after commit, routine creation, and admin-only audit |
 | `node scripts/test-search.mjs` | 15 checks pass: a real model round-trip, then search finds the committed user and assistant messages, ANDs multiple words, and returns nothing from another account |
 | `node scripts/test-workspace.mjs` | 47 checks pass: per-account listing, nested folders, exact reads, create/update/rename/delete from the browser, literal content search scoped to a folder, CSRF required, 400 on traversal and absolute paths, 404 on a missing file, a rename never overwrites, a populated folder needs an explicit recursive delete, one account can neither read nor overwrite nor rename nor delete nor search another workspace, and archiving a chat is reversible |
-| `node scripts/test-ui.mjs` | 17 checks pass in headless Chrome: register, configure a model, reload, nine nav entries, nova branding, the sign-in card stays sharp while the workspace behind it blurs, the search drawer opens, the workspace drawer creates, searches, previews, renames and deletes a file, the member list shows presence and account age, a member row does not clip its meta line, the audit trail renders readable action labels, and no uncaught page errors |
+| `node scripts/test-ui.mjs` | 33 checks pass in headless Chrome: register, configure a model, reload, nine nav entries, nova branding, the sign-in card stays sharp while the workspace behind it blurs, the search drawer opens, the workspace drawer creates, searches, previews, renames and deletes a file, a bot can be created and bound, the rail and topbar show it, the switcher lists both bots, all seven channels have a collapsed row, picking one opens its connect form with a "连接" button, a credential-doc link and a bot/group picker, the member list shows presence and account age, a member row does not clip its meta line, the audit trail renders readable action labels, and no uncaught page errors |
+| `node scripts/test-groups.mjs` | 22 checks pass on a real server with a scripted provider: two bots and a group are created, the chat binds to the group and defaults to its default speaker, an `@name` prefix selects that member for the next turn, the mention is stripped before the prompt reaches the model, the group roster reaches the model, the transcript stores the stripped text, the routing fact and the new active speaker persist across reloads, deleting a member repairs the roster and the default speaker, deleting the last member removes the group and clears its chat binding, and another account gets 404 binding to this group |
 | Admin panel | the member list shows display name, role, last sign-in, session count and creation date; the audit trail maps raw actions such as `login_failed` and `legacy_data_adopted` to readable labels and resolves actor/target ids to usernames |
-| `npm run screenshots` | regenerates `docs/screenshots/memory.png`, `goals.png`, `workspace.png` and `admin.png` from a seeded instance; the admin capture seeds a second account so the member list and resolved audit trail are real; skips cleanly when Chrome is absent |
+| `npm run screenshots` | regenerates `docs/screenshots/memory.png`, `goals.png`, `workspace.png`, `bots.png`, `group.png`, `channels.png` and `admin.png` from a seeded instance; the bot capture seeds Sable and Atlas and binds the open chat, the group capture binds a `Desk` group and drafts an `@Atlas` mention with both member chips visible, the channel capture opens one real credential form, and the admin capture seeds a second account so the member list and resolved audit trail are real; skips cleanly when Chrome is absent |
+| Bot profiles over HTTP | `POST /api/bots` → `GET /api/bootstrap.bots` → `PUT /api/conversations/:id/bot`; the conversation summary now carries `bot {id, name, color, avatarEmoji}`, so the rail and topbar survive a reload without a second lookup |
+| Group chat over HTTP | `POST /api/groups` creates a group of 2–8 of the account's bots; `PUT /api/conversations/:id/group` binds a chat and switches the speaker in the same transaction; a leading `@name` in `POST /api/conversations/:id/messages` reroutes the speaker, and the conversation summary carries `group {id, name, memberCount}` |
+| Channel credential probe | `POST /api/channels/:id/probe` validates the unsaved form (a masked `***` keeps the stored secret) and returns `{ok, identity?, error?}` without starting the long-lived connection; 19 unit tests cover the seven adapters |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
@@ -100,11 +104,14 @@ Then open `http://127.0.0.1:4317`.
 
 For a first channel:
 
-1. Open the channels drawer.
+1. Open the channels drawer and pick a channel row; it expands in place.
 2. Configure Telegram or Discord first; they are the simplest credential flows.
-3. Send one message from your account. That sender becomes the owner of that
+3. Press "连接": nova makes one authenticated call before it saves and starts
+   polling. A rejected credential shows the provider's error instead of a green
+   connected badge.
+4. Send one message from your account. That sender becomes the owner of that
    channel only.
-4. Use the test-send field to confirm outbound delivery.
+5. Use the test-send field to confirm outbound delivery.
 
 ## What to do next
 

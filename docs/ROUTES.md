@@ -43,7 +43,11 @@ mcpSignOutMatch         /^\/api\/mcp\/([^/]+)\/sign-out$/
 goalMatch               /^\/api\/goals\/([^/]+)(?:\/([^/]+))?$/
 draftMatch              /^\/api\/skill-drafts\/([^/]+)(?:\/(approve|discard))?$/
 channelMatch            /^\/api\/channels\/([^/]+)$/
-channelActionMatch      /^\/api\/channels\/([^/]+)\/(start|stop|qr|test)$/
+channelActionMatch      /^\/api\/channels\/([^/]+)\/(start|stop|qr|test|probe)$/
+botMatch                /^\/api\/bots\/([^/]+)$/
+botBindMatch            /^\/api\/conversations\/([^/]+)\/bot$/
+groupMatch              /^\/api\/groups\/([^/]+)$/
+groupBindMatch          /^\/api\/conversations\/([^/]+)\/group$/
 ```
 
 Every id segment is passed through `decodeURIComponent` before use.
@@ -62,7 +66,7 @@ Every id segment is passed through `decodeURIComponent` before use.
 | # | Method | Path pattern | Mutating | Host method(s) | URL id | SSE | Access |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | GET | `/api/health` | no | `host.sandbox.status()`, `host.setup` | no | no | public |
-| 2 | GET | `/api/bootstrap` | no | `host.listChats`, `host.memory`, `host.reminders`, `host.routines`, `host.approvals`, `host.notifications`, `host.usage`, `host.channelLinks`, `host.goals`, `host.skillDrafts`, `host.skills.list`, `host.channels.getStatuses`, `host.mcp.getStatuses`, `host.policy.getConfig`, `host.memorySearch.status` | no | no | account |
+| 2 | GET | `/api/bootstrap` | no | `host.listChats`, `host.bots`, `host.memory`, `host.reminders`, `host.routines`, `host.approvals`, `host.notifications`, `host.usage`, `host.channelLinks`, `host.goals`, `host.skillDrafts`, `host.skills.list`, `host.channels.getStatuses`, `host.mcp.getStatuses`, `host.policy.getConfig`, `host.memorySearch.status` | no | no | account |
 | 3 | GET | `/api/conversations` | no | `host.listChats` | no | no | account |
 | 4 | POST | `/api/conversations` | yes | `host.createChat` | no | no | account |
 | 5 | GET | `/api/conversations/:id/timeline` | no | `host.conversation`, `host.timeline` | conversation id | no | account |
@@ -121,6 +125,17 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 58 | POST | `/api/channels/:id/stop` | yes | `host.channels.stopChannel` | channel id | no | account |
 | 59 | GET | `/api/channels/:id/qr` | no | `host.channels.getQr` | channel id | no | account |
 | 60 | POST | `/api/channels/:id/test` | yes | `host.channels.sendTest` | channel id | no | account |
+| 60a | POST | `/api/channels/:id/probe` | yes | `host.channels.probeChannel` | channel id | no | account |
+| 60b | GET | `/api/bots` | no | `host.bots` | no | no | account |
+| 60c | POST | `/api/bots` | yes | `host.createBot` | no | no | account |
+| 60d | PUT | `/api/bots/:id` | yes | `host.updateBot` | bot id | no | account |
+| 60e | DELETE | `/api/bots/:id` | yes | `host.deleteBot` | bot id | no | account |
+| 60f | PUT | `/api/conversations/:id/bot` | yes | `host.bindConversationBot`, `host.conversationBot` | conversation id | no | account |
+| 60g | GET | `/api/groups` | no | `host.groups` | no | no | account |
+| 60h | POST | `/api/groups` | yes | `host.createGroup` | no | no | account |
+| 60i | PUT | `/api/groups/:id` | yes | `host.updateGroup` | group id | no | account |
+| 60j | DELETE | `/api/groups/:id` | yes | `host.deleteGroup` | group id | no | account |
+| 60k | PUT | `/api/conversations/:id/group` | yes | `host.bindConversationGroup`, `host.conversationGroup`, `host.conversationBot` | conversation id | no | account |
 | 61 | GET | `/api/events` | no | `host.harness.observeDoc` for `ChatsDoc`, `RemindersDoc`, `NotificationsDoc`, `RoutinesDoc`, `ApprovalsDoc`, `MemoryDoc`, `GoalsDoc` | no | yes | account |
 | 62 | GET | `/api/search` | no | `host.searchTranscript` | no | no | account |
 | 63 | GET | `/api/workspace` | no | `host.listWorkspace` | no | no | account |
@@ -130,7 +145,7 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 67 | POST | `/api/workspace/move` | yes | `host.renameWorkspaceEntry` | no | no | account |
 | 68 | DELETE | `/api/workspace/file` | yes | `host.deleteWorkspaceEntry` | no | no | account |
 
-Totals: 68 shard-scoped API routes, of which 38 are mutating and 2 are SSE
+Totals: 79 shard-scoped API routes, of which 47 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -256,8 +271,14 @@ not present, and the existing not-found path already produces `404`. No extra
 | `POST /api/channels/:id/stop` | Same fixed enum; stopping only affects the caller's shard-scoped adapter instance. |
 | `GET /api/channels/:id/qr` | Same fixed enum; the QR payload is produced by the shard's own adapter session. |
 | `POST /api/channels/:id/test` | Same fixed enum; the test message is sent through the shard's configured credentials. |
+| `POST /api/channels/:id/probe` | Same fixed enum; the override body is merged over the shard's stored config, a masked `***` keeps the stored secret, and no adapter is started. |
+| `PUT /api/conversations/:id/bot` | The conversation id is ownership-checked by `host.conversation` before the binding document is written. |
+| `PUT /api/bots/:id` | The bot id is a record inside the caller's shard; another account's id is a 404. |
+| `PUT /api/conversations/:id/group` | Binds the chat to one of the caller's groups and switches the active speaker in the same transaction; a group from another account is a 404. |
+| `PUT /api/groups/:id` | The group id is a record inside the caller's shard; every member must be one of the caller's own bots, and another account's id is a 404. |
+| `DELETE /api/groups/:id` | Deleting a group also clears the group binding on any chat that pointed at it. |
 
-32 of the 68 shard-scoped API routes carry a URL identifier; the rest are fixed
+39 of the 79 shard-scoped API routes carry a URL identifier; the rest are fixed
 paths or fixed channel enums.
 
 ### Unknown ids now answer 404 everywhere

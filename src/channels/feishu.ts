@@ -2,6 +2,7 @@ import { Client, EventDispatcher, WSClient } from "@larksuiteoapi/node-sdk";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import { probeFailure, probeRequest, runProbe } from "./probe.ts";
 import { errorMessage, requiredString } from "./util.ts";
 
 type FeishuAdapterState = {
@@ -232,5 +233,21 @@ export function createFeishuAdapter(config: Record<string, unknown>, _dataDir: s
     status(): { status: ChannelRuntimeStatus; error?: string } {
       return { ...state };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const response = await probeRequest(
+          "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ app_id: appId, app_secret: appSecret }),
+          },
+        );
+        if (!response.ok) return probeFailure(response);
+        const body = response.body as { code?: number; tenant_access_token?: string };
+        if (body.code !== 0 || !body.tenant_access_token) return probeFailure(response);
+        return { ok: true, identity: appId };
+      }),
   };
 }

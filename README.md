@@ -26,6 +26,12 @@ it deliberately does not copy, is in
 
 ## Screenshots
 
+![Bots: the rail, the switcher, and a bot profile with identity and voice](docs/screenshots/bots.png)
+
+![Group chat: a group row, the member strip above the composer, and an @mention being drafted](docs/screenshots/group.png)
+
+![Channels: seven collapsed rows, one open credential form, and a connect check](docs/screenshots/channels.png)
+
 ![Memory drawer: hybrid recall, revision badges, expired items](docs/screenshots/memory.png)
 
 ![Goal cards in the transcript: in progress and completed with evidence](docs/screenshots/goals.png)
@@ -34,12 +40,22 @@ it deliberately does not copy, is in
 
 ![Admin settings: member list with presence and a readable audit trail](docs/screenshots/admin.png)
 
-All four images are captured from a seeded local instance with a headless
+All six images are captured from a seeded local instance with a headless
 browser, not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
 
 - **Durable chats** — every message, model turn, tool call, and task checkpoint is committed to SQLite before it is shown. Restart the process mid-run and it resumes from the last checkpoint.
+- **Named bots** — each account can keep several assistants with their own name,
+  avatar, description and a four-part profile (`identity`, `soul`, `agents`,
+  `tools`). A conversation binds one bot, and switching applies on the next
+  message without restarting the shard. A bot may pin its own model; the implicit
+  default (`nova`) cannot be deleted and falls back to the account persona.
+- **Bot groups** — collect 2–8 of your bots into a named group and bind a chat to
+  it. A leading `@name` picks who answers next (longest name wins, case-insensitive,
+  CJK names work); with no mention the last speaker keeps the floor. The mention
+  is stripped before the model sees it, and the active speaker persists across
+  reloads.
 - **Long-term memory** — `remember`, `recall`, and `forget` tools backed by a session document shared across conversations.
 - **Structured memory** — every memory has a kind (`fact`, `preference`, `person`,
   `project`, `decision`, `procedure`, `event`), a scope (`global` or
@@ -90,6 +106,8 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
 - **Seven IM channels** — Feishu/Lark, Telegram, Discord, DingTalk, QQ, WeChat
   (Tencent iLink), and WhatsApp. One owner per channel, deduplication, reply
   chunking, config UI, test send, and QR onboarding for WeChat and WhatsApp.
+  Each channel can be pointed at one bot or one group, so the same roster is
+  reachable from phone chat without opening the web app.
 - **Event log** — JSONL records under `data/logs` for host lifecycle, memory
   changes, channel updates, and policy changes.
 - **Reminders** — durable sleeping tasks. A reminder survives restarts and posts a passive entry plus a notification when it fires; it does not burn model tokens just to remind you.
@@ -291,8 +309,15 @@ web/                   vanilla HTML/CSS/JS client (no build step)
 | `GET` | `/api/sandbox` | Sandbox mode, availability, isolation flag, image, network. |
 | `POST` | `/api/sandbox/probe` | Reachability check; creates a throwaway remote sandbox for `opensandbox`. |
 | `GET` | `/api/events/log` | Recent JSONL events. |
+| `GET/POST` | `/api/bots` | List or create named bots. |
+| `PUT/DELETE` | `/api/bots/:id` | Edit or delete a bot; the default bot is not stored and cannot be deleted. |
+| `PUT` | `/api/conversations/:id/bot` | Bind a chat to a bot (`botId`); an empty value clears the binding. |
+| `GET/POST` | `/api/groups` | List or create bot groups (2–8 members). |
+| `PUT/DELETE` | `/api/groups/:id` | Edit or delete a group; deleting clears the group binding on its chats. |
+| `PUT` | `/api/conversations/:id/group` | Bind a chat to a group (`groupId`); also sets the active speaker. |
 | `GET` | `/api/channels` | Channel status and conversation links. |
 | `PUT` | `/api/channels/:id` | Update channel config. |
+| `POST` | `/api/channels/:id/probe` | Validate the posted credentials without starting the channel. |
 | `POST` | `/api/channels/:id/start\|stop` | Start or stop one channel. |
 | `GET` | `/api/channels/:id/qr` | QR onboarding data for WeChat or WhatsApp. |
 | `POST` | `/api/channels/:id/test` | Send a test message. |

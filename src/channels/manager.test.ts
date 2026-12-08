@@ -143,3 +143,100 @@ test("an inbound file is saved in the workspace and named in the prompt", async 
   assert.equal(await readFile(join(workspaceDir, "inbox", "telegram", "77", "notes.txt"), "utf8"), "hello");
   await manager.stop();
 });
+
+test("an inbound message applies the channel's chosen agent before asking", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
+  const applied: Array<{ conversationId: string; agent: unknown }> = [];
+  let asked: string | undefined;
+  const routed: ChannelHostBridge = {
+    async ensureConversation(channelId) {
+      return `conversation-${channelId}`;
+    },
+    async ask(_conversationId, text) {
+      asked = text;
+      return { status: "done", answer: "ok" };
+    },
+    async resolveAgent(agentId) {
+      return agentId === "bot:b1" ? { kind: "bot", id: "b1", name: "Sable" } : undefined;
+    },
+    async bindAgent(conversationId, agent) {
+      applied.push({ conversationId, agent });
+    },
+  };
+  const manager = new ChannelManager({ dataDir, host: routed });
+  await manager.start();
+  await manager.updateChannel("telegram", { agentId: "bot:b1" });
+  (manager as unknown as { adapters: Map<string, unknown> }).adapters.set("telegram", {
+    id: "telegram",
+    label: "Telegram",
+    async start() {},
+    async stop() {},
+    async sendText() {},
+    onMessage() {},
+    status() {
+      return { status: "connected" };
+    },
+  });
+  await (manager as unknown as {
+    processInbound(id: ChannelId, message: unknown): Promise<void>;
+  }).processInbound("telegram", {
+    channel: "telegram",
+    messageId: "78",
+    chatId: "chat-1",
+    chatType: "direct",
+    senderId: "sender-1",
+    text: "hello",
+    timestamp: Date.now(),
+  });
+
+  assert.deepEqual(applied, [{ conversationId: "conversation-telegram", agent: { kind: "bot", id: "b1", name: "Sable" } }]);
+  assert.equal(asked, "hello");
+  await manager.stop();
+});
+
+test("a stale channel agent is skipped instead of blocking the reply", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-owners-"));
+  let bound = false;
+  const routed: ChannelHostBridge = {
+    async ensureConversation(channelId) {
+      return `conversation-${channelId}`;
+    },
+    async ask() {
+      return { status: "done", answer: "ok" };
+    },
+    async resolveAgent() {
+      return undefined;
+    },
+    async bindAgent() {
+      bound = true;
+    },
+  };
+  const manager = new ChannelManager({ dataDir, host: routed });
+  await manager.start();
+  await manager.updateChannel("telegram", { agentId: "bot:deleted" });
+  (manager as unknown as { adapters: Map<string, unknown> }).adapters.set("telegram", {
+    id: "telegram",
+    label: "Telegram",
+    async start() {},
+    async stop() {},
+    async sendText() {},
+    onMessage() {},
+    status() {
+      return { status: "connected" };
+    },
+  });
+  await (manager as unknown as {
+    processInbound(id: ChannelId, message: unknown): Promise<void>;
+  }).processInbound("telegram", {
+    channel: "telegram",
+    messageId: "79",
+    chatId: "chat-1",
+    chatType: "direct",
+    senderId: "sender-1",
+    text: "hello",
+    timestamp: Date.now(),
+  });
+
+  assert.equal(bound, false);
+  await manager.stop();
+});

@@ -1,4 +1,5 @@
 import { mkdir } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import makeWASocket, {
   Browsers,
@@ -12,6 +13,7 @@ import QRCode from "qrcode";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import { runProbe } from "./probe.ts";
 import { errorMessage } from "./util.ts";
 
 type WhatsAppAdapterState = {
@@ -263,5 +265,18 @@ export function createWhatsAppAdapter(_config: Record<string, unknown>, dataDir:
       if (!qrDataUrl) return undefined;
       return { dataUrl: qrDataUrl, ...(qrExpiresAt ? { expiresAt: qrExpiresAt } : {}) };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const credsPath = join(authDir, "creds.json");
+        if (!existsSync(credsPath)) return { ok: false, error: "Not linked yet; scan the QR code first" };
+        const creds = JSON.parse(readFileSync(credsPath, "utf8")) as {
+          registered?: boolean;
+          me?: { id?: string; name?: string };
+        };
+        if (!creds.registered) return { ok: false, error: "Not linked yet; scan the QR code first" };
+        const identity = creds.me?.name || creds.me?.id?.split(":")[0] || "whatsapp";
+        return { ok: true, identity };
+      }),
   };
 }
