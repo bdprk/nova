@@ -126,19 +126,20 @@ async function evaluate(cdp, expression) {
   return result.result?.value;
 }
 
-async function shot(cdp, name) {
+async function shot(cdp, name, size) {
   // The drawers scroll inside the viewport, so a viewport-sized capture cuts
   // off the part of the list that shows revisions and expiry. Measure the real
   // page height first and capture the full surface.
-  const height = await evaluate(
+  const width = size?.width ?? 1120;
+  const height = size?.height ?? (await evaluate(
     cdp,
     "Math.min(2400, Math.max(720, Math.ceil(document.querySelector('#drawerBody')?.scrollHeight || 0) + 120))",
-  );
+  ));
   await cdp.send("Emulation.setDeviceMetricsOverride", {
-    width: 1120,
+    width,
     height,
-    deviceScaleFactor: 1,
-    mobile: false,
+    deviceScaleFactor: size?.scale ?? 1,
+    mobile: size?.mobile ?? false,
   });
   await sleep(350);
   const { data } = await cdp.send("Page.captureScreenshot", { format: "png", fromSurface: true });
@@ -397,6 +398,9 @@ try {
   await sleep(500);
   await shot(cdp, "bot-create");
   await evaluate(cdp, `document.querySelector("#botCancel")?.click()`);
+  await sleep(300);
+
+  await evaluate(cdp, `document.querySelector("#botCancel")?.click()`);
   await sleep(400);
 
   await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
@@ -517,6 +521,17 @@ try {
   );
   await sleep(500);
   await shot(cdp, "admin");
+  await evaluate(cdp, `document.querySelector("#settingsBtn")?.click()`);
+  await sleep(300);
+  await evaluate(cdp, `document.querySelector("#drawerClose")?.click()`);
+  await sleep(200);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
+  await sleep(400);
+  await evaluate(cdp, `document.querySelector("#menuBtn")?.click()`);
+  await sleep(500);
+  await shot(cdp, "mobile", { width: 390, height: 844, scale: 2, mobile: true });
+  await evaluate(cdp, `document.querySelector("#sidebarClose")?.click()`);
+
 } catch (error) {
   console.error("Screenshots failed:", error.message);
   console.error(serverLog.slice(-1500));

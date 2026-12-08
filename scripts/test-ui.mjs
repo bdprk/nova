@@ -367,11 +367,61 @@ try {
       groupRow: document.querySelectorAll("#botList .group-row").length,
       chips: document.querySelectorAll("#composerMembers .member-chip").length,
       speaking: document.querySelectorAll("#composerMembers .member-chip.speaking").length,
+      chatAgent: document.querySelectorAll("#chatList .chat-item .chat-agent.group").length,
     }))()`,
   );
   check("the rail shows the group", groupUi.groupRow, 1);
   check("the composer lists both members as chips", groupUi.chips, 2);
   check("the current speaker is marked", groupUi.speaking, 1);
+  check("each conversation row shows its speaker", groupUi.chatAgent, 1);
+  const sidebarOrder = await evaluate(
+    cdp,
+    `(() => {
+      const rail = document.querySelector("#botRail")?.getBoundingClientRect().top ?? 0;
+      const list = document.querySelector("#chatList")?.getBoundingClientRect().top ?? 0;
+      const nav = document.querySelector("#nav")?.getBoundingClientRect().top ?? 0;
+      return {
+        chatsAboveNav: list > rail && list < nav,
+        navColumns: getComputedStyle(document.querySelector("#nav")).gridTemplateColumns.split(" ").length,
+        navItems: document.querySelectorAll("#nav .nav-item:not([hidden])").length,
+        chatVisible: list < window.innerHeight,
+      };
+    })()`,
+  );
+  check("conversations sit above the nav", sidebarOrder.chatsAboveNav, true);
+  check("conversations are visible without scrolling", sidebarOrder.chatVisible, true);
+  check("the nav is a compact icon grid", sidebarOrder.navColumns, 4);
+  check("the nav keeps every drawer", sidebarOrder.navItems, 8);
+  // The sidebar becomes a 300px drawer on phones; the 4-column grid and the
+  // labels must still fit without clipping at 360px.
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 360, height: 720, deviceScaleFactor: 1, mobile: true });
+  await sleep(300);
+  await evaluate(cdp, "document.querySelector('#menuBtn')?.click()");
+  await sleep(450);
+  const narrow = await evaluate(
+    cdp,
+    `(() => {
+      const nav = document.querySelector('#nav');
+      const items = [...nav.querySelectorAll('.nav-item:not([hidden])')];
+      const overflow = items.filter((item) => item.scrollWidth > item.clientWidth + 1);
+      const rect = nav.getBoundingClientRect();
+      return {
+        sidebarOpen: document.querySelector('.app').classList.contains('sidebar-open'),
+        columns: getComputedStyle(nav).gridTemplateColumns.split(' ').length,
+        overflowing: overflow.length,
+        navFits: rect.right <= window.innerWidth + 1 && rect.width > 0,
+        chatVisible: document.querySelector('#chatList').getBoundingClientRect().top < window.innerHeight,
+      };
+    })()`,
+  );
+  check("the phone drawer opens", narrow.sidebarOpen, true);
+  check("the phone nav stays a 4-column grid", narrow.columns, 4);
+  check("no phone nav label overflows", narrow.overflowing, 0);
+  check("the phone nav fits the drawer", narrow.navFits, true);
+  check("the phone shows the conversation list", narrow.chatVisible, true);
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 720, deviceScaleFactor: 1, mobile: false });
+  await sleep(250);
+
   const creator = await evaluate(
     cdp,
     `(async () => {
