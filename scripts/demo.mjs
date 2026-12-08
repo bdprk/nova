@@ -5,7 +5,7 @@
  *
  *   node scripts/demo.mjs
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -150,20 +150,27 @@ try {
   });
   step(9, "skill created", skill.skill.id);
 
+  const workspaceDir = join(dataDir, "users", registered.user.id, "workspace");
+  mkdirSync(join(workspaceDir, "notes"), { recursive: true });
+  writeFileSync(join(workspaceDir, "notes", "release.md"), "# Release\n- one command\n");
+  const workspace = await call("/api/workspace?path=notes");
+  const file = await call("/api/workspace/file?path=notes/release.md");
+  step(10, "workspace listed and read", `${workspace.entries.length} entr${workspace.entries.length === 1 ? "y" : "ies"}, ${file.text.split("\n").length} lines`);
+
   const policy = await call("/api/policy");
-  step(10, "policy engine loaded", `${policy.policy.rules.length} default rules`);
+  step(11, "policy engine loaded", `${policy.policy.rules.length} default rules`);
 
   const channels = await call("/api/channels");
-  step(11, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
+  step(12, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
 
   const events = await call("/api/events/log?limit=5");
-  step(12, "event log has entries", `${events.events.length} recent event(s)`);
+  step(13, "event log has entries", `${events.events.length} recent event(s)`);
 
   const search = await call("/api/search?q=demo");
   if (!Array.isArray(search.hits) || search.scanned < 1) throw new Error("search returned an unexpected shape");
   if (search.hits.length < 1) throw new Error("search did not find the demo message");
   step(
-    13,
+    14,
     "transcript search scanned every conversation",
     `${search.scanned} conversation(s), ${search.hits.length} hit(s) for "demo"`,
   );

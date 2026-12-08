@@ -71,6 +71,7 @@
     sandbox: null,
     usage: null,
     search: { query: "", hits: [], scanned: 0, busy: false },
+    workspace: { path: "", entries: [], file: null, busy: false, loaded: false },
     knownNotifications: new Set(),
     drawer: null,
     drawerTrigger: null,
@@ -1551,7 +1552,7 @@
   async function renderDrawer() {
     const name = state.drawer;
     if (!name) return;
-    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", notifications: "通知", recorder: "飞行记录", settings: "设置" };
+    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", notifications: "通知", recorder: "飞行记录", settings: "设置" };
     els.drawerTitle.textContent = titles[name] || "nova";
     if (name === "search") return renderSearchDrawer();
     if (name === "memory") return renderMemoryDrawer();
@@ -1560,9 +1561,112 @@
     if (name === "goals") return renderGoalsDrawer();
     if (name === "channels") return renderChannelsDrawer();
     if (name === "skills") return renderSkillsDrawer();
+    if (name === "workspace") {
+      renderWorkspaceDrawer();
+      if (!state.workspace.loaded) void openWorkspaceDir(state.workspace.path || "");
+      return;
+    }
     if (name === "notifications") return renderNotificationsDrawer();
     if (name === "recorder") return renderRecorderDrawer();
     return renderSettingsDrawer();
+  }
+
+  function formatBytes(bytes) {
+    if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+    const units = ["B", "KB", "MB"];
+    let value = bytes;
+    let unit = 0;
+    while (value >= 1024 && unit < units.length - 1) {
+      value /= 1024;
+      unit += 1;
+    }
+    return `${value >= 10 || unit === 0 ? Math.round(value) : value.toFixed(1)} ${units[unit]}`;
+  }
+
+  function renderWorkspaceDrawer() {
+    const ws = state.workspace;
+    const parts = ws.path ? ws.path.split("/").filter(Boolean) : [];
+    const crumbs = [
+      `<button class="ws-crumb" data-ws-path="">工作区</button>`,
+      ...parts.map((part, index) => {
+        const target = parts.slice(0, index + 1).join("/");
+        return `<span class="ws-sep">/</span><button class="ws-crumb" data-ws-path="${escapeHtml(target)}">${escapeHtml(part)}</button>`;
+      }),
+    ].join("");
+    const rows = ws.entries || [];
+    els.drawerBody.innerHTML = `
+      <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看。换行保存的文本、笔记和代码都在这里。</div>
+      <div class="ws-crumbs">${crumbs}</div>
+      <div class="ws-list">
+        ${ws.busy ? '<div class="empty-note">正在读取…</div>' : ""}
+        ${
+          !ws.busy && rows.length === 0
+            ? '<div class="empty-note">这个目录是空的。</div>'
+            : rows
+                .map(
+                  (row) => `<button class="ws-row" data-ws-open="${escapeHtml(row.path)}" data-ws-type="${row.type}">
+                    <span class="ws-icon">${row.type === "dir" ? "📁" : "📄"}</span>
+                    <span class="ws-name">${escapeHtml(row.name)}</span>
+                    <span class="ws-meta">${row.type === "dir" ? "文件夹" : formatBytes(row.size)}</span>
+                  </button>`,
+                )
+                .join("")
+        }
+      </div>
+      ${
+        ws.file
+          ? `<div class="ws-file">
+              <div class="ws-file-head">
+                <strong>${escapeHtml(ws.file.path)}</strong>
+                <button class="btn small" id="wsFileClose">关闭</button>
+              </div>
+              <div class="ws-file-meta">${formatBytes(ws.file.bytes)}</div>
+              <pre class="ws-file-body">${escapeHtml(ws.file.text)}</pre>
+            </div>`
+          : ""
+      }`;
+    $$("[data-ws-path]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void openWorkspaceDir(button.getAttribute("data-ws-path") || ""));
+    });
+    $$("[data-ws-open]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        const target = button.getAttribute("data-ws-open") || "";
+        if (button.getAttribute("data-ws-type") === "dir") void openWorkspaceDir(target);
+        else void openWorkspaceFile(target);
+      });
+    });
+    $("#wsFileClose", els.drawerBody)?.addEventListener("click", () => {
+      state.workspace.file = null;
+      renderWorkspaceDrawer();
+    });
+  }
+
+  async function openWorkspaceDir(path) {
+    state.workspace.busy = true;
+    state.workspace.path = path;
+    state.workspace.file = null;
+    renderWorkspaceDrawer();
+    try {
+      const data = await api(`/api/workspace?path=${encodeURIComponent(path)}`);
+      if (state.drawer !== "workspace") return;
+      state.workspace = { path: data.path || path, entries: data.entries || [], file: null, busy: false, loaded: true };
+    } catch (error) {
+      state.workspace.busy = false;
+      toast("读取工作区失败", error.message, "error");
+    }
+    if (state.drawer === "workspace") renderWorkspaceDrawer();
+  }
+
+  async function openWorkspaceFile(path) {
+    try {
+      const file = await api(`/api/workspace/file?path=${encodeURIComponent(path)}`);
+      if (state.drawer !== "workspace") return;
+      state.workspace.file = file;
+      renderWorkspaceDrawer();
+      $(".ws-file", els.drawerBody)?.scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      toast("无法打开文件", error.message, "error");
+    }
   }
 
   function renderSearchDrawer() {
