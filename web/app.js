@@ -1571,6 +1571,12 @@
         ${stats.expired ? `<span>已过期 ${stats.expired}</span>` : ""}
         ${stats.superseded ? `<span>已替换 ${stats.superseded}</span>` : ""}
       </div>
+      <div class="field-row">
+        <button class="btn" id="exportMemory">导出 JSON</button>
+        <button class="btn" id="importMemory">导入 JSON</button>
+        <input id="importMemoryFile" type="file" accept="application/json,.json" hidden />
+      </div>
+      <div class="note">导出的是你自己的记忆：纯 JSON，可读、可改、可备份。导入按文本去重，同一份文件导两次不会重复。</div>
       <div class="field">
         <label for="memoryText">新增一条长期记忆</label>
         <textarea id="memoryText" placeholder="例如：我偏好简洁的中文回答，重要结论先给结论。"></textarea>
@@ -1639,6 +1645,29 @@
         renderCounts();
       } catch (error) {
         toast("保存失败", error.message, "error");
+      }
+    });
+    $("#exportMemory", els.drawerBody)?.addEventListener("click", () => {
+      window.location.href = "/api/memory/export";
+    });
+    const importFile = $("#importMemoryFile", els.drawerBody);
+    $("#importMemory", els.drawerBody)?.addEventListener("click", () => importFile?.click());
+    importFile?.addEventListener("change", async () => {
+      const file = importFile.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const payload = JSON.parse(text);
+        const data = await api("/api/memory/import", { method: "POST", body: JSON.stringify(payload) });
+        const fresh = await api("/api/memory?limit=500");
+        state.memory = fresh;
+        renderMemoryDrawer();
+        renderCounts();
+        toast("导入完成", `新增 ${data.imported} 条，跳过 ${data.skipped} 条`, "success");
+      } catch (error) {
+        toast("导入失败", error.message, "error");
+      } finally {
+        importFile.value = "";
       }
     });
     $$("[data-delete-memory]", els.drawerBody).forEach((button) => {

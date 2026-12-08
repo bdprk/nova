@@ -161,7 +161,7 @@ runner is never silently used as a fallback.
   SSE responses are never cached).
 - **Done**: desktop build refreshed from the current web client and backend
   (`desktop/sync-app.ps1` + `go tool mygo build`).
-- **Done**: `npm run demo` walks eleven product surfaces on a throwaway
+- **Done**: `npm run demo` walks twelve product surfaces on a throwaway
   instance without a model key. Screenshots are still pending.
 
 Exit criteria: a new user can install, configure one channel, and chat without
