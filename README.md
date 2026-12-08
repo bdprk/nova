@@ -111,6 +111,11 @@ Settings → Model, saves, and the app reloads with a working conversation. The
 same panel is where you switch the model later. Use the header model picker to
 change the model for one conversation only.
 
+The **Test** button in that panel sends one minimal completion with whatever is
+in the form, before you save it. A wrong key or a base URL that is not
+OpenAI-compatible comes back with the provider's own message and the round-trip
+time, so a bad setup is caught in the browser instead of on the first chat.
+
 ### Model configuration
 
 nova looks for a model in this order:

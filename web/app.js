@@ -2636,12 +2636,33 @@
         button.disabled = false;
       }
     });
-    $("#modelTest", panel)?.addEventListener("click", async () => {
+    $("#modelTest", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      const label = button.textContent;
+      button.disabled = true;
+      button.textContent = "测试中…";
       try {
-        const result = await api("/api/admin/model");
-        toast(result.ready ? "模型可用" : "模型不可用", result.detail || "", result.ready ? "info" : "error");
+        // Send the draft, not the stored values: the point is to catch a wrong
+        // key before it is saved. An empty key keeps the stored one server-side.
+        const result = await api("/api/admin/model/test", {
+          method: "POST",
+          body: JSON.stringify({
+            provider: $("#modelProvider", panel).value.trim(),
+            model: $("#modelId", panel).value.trim(),
+            baseUrl: $("#modelBaseUrl", panel).value.trim() || undefined,
+            apiKey: $("#modelApiKey", panel).value || undefined,
+          }),
+        });
+        toast(
+          result.ok ? "模型可用" : "模型不可用",
+          `${result.tested || ""} ${result.detail || ""}${result.sample ? ` · ${result.sample}` : ""}`.trim(),
+          result.ok ? "info" : "error",
+        );
       } catch (error) {
-        toast("测试失败", error.message, "error");
+        toast("模型不可用", error.message, "error");
+      } finally {
+        button.disabled = false;
+        button.textContent = label;
       }
     });
   }

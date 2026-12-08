@@ -136,6 +136,13 @@ try {
   });
   check("bob cannot write model settings", bobModelWrite.status, 403);
 
+  const bobModelTest = await call(bob, "/api/admin/model/test", {
+    method: "POST",
+    csrf: bobCsrf,
+    body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", apiKey: "sk-or-v1-smoke-test-key" }),
+  });
+  check("bob cannot probe a model", bobModelTest.status, 403);
+
   const modelSave = await call(alice, "/api/admin/model", {
     method: "PUT",
     csrf: aliceCsrf,
@@ -148,6 +155,17 @@ try {
   check("alice saves the model", modelSave.status, 200);
   check("model is ready after saving", modelSave.body?.ready, true);
   check("save response never echoes the key", JSON.stringify(modelSave.body ?? {}).includes("sk-or-v1-smoke-test-key"), false);
+
+  // A closed port proves the probe reports a network failure instead of
+  // hanging or leaking a stack trace. No real provider is contacted.
+  const deadTest = await call(alice, "/api/admin/model/test", {
+    method: "POST",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", baseUrl: "http://127.0.0.1:1/v1" }),
+  });
+  check("probe against a dead endpoint fails", deadTest.status, 502);
+  check("probe failure is a clean message", typeof deadTest.body?.detail, "string");
+  check("probe failure never echoes the stored key", JSON.stringify(deadTest.body ?? {}).includes("sk-or-v1-smoke-test-key"), false);
 
   const modelRead = await call(alice, "/api/admin/model");
   check("alice reads model settings", modelRead.status, 200);

@@ -6,7 +6,14 @@ import { CSRF_COOKIE } from "./csrf.ts";
 import { AuthError, publicUser, type AuthService, type Principal } from "./service.ts";
 import { validatePassword } from "./policy.ts";
 import type { UserRow } from "./store.ts";
-import { publicModelConfig, writeModelConfig, clearModelConfig } from "./model-config.ts";
+import {
+  publicModelConfig,
+  writeModelConfig,
+  clearModelConfig,
+  readModelConfig,
+  parseModelConfigInput,
+} from "./model-config.ts";
+import { probeModel } from "../models.ts";
 
 export type AuthContext = {
   service: AuthService;
@@ -268,6 +275,36 @@ export async function handleAuthRoutes(
     service.store.audit(principal.user.id, "model_config", null, "cleared");
     const busy = await service.reloadModel();
     sendJson(res, 200, { model: null, ready: service.modelStatus().ready, busy });
+    return true;
+  }
+
+  if (path === "/api/admin/model/test" && method === "POST") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    // An empty body tests what is stored; the panel sends its unsaved draft so
+    // the operator can verify a key before committing it.
+    const body = await readJson(req);
+    const hasDraft = ["provider", "model", "baseUrl", "apiKey"].some((key) => body[key] !== undefined);
+    const current = readModelConfig(service.store);
+    const config = hasDraft
+      ? parseModelConfigInput(body, current)
+      : current;
+    if (!config) throw new HttpError(400, "no model configured");
+
+    const result = await probeModel({
+      ...service.registry.baseConfig(),
+      providerId: config.provider,
+      modelId: config.model,
+      baseUrl: config.baseUrl,
+      apiKey: config.apiKey,
+    });
+    service.store.audit(principal.user.id, "model_test", null, result.ok ? "ok" : "failed");
+    sendJson(res, result.ok ? 200 : 502, {
+      ...result,
+      tested: `${config.provider}/${config.model}`,
+      // `error` is what the browser client surfaces on a non-2xx response.
+      ...(result.ok ? {} : { error: result.detail }),
+    });
     return true;
   }
 
