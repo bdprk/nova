@@ -61,7 +61,10 @@ not mockups.
   pi-durable already commits, so it adds no second write path.
 - **MCP** — stdio and Streamable HTTP servers via
   [`@earendil-works/pi-mcp`](https://www.npmjs.com/package/@earendil-works/pi-mcp),
-  configured in `data/mcp/servers.json`, with status and tool discovery.
+  configured in `data/mcp/servers.json`, with status and tool discovery. An
+  HTTP server that answers `401` is marked **needs sign-in**: the settings drawer
+  opens its authorization page and accepts the redirect URL back. Tokens live in
+  the account's own shard, never in the shared config.
 - **Policy engine** — first-match rules in `data/policy.json` for allow / ask /
   deny decisions on tools, paths, URLs, and commands.
 - **Command execution** — off by default. Three providers share one interface:
@@ -254,6 +257,9 @@ web/                   vanilla HTML/CSS/JS client (no build step)
 | `GET` | `/api/mcp` | MCP server status. |
 | `POST` | `/api/mcp/:name/connect` | Connect one MCP server. |
 | `GET` | `/api/mcp/:name/tools` | List tools for one server. |
+| `POST` | `/api/mcp/:name/sign-in` | Start (or resume) OAuth sign-in; returns the authorization URL. |
+| `POST` | `/api/mcp/:name/sign-in/complete` | Exchange the pasted redirect URL for tokens. |
+| `POST` | `/api/mcp/:name/sign-out` | Forget the stored OAuth credentials. |
 | `GET/PUT` | `/api/policy` | Read or replace the policy file. |
 | `GET` | `/api/sandbox` | Sandbox mode, availability, isolation flag, image, network. |
 | `POST` | `/api/sandbox/probe` | Reachability check; creates a throwaway remote sandbox for `opensandbox`. |

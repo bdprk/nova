@@ -522,6 +522,33 @@ async function handleApi(
     sendJson(res, 200, { tools: await host.mcp.listTools(name) });
     return;
   }
+  const mcpSignInMatch = path.match(/^\/api\/mcp\/([^/]+)\/sign-in$/);
+  if (mcpSignInMatch && method === "POST") {
+    const name = decodeURIComponent(mcpSignInMatch[1] ?? "");
+    const result = await host.mcp.startSignIn(name);
+    host.events.log("mcp.sign_in_started", { name, authorized: result.authorized });
+    sendJson(res, 200, result);
+    return;
+  }
+  const mcpSignInCompleteMatch = path.match(/^\/api\/mcp\/([^/]+)\/sign-in\/complete$/);
+  if (mcpSignInCompleteMatch && method === "POST") {
+    const name = decodeURIComponent(mcpSignInCompleteMatch[1] ?? "");
+    const body = await readJson(req);
+    const redirectUrl = typeof body.redirectUrl === "string" ? body.redirectUrl.trim() : "";
+    if (redirectUrl === "") throw new HttpError(400, "redirectUrl is required");
+    await host.mcp.completeSignIn(name, redirectUrl);
+    host.events.log("mcp.signed_in", { name });
+    sendJson(res, 200, { servers: host.mcp.getStatuses() });
+    return;
+  }
+  const mcpSignOutMatch = path.match(/^\/api\/mcp\/([^/]+)\/sign-out$/);
+  if (mcpSignOutMatch && method === "POST") {
+    const name = decodeURIComponent(mcpSignOutMatch[1] ?? "");
+    await host.mcp.signOut(name);
+    host.events.log("mcp.signed_out", { name });
+    sendJson(res, 200, { servers: host.mcp.getStatuses() });
+    return;
+  }
 
   if (path === "/api/policy" && method === "GET") {
     sendJson(res, 200, { policy: host.policy.getConfig() });

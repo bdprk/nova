@@ -117,7 +117,10 @@ insufficient on a real corpus.
 - **Done**: per-tool policy rules. The same hook evaluates the first-match rule
   list before every call, including MCP and skill tools, fails closed when a rule
   cannot be evaluated, and refuses `ask` for tools with no interactive gate.
-- Remaining: MCP OAuth flow.
+- **Done**: MCP OAuth. A server that answers 401 is marked `needsSignIn`; the
+  settings drawer opens the authorization URL and accepts the pasted redirect
+  URL, tokens are stored per account under `data/users/<id>/mcp/oauth/`, and a
+  file lock keeps two processes from rotating the same refresh token.
 
 Exit criteria: one filesystem MCP server and one HTTP MCP server work end to end;
 a skill created in the UI is loaded by the agent in the next run.

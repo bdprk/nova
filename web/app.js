@@ -2429,6 +2429,12 @@
     }
   }
 
+  async function refreshMcpStatus() {
+    const data = await api("/api/mcp");
+    state.mcp = data.servers || [];
+    renderSettingsDrawer();
+  }
+
   function renderSettingsDrawer() {
     const usage = state.usage || {};
     const models = usage.models || {};
@@ -2498,7 +2504,22 @@
           ? '<div class="empty-note">暂无配置。编辑 data/mcp/servers.json 后重启。</div>'
           : mcp
               .map(
-                (server) => `<div class="kv"><span>${escapeHtml(server.name)}</span><span>${server.connected ? "已连接" : server.enabled ? "未连接" : "未启用"}${server.error ? ` · ${escapeHtml(server.error)}` : ""}</span></div>`,
+                (server) => `<div class="kv"><span>${escapeHtml(server.name)}</span><span>${
+                  server.connected ? "已连接" : server.needsSignIn ? "需要登录" : server.enabled ? "未连接" : "未启用"
+                }${server.error && !server.needsSignIn ? ` · ${escapeHtml(server.error)}` : ""}</span></div>
+                ${
+                  server.needsSignIn
+                    ? `<div class="mcp-signin" data-mcp="${escapeHtml(server.name)}">
+                        <button class="btn" data-mcp-signin="${escapeHtml(server.name)}">登录 ${escapeHtml(server.name)}</button>
+                        <div class="field">
+                          <label>登录后把浏览器地址栏的完整回调地址粘贴到这里</label>
+                          <input data-mcp-callback="${escapeHtml(server.name)}" placeholder="http://127.0.0.1:.../callback?code=..." />
+                        </div>
+                        <button class="btn" data-mcp-complete="${escapeHtml(server.name)}">完成登录</button>
+                        <div class="note" data-mcp-result="${escapeHtml(server.name)}"></div>
+                      </div>`
+                    : ""
+                }`,
               )
               .join("")
       }
@@ -2545,6 +2566,54 @@
       });
     }
     $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
+    for (const button of els.drawerBody.querySelectorAll("[data-mcp-signin]")) {
+      button.addEventListener("click", async () => {
+        const name = button.getAttribute("data-mcp-signin");
+        const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
+        button.disabled = true;
+        if (result) result.textContent = "正在准备登录…";
+        try {
+          const payload = await api(`/api/mcp/${encodeURIComponent(name)}/sign-in`, { method: "POST" });
+          if (payload.authorized) {
+            if (result) result.textContent = "已登录并重新连接";
+            await refreshMcpStatus();
+          } else if (result) {
+            result.innerHTML = `在浏览器打开：<a href="${escapeHtml(payload.authorizationUrl)}" target="_blank" rel="noopener">授权页面</a>`;
+            window.open(payload.authorizationUrl, "_blank", "noopener");
+          }
+        } catch (error) {
+          if (result) result.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
+    for (const button of els.drawerBody.querySelectorAll("[data-mcp-complete]")) {
+      button.addEventListener("click", async () => {
+        const name = button.getAttribute("data-mcp-complete");
+        const input = els.drawerBody.querySelector(`[data-mcp-callback="${CSS.escape(name)}"]`);
+        const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
+        const redirectUrl = (input?.value || "").trim();
+        if (!redirectUrl) {
+          if (result) result.textContent = "请先粘贴回调地址";
+          return;
+        }
+        button.disabled = true;
+        if (result) result.textContent = "正在完成登录…";
+        try {
+          await api(`/api/mcp/${encodeURIComponent(name)}/sign-in/complete`, {
+            method: "POST",
+            body: JSON.stringify({ redirectUrl }),
+          });
+          if (result) result.textContent = "登录完成";
+          await refreshMcpStatus();
+        } catch (error) {
+          if (result) result.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+          button.disabled = false;
+        }
+      });
+    }
     $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => {
       void loadAdminPanel();
       void loadAuditPanel();

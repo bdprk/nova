@@ -1791,6 +1791,13 @@ summary:focus-visible {
   line-height: 18px;
 }
 
+.mcp-signin {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 0 12px;
+}
+
 .channel-qr {
   display: block;
   width: 180px;
