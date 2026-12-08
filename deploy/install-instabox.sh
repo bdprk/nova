@@ -66,6 +66,8 @@ NOVA_PORT=${NOVA_PORT}
 NOVA_DATA_DIR=${NOVA_DATA_DIR}
 NOVA_WORKSPACE=${NOVA_WORKSPACE}
 NOVA_TRUST_PROXY=false
+# A channel turn may wait on a tool approval; keep it well above the web default.
+NOVA_CHANNEL_TIMEOUT_MS=900000
 # Fill these in, then: systemctl --user restart ${SERVICE_NAME}
 # NOVA_PROVIDER=openai
 # NOVA_MODEL=gpt-5.1
