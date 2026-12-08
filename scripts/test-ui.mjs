@@ -372,6 +372,37 @@ try {
   check("the rail shows the group", groupUi.groupRow, 1);
   check("the composer lists both members as chips", groupUi.chips, 2);
   check("the current speaker is marked", groupUi.speaking, 1);
+  const creator = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#botManage")?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#botNew")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      document.querySelector("#botNew")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return {
+        title: document.querySelector("#botEditor .section-title")?.textContent?.trim() || "",
+        glyphs: document.querySelectorAll("[data-bot-glyph]").length,
+        swatches: document.querySelectorAll("[data-bot-swatch]").length,
+        save: document.querySelector("#botSave")?.textContent?.trim() || "",
+      };
+    })()`,
+  );
+  check("the create panel is not an edit panel", creator.title, "新建 Bot");
+  check("the create panel offers a glyph grid", creator.glyphs, 12);
+  check("the create panel offers a colour strip", creator.swatches, 14);
+  check("creating a bot starts the conversation", creator.save, "创建并开始对话");
+  await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#botCancel")?.click();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      document.querySelector("#drawerClose")?.click();
+      return true;
+    })()`,
+  );
   const mention = await evaluate(
     cdp,
     `(async () => {

@@ -2531,7 +2531,24 @@
     return labels[status] || status;
   }
 
-  const BOT_COLORS = ["#111827", "#2563eb", "#7c3aed", "#0f766e", "#b45309", "#be123c"];
+  const BOT_COLORS = [
+    "#111827",
+    "#2563eb",
+    "#7c3aed",
+    "#0f766e",
+    "#b45309",
+    "#be123c",
+    "#c2410c",
+    "#a16207",
+    "#15803d",
+    "#0e7490",
+    "#4338ca",
+    "#a21caf",
+    "#78716c",
+    "#be185d",
+  ];
+  /** The glyph grid is a short closed set instead of a free emoji field. */
+  const BOT_GLYPHS = ["✳", "✎", "◆", "▲", "●", "◐", "★", "☾", "⚑", "⌘", "▣", "✚"];
 
   function botModelLabel(bot) {
     if (!bot.provider || !bot.modelId) return "跟随对话模型";
@@ -2565,7 +2582,9 @@
   }
 
   function botEditor(bot) {
-    const editing = Boolean(bot && !bot.isDefault);
+    // The draft passed for "new" is a plain placeholder without an id, so the
+    // edit flag has to come from the id, not from the object being truthy.
+    const editing = Boolean(bot?.id && !bot.isDefault);
     const draft = bot || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" };
     const color = /^#[0-9a-f]{6}$/i.test(draft.color || "") ? draft.color : BOT_COLORS[0];
     return `<div class="bot-editor" id="botEditor">
@@ -2578,19 +2597,33 @@
         <label for="botDescription">一句话简介</label>
         <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="写作搭档，负责把想法整理成文章" />
       </div>
-      <div class="field-row">
-        <div class="field">
-          <label for="botEmoji">头像字符</label>
-          <input id="botEmoji" maxlength="4" value="${escapeHtml(draft.avatarEmoji || "")}" placeholder="可选，一个 emoji" />
+      <div class="field">
+        <label>头像</label>
+        <div class="bot-picker">
+          <div class="bot-preview" id="botPreview" style="--bot-color:${color}">
+            ${botAvatar({ ...draft, avatarEmoji: draft.avatarEmoji || "✳", color })}
+          </div>
+          <div class="bot-picker-grid">
+            <div class="bot-glyphs" role="radiogroup" aria-label="头像字符">
+              ${BOT_GLYPHS.map(
+                (glyph) =>
+                  `<button type="button" class="bot-glyph${glyph === (draft.avatarEmoji || "✳") ? " selected" : ""}" data-bot-glyph="${escapeHtml(
+                    glyph,
+                  )}" aria-label="${escapeHtml(glyph)}">${escapeHtml(glyph)}</button>`,
+              ).join("")}
+            </div>
+            <div class="bot-swatches" role="radiogroup" aria-label="头像颜色">
+              ${BOT_COLORS.map(
+                (value) =>
+                  `<button type="button" class="bot-swatch${value.toLowerCase() === color.toLowerCase() ? " selected" : ""}" data-bot-swatch="${value}" style="--swatch:${value}" aria-label="${value}"></button>`,
+              ).join("")}
+              <label class="bot-swatch custom" title="自定义颜色">
+                <input type="color" id="botColor" value="${color}" aria-label="自定义颜色" />
+              </label>
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <label for="botColor">头像颜色</label>
-          <select id="botColor">
-            ${BOT_COLORS.map(
-              (value) => `<option value="${value}"${value === color ? " selected" : ""}>${value}</option>`,
-            ).join("")}
-          </select>
-        </div>
+        <input type="hidden" id="botEmoji" value="${escapeHtml(draft.avatarEmoji || "")}" />
       </div>
       <div class="field">
         <label for="botModel">模型</label>
@@ -2630,7 +2663,7 @@
       </div>
       <div class="notice warn small">安全规则不随人设替换：Bot 仍然要在失败时如实说明，并在破坏性操作前询问。</div>
       <div class="field-row">
-        <button class="btn primary" id="botSave">${editing ? "保存" : "创建 Bot"}</button>
+        <button class="btn primary" id="botSave">${editing ? "保存" : "创建并开始对话"}</button>
         <button class="btn" id="botCancel">取消</button>
       </div>
     </div>`;
@@ -2777,6 +2810,27 @@
       });
     });
     $("#botSave", els.drawerBody)?.addEventListener("click", () => void saveBot(editing));
+    $$("[data-bot-glyph]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        const glyph = button.getAttribute("data-bot-glyph");
+        $("#botEmoji", els.drawerBody).value = glyph === "✳" ? "" : glyph;
+        $$("[data-bot-glyph]", els.drawerBody).forEach((entry) => entry.classList.toggle("selected", entry === button));
+        refreshBotPreview();
+      });
+    });
+    $$("[data-bot-swatch]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        const value = button.getAttribute("data-bot-swatch");
+        $("#botColor", els.drawerBody).value = value;
+        $$("[data-bot-swatch]", els.drawerBody).forEach((entry) => entry.classList.toggle("selected", entry === button));
+        refreshBotPreview();
+      });
+    });
+    $("#botColor", els.drawerBody)?.addEventListener("input", () => {
+      $$("[data-bot-swatch]", els.drawerBody).forEach((entry) => entry.classList.remove("selected"));
+      refreshBotPreview();
+    });
+    $("#botName", els.drawerBody)?.addEventListener("input", refreshBotPreview);
     $("#groupSave", els.drawerBody)?.addEventListener("click", () => void saveGroup(editingGroup));
     $$("[data-group-member]", els.drawerBody).forEach((input) => {
       input.addEventListener("change", () => {
@@ -2824,6 +2878,20 @@
     });
   }
 
+  /**
+   * Keeps the live preview in step with the name, glyph and colour without a
+   * re-render, because a re-render would drop focus from the name field while
+   * the user is still typing.
+   */
+  function refreshBotPreview() {
+    const host = $("#botPreview", els.drawerBody);
+    if (!host) return;
+    const name = $("#botName", els.drawerBody).value.trim();
+    const glyph = $("#botEmoji", els.drawerBody).value || (name ? name.slice(0, 1).toUpperCase() : "n");
+    host.style.setProperty("--bot-color", $("#botColor", els.drawerBody).value);
+    host.textContent = glyph;
+  }
+
   async function saveBot(existing) {
     const name = $("#botName", els.drawerBody).value.trim();
     if (!name) {
@@ -2854,7 +2922,12 @@
       state.botEditing = null;
       renderBotsDrawer();
       renderBots();
-      toast(existing ? "Bot 已更新" : "Bot 已创建", saved.name);
+      if (existing) {
+        toast("Bot 已更新", saved.name);
+        return;
+      }
+      toast("Bot 已创建", saved.name);
+      await startBotConversation(saved.id);
     } catch (error) {
       toast("保存失败", error.message, "error");
     }
@@ -2909,7 +2982,12 @@
       state.groupEditing = null;
       renderBotsDrawer();
       renderBots();
-      toast(existing ? "群聊已更新" : "群聊已创建", saved.name);
+      if (existing) {
+        toast("群聊已更新", saved.name);
+        return;
+      }
+      toast("群聊已创建", saved.name);
+      await startGroupConversation(saved.id);
     } catch (error) {
       toast("保存失败", error.message, "error");
     }

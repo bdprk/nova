@@ -28,6 +28,8 @@ it deliberately does not copy, is in
 
 ![Bots: the rail, the switcher, and a bot profile with identity and voice](docs/screenshots/bots.png)
 
+![Bot creator: a live avatar preview, a glyph grid, and a colour strip](docs/screenshots/bot-create.png)
+
 ![Group chat: a group row, the member strip above the composer, and an @mention being drafted](docs/screenshots/group.png)
 
 ![Channels: seven collapsed rows, one open credential form, and a connect check](docs/screenshots/channels.png)
