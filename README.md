@@ -20,7 +20,9 @@ in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Verification status and known gaps are in [`docs/DELIVERY.md`](docs/DELIVERY.md).
 The architectural choices and the alternatives that were rejected are in
 [`docs/DESIGN.md`](docs/DESIGN.md); the product patterns they come from are in
-[`docs/PATTERNS.md`](docs/PATTERNS.md).
+[`docs/PATTERNS.md`](docs/PATTERNS.md). How nova differs from OpenDot, and what
+it deliberately does not copy, is in
+[`docs/POSITIONING.md`](docs/POSITIONING.md).
 
 ## Screenshots
 
@@ -28,8 +30,10 @@ The architectural choices and the alternatives that were rejected are in
 
 ![Goal cards in the transcript: in progress and completed with evidence](docs/screenshots/goals.png)
 
-Both images are captured from a seeded local instance with a headless browser,
-not mockups. Run `npm run screenshots` to regenerate them.
+![Workspace drawer: browse folders, open a Markdown preview, search file contents](docs/screenshots/workspace.png)
+
+All three images are captured from a seeded local instance with a headless
+browser, not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
 

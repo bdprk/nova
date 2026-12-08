@@ -819,7 +819,10 @@ export class AgentHost {
       else if (change.validUntil !== undefined) item.validUntil = change.validUntil;
       item.updatedAt = Date.now();
       item.revision += 1;
-      updated = { ...item };
+      // `item` is a live overlay inside the transaction. A shallow spread
+      // would leave `tags` pointing at the overlay, and serializing the
+      // response after commit throws "Cannot use a settled overlay".
+      updated = { ...item, tags: [...item.tags] };
     }, this.context);
     if (updated) this.memorySearch.markDirty();
     return updated;

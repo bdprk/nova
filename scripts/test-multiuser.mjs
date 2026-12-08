@@ -248,6 +248,19 @@ try {
   const aliceChats = (ownBootstrap.body?.conversations ?? []).map((chat) => chat.id);
   check("alice's shard contains her chat", aliceChats.includes(aliceChatId) ? 1 : 0, 1);
 
+  // A PATCH returns the committed item. The response must be plain JSON, not a
+  // durable overlay that settles when the transaction closes.
+  if (aliceMemoryId) {
+    const edited = await call(alice, `/api/memory/${aliceMemoryId}`, {
+      method: "PATCH",
+      csrf: aliceCsrf,
+      body: JSON.stringify({ text: "alice prefers very short answers", tags: ["style", "tone"] }),
+    });
+    check("alice edits her memory", edited.status, 200);
+    check("the edited memory keeps its tags", (edited.body?.item?.tags ?? []).join(","), "style,tone");
+    check("the edited memory is revision 2", edited.body?.item?.revision, 2);
+  }
+
   // --------------------------------------------------- bob cannot see any of it
   const bobBootstrap = await call(bob, "/api/bootstrap");
   check("bob bootstrap", bobBootstrap.status, 200);

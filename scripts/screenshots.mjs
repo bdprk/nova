@@ -2,10 +2,10 @@
  * Regenerate the README screenshots from a real instance.
  *
  * Boots a throwaway server, seeds memory items (including one superseded by a
- * revision and one expired) and two goals (one in progress, one finished with
- * evidence), then drives headless Chrome over the DevTools protocol to capture
- * the drawers. Nothing here is a mockup: every pixel comes from the same web
- * client a user loads.
+ * revision and one expired), two goals (one in progress, one finished with
+ * evidence) and a small workspace, then drives headless Chrome over the
+ * DevTools protocol to capture the drawers. Nothing here is a mockup: every
+ * pixel comes from the same web client a user loads.
  *
  * Chrome is skipped (exit 0 with a notice) when it is not installed.
  */
@@ -254,6 +254,23 @@ try {
       await call("/api/goals/" + done.id + "/evidence", "POST", { text: "v0.1.0 tagged", kind: "check" });
       await call("/api/goals/" + done.id + "/status", "POST", { status: "done" });
 
+      await call("/api/workspace/file", "PUT", {
+        path: "notes/release.md",
+        text: [
+          "# Release checklist",
+          "",
+          "1. Run the full test suite.",
+          "2. Tag the commit and push the tag.",
+          "3. Post the notes in the team channel.",
+          "",
+          "The agent reads this file on its next turn.",
+        ].join("\\n"),
+      });
+      await call("/api/workspace/file", "PUT", {
+        path: "notes/ideas.md",
+        text: "# Ideas\\n\\n- A weekly digest routine.\\n- A skill for release notes.\\n",
+      });
+
       return { active: active.id, done: done.id };
     })()`,
   );
@@ -272,6 +289,26 @@ try {
   await evaluate(cdp, `document.querySelector('[data-drawer="goals"]').click()`);
   await sleep(900);
   await shot(cdp, "goals");
+
+  await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
+  await sleep(500);
+  await evaluate(cdp, `document.querySelector('[data-drawer="workspace"]').click()`);
+  await waitFor(
+    () => evaluate(cdp, "document.querySelectorAll('#drawerBody [data-ws-open]').length >= 1"),
+    "the workspace listing",
+  );
+  await evaluate(cdp, `document.querySelector('[data-ws-open="notes"]').click()`);
+  await waitFor(
+    () => evaluate(cdp, `!!document.querySelector('#drawerBody [data-ws-open="notes/release.md"]')`),
+    "the notes folder",
+  );
+  await evaluate(cdp, `document.querySelector('[data-ws-open="notes/release.md"]').click()`);
+  await waitFor(
+    () => evaluate(cdp, "!!document.querySelector('#drawerBody .ws-preview')"),
+    "the markdown preview",
+  );
+  await sleep(500);
+  await shot(cdp, "workspace");
 } catch (error) {
   console.error("Screenshots failed:", error.message);
   console.error(serverLog.slice(-1500));
