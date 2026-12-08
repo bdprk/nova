@@ -23,6 +23,7 @@ policy and channel bindings. The account model is specified in
 | `npm run demo` | 13 steps pass on a throwaway instance with no model key |
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
 | `node scripts/test-multiuser.mjs` | 73 checks pass, including per-shard databases and admin-only audit |
+| `node scripts/test-search.mjs` | 13 checks pass: a real model round-trip, then search finds the committed user and assistant messages and nothing from another account |
 | `node --check web/app.js` | passes |
 | Server boot with `NOVA_SANDBOX=none` and channels disabled | passes |
 | Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |

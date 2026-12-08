@@ -74,5 +74,5 @@ The username/password for the HTTPS site are the same as before and are stored o
 - `tunnel.go` — optional reverse SSH tunnel manager
 - `mygo.json` — app identity/icon/packaging
 - `resources/app/` — bundled Node backend
-- `resources/icon.png` — app/installer icon (dark tile, Geist "a", single blue accent)
+- `resources/icon.png` — app/installer icon (dark tile, Geist "n", single blue accent)
 - `../integrations/magpie-agent` — Magpie agent plugin (nova row + model picker)
