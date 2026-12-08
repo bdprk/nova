@@ -67,6 +67,7 @@ import {
 } from "./memory/service.ts";
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
+import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
 
 import { NotFoundError } from "./errors.ts";
 export { NotFoundError };
@@ -722,6 +723,59 @@ export class AgentHost {
     if (removed) this.events.log("memory.deleted", { id });
     if (removed) this.memorySearch.markDirty();
     return removed;
+  }
+
+  /** Everything the account remembers, for a user-owned backup. */
+  async exportMemory(): Promise<MemoryExport> {
+    const state = await this.harness.snapshot(MemoryDoc, this.context);
+    return exportMemory(state?.items ?? []);
+  }
+
+  /**
+   * Import memories from a user file. Text is deduplicated against what the
+   * account already knows, so importing the same export twice is harmless.
+   */
+  async importMemory(input: unknown): Promise<MemoryImportResult> {
+    const { entries, errors } = parseMemoryExport(input);
+    const result: MemoryImportResult = { imported: 0, skipped: 0, items: [], errors };
+    if (entries.length === 0) return result;
+    const now = Date.now();
+    const added: MemoryItem[] = [];
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const items = (state.items ??= []);
+      const known = new Set(items.map((item) => item.text.trim().toLowerCase()));
+      for (const entry of entries) {
+        const key = entry.text.toLowerCase();
+        if (known.has(key)) {
+          result.skipped += 1;
+          continue;
+        }
+        known.add(key);
+        const item: MemoryItem = {
+          id: randomUUID(),
+          text: entry.text,
+          kind: entry.kind,
+          scope: entry.scope,
+          tags: entry.tags,
+          source: entry.source ?? "import",
+          confidence: entry.confidence,
+          createdAt: now,
+          updatedAt: now,
+          useCount: 0,
+          revision: 1,
+        };
+        items.push(item);
+        added.push(item);
+      }
+    }, this.context);
+    result.imported = added.length;
+    result.items = added;
+    if (added.length > 0) {
+      this.events.log("memory.imported", { count: added.length, skipped: result.skipped });
+      this.memorySearch.markDirty();
+    }
+    return result;
   }
 
   async reminders(): Promise<{ items: ReminderItem[] }> {

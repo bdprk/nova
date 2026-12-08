@@ -46,6 +46,9 @@ not mockups.
   an OpenAI-compatible embedding endpoint is available for better semantics.
   Keyword hits always outrank fuzzy ones. New memories can `supersede` older
   ones: the old item is expired but kept for audit.
+- **Portable memory** — the whole memory store exports as readable JSON from the
+  memory drawer and imports back with text-level deduplication, so a user can
+  back up, edit or move their memory without touching SQLite.
 - **Skills** — a `SKILL.md` registry under `data/skills`. The agent sees names and
   descriptions, then loads full instructions with `load_skill`. Create and delete
   skills from the web UI or the API.
@@ -105,9 +108,10 @@ npm start
 ```
 
 Want to see the moving parts without a model key? `npm run demo` boots a
-throwaway instance and prints eleven steps: account, conversation, memory write
-and recall, goal, skill, policy, the seven channel adapters, and the event log.
-It makes no model call and deletes its temporary data on exit.
+throwaway instance and prints twelve steps: account, conversation, memory write
+and recall, memory export and re-import, goal, skill, policy, the seven channel
+adapters, and the event log. It makes no model call and deletes its temporary
+data on exit.
 
 The first start creates `data/auth.sqlite` for identities. Open the web client
 and register the first account, which becomes the admin; its shard is created
@@ -252,6 +256,8 @@ web/                   vanilla HTML/CSS/JS client (no build step)
 | `PATCH` | `/api/conversations/:id` | Title, archive flag, model, thinking level. |
 | `GET/POST/DELETE` | `/api/memory` | List, add, delete long-term facts. |
 | `PATCH` | `/api/memory/:id` | Update a memory item. |
+| `GET` | `/api/memory/export` | Download every memory as versioned JSON. |
+| `POST` | `/api/memory/import` | Import an export; duplicate text is skipped. |
 | `GET/POST` | `/api/skills` | List or create skills. |
 | `GET/DELETE` | `/api/skills/:id` | Read or delete a skill. |
 | `GET` | `/api/mcp` | MCP server status. |

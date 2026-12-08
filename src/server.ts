@@ -373,6 +373,23 @@ async function handleApi(
     sendJson(res, 200, { ok: true });
     return;
   }
+  if (path === "/api/memory/export" && method === "GET") {
+    const exported = await host.exportMemory();
+    res.writeHead(200, {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="nova-memory-${new Date().toISOString().slice(0, 10)}.json"`,
+      "cache-control": "no-store",
+    });
+    res.end(JSON.stringify(exported, null, 2));
+    return;
+  }
+  if (path === "/api/memory/import" && method === "POST") {
+    const body = await readJson(req);
+    const payload = body.items !== undefined ? body : body.data;
+    const result = await host.importMemory(payload);
+    sendJson(res, 200, { imported: result.imported, skipped: result.skipped, errors: result.errors, items: result.items });
+    return;
+  }
 
   if (path === "/api/reminders" && method === "GET") {
     sendJson(res, 200, await host.reminders());

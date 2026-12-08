@@ -114,6 +114,17 @@ try {
   const recalled = await call("/api/memory?q=conclusion");
   step(6, "memory recalled by keyword", `${recalled.items.length} hit(s)`);
 
+  const exported = await call("/api/memory/export");
+  const imported = await call("/api/memory/import", {
+    method: "POST",
+    body: JSON.stringify(exported),
+  });
+  step(
+    7,
+    "memory exported and re-imported",
+    `${exported.count} exported, ${imported.imported} new, ${imported.skipped} duplicate`,
+  );
+
   const goal = await call("/api/goals", {
     method: "POST",
     body: JSON.stringify({
@@ -122,7 +133,7 @@ try {
       criteria: ["One command", "No model key required"],
     }),
   });
-  step(7, "goal created", `${goal.goal.criteria.length} criteria, budgeted turns`);
+  step(8, "goal created", `${goal.goal.criteria.length} criteria, budgeted turns`);
 
   const skill = await call("/api/skills", {
     method: "POST",
@@ -133,16 +144,16 @@ try {
       tags: ["release"],
     }),
   });
-  step(8, "skill created", skill.skill.id);
+  step(9, "skill created", skill.skill.id);
 
   const policy = await call("/api/policy");
-  step(9, "policy engine loaded", `${policy.policy.rules.length} default rules`);
+  step(10, "policy engine loaded", `${policy.policy.rules.length} default rules`);
 
   const channels = await call("/api/channels");
-  step(10, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
+  step(11, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
 
   const events = await call("/api/events/log?limit=5");
-  step(11, "event log has entries", `${events.events.length} recent event(s)`);
+  step(12, "event log has entries", `${events.events.length} recent event(s)`);
 
   console.log("\nDemo complete. The instance was temporary and has been removed.");
 } catch (error) {
