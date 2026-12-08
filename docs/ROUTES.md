@@ -117,7 +117,7 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 58 | POST | `/api/channels/:id/test` | 762 | yes | `host.channels.sendTest` | channel id | no | account |
 | 59 | GET | `/api/events` | 773 | no | `host.harness.observeDoc` for `ChatsDoc`, `RemindersDoc`, `NotificationsDoc`, `RoutinesDoc`, `ApprovalsDoc`, `MemoryDoc`, `GoalsDoc` | no | yes | account |
 
-Totals: 59 API routes, of which 34 are mutating and 2 are SSE
+Totals: 59 shard-scoped API routes, of which 34 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -151,9 +151,38 @@ Line numbers point at the entry inside the `files` map (lines 112-119) or at the
 | GET | `/styles.css` | 116 | no | none | no | no | public |
 | GET | `/favicon.svg` | 117 | no | none | no | no | public |
 | GET | `/icon.png` | 118 | no | none | no | no | public |
+| GET | `/manifest.webmanifest` | 119 | no | none | no | no | public |
+| GET | `/sw.js` | 120 | no | none | no | no | public |
 | GET | `/fonts/<name>.woff2` or `.txt` | 121 | no | none | no | no | public |
 
-Including static assets the server exposes 66 route patterns in total.
+The service worker is served from the same origin with `no-cache`, so a new
+build is picked up on the next load; it caches only the app shell and skips
+every `/api/` request.
+
+Including static assets the server exposes 68 route patterns in total.
+
+## Auth and admin routes
+
+These live in `src/auth/routes.ts` and run before the shard gate. `public` means
+reachable without a session; `session` means a valid `nova_session` cookie;
+`admin` additionally requires `role = admin`. Every mutating route still needs
+the CSRF header.
+
+| Method | Path pattern | Mutating | Access | Notes |
+| --- | --- | --- | --- | --- |
+| GET | `/api/auth/status` | no | public | Whether any account exists and whether registration is open. |
+| POST | `/api/auth/register` | yes | public | First account becomes `admin`; refused when registration is closed. |
+| POST | `/api/auth/login` | yes | public | Throttled per (IP, account) and per IP; sets session and CSRF cookies. |
+| POST | `/api/auth/logout` | yes | public | Deletes the session row and clears both cookies. |
+| GET | `/api/auth/me` | no | session | Current user; re-issues the CSRF cookie if it is missing. |
+| POST | `/api/auth/password` | yes | session | Re-authenticates with the current password before changing it. |
+| GET | `/api/admin/users` | no | admin | Members plus session counts and the registration flag. |
+| PATCH | `/api/admin/users/:id` | yes | admin | Disable/enable or reset a password; disabling drops that account's sessions. |
+| GET | `/api/admin/settings` | no | admin | Registration flag. |
+| PATCH | `/api/admin/settings` | yes | admin | Open or close registration; audited. |
+| GET | `/api/admin/audit` | no | admin | Recent audit rows, newest first. |
+| GET | `/api/admin/hosts` | no | admin | Ids and count of currently open shards. |
+| DELETE | `/api/admin/hosts/:id` | yes | admin | Force-close one shard so its directory is quiescent before a backup. |
 
 ## Routes that need an ownership check
 
