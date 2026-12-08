@@ -21,6 +21,7 @@
     "test:workspace": "node scripts/test-workspace.mjs",
     "test:ui": "node scripts/test-ui.mjs",
     "test:migrate": "node scripts/test-migrate.mjs",
+    "test:adopt": "node scripts/test-adopt.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:brand": "node scripts/check-brand.mjs",

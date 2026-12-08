@@ -27,6 +27,9 @@ jobs:
       - name: Migration
         run: node scripts/test-migrate.mjs
 
+      - name: Upgrade path
+        run: node scripts/test-adopt.mjs
+
       - name: Web client syntax
         run: node --check web/app.js
 

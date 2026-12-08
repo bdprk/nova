@@ -83,6 +83,7 @@ if (!tables.has("documents")) {
 
 let documentUpdates = 0;
 let revisionUpdates = 0;
+let recordUpdates = 0;
 
 db.exec("begin");
 try {
@@ -117,6 +118,27 @@ try {
     console.log(`${dryRun ? "[dry-run] " : ""}document_revisions rewritten: ${revisionUpdates}`);
   }
 
+  // The record column keeps a second copy of the kind. Reads address a document
+  // by the kind column, but a fork compares `record.kind`, so both must agree.
+  const records = db.prepare("select id, record from documents").all();
+  const updateRecord = db.prepare("update documents set record = ? where id = ?");
+  for (const row of records) {
+    let parsed;
+    try {
+      parsed = JSON.parse(row.record);
+    } catch {
+      continue;
+    }
+    const next = rewriteKind(parsed?.kind);
+    if (!next) continue;
+    parsed.kind = next;
+    if (!dryRun) updateRecord.run(JSON.stringify(parsed), row.id);
+    recordUpdates += 1;
+  }
+  if (recordUpdates > 0) {
+    console.log(`${dryRun ? "[dry-run] " : ""}document records rewritten: ${recordUpdates}`);
+  }
+
   if (!dryRun) db.exec("commit");
   else db.exec("rollback");
 } catch (error) {
@@ -126,7 +148,7 @@ try {
   db.close();
 }
 
-if (documentUpdates === 0 && revisionUpdates === 0) {
+if (documentUpdates === 0 && revisionUpdates === 0 && recordUpdates === 0) {
   console.log("already migrated; no rows changed");
 } else if (!dryRun) {
   console.log("migration complete");

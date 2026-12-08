@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { NovaConfig } from "../config.ts";
 import { HostRegistry } from "../host-registry.ts";
+import { adoptLegacyShard } from "../legacy-adopt.ts";
 import { issueCsrf, verifyCsrf } from "./csrf.ts";
 import {
   LOGIN_PER_ACCOUNT,
@@ -146,6 +147,10 @@ export class AuthService {
     }
 
     HostRegistry.ensureShard(this.config, created.user.id);
+    const adopted = adoptLegacyShard(this.config, created.user.id);
+    if (adopted.adopted) {
+      this.store.audit(created.user.id, "legacy_data_adopted", created.user.username, adopted.moved.join(","));
+    }
     this.store.audit(created.user.id, "shard_created", created.user.username, null);
     return this.startSession(created.user.id, input.ip, undefined);
   }

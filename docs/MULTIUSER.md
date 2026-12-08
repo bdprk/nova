@@ -358,8 +358,25 @@ still fires and lands its notification in that shard.
 
 ## Migrating an existing single-shard install
 
-An existing `data/nova.sqlite` belongs to the first admin. The migration is a
-sequence, not a script that guesses:
+An existing `data/nova.sqlite` belongs to the first admin. The server does this
+automatically on the first registration, so the common case needs no steps:
+
+1. Start the server on the upgraded install.
+2. Register the account that should own the old data.
+
+`adoptLegacyShard` in `src/legacy-adopt.ts` moves the old database,
+`memory-vectors.sqlite`, `workspace/`, `skills/`, `skills-drafts/`, `mcp/`,
+`channels/`, `logs/`, `policy.json` and `persona.json` into
+`data/users/<id>/` before the shard opens, then writes `data/.legacy-adopted`.
+The move only runs when no other account directory exists, so a second
+registration can never claim someone else's data, and the marker stops a later
+registration from retrying after the first account is deleted. An
+`legacy_data_adopted` row in the audit log records what moved.
+
+For a database from before the rename, run `node scripts/migrate-nova.mjs`
+first; it rewrites the document kinds, the revisions and the `record` JSON.
+
+The manual sequence, if you want to control the account id:
 
 1. Stop the server.
 2. `mkdir -p data/users/<newId>`, then move `nova.sqlite`,
