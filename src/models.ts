@@ -292,8 +292,19 @@ function modelInfo(model: Model<Api>): ModelInfo {
   };
 }
 
-export function createAgentModelSetup(config: NovaConfig): AgentModelSetup {
-  const setup = fromPiConfig(config) ?? fromEnvironment(config) ?? fromExplicitConfig(config);
+export type ModelSetupOptions = {
+  /**
+   * Test the explicit provider/model/baseUrl/key even when a pi models.json is
+   * present. The admin panel probes a draft, so a same-named provider in the
+   * local pi config must not shadow the values the operator just typed.
+   */
+  readonly preferExplicit?: boolean;
+};
+
+export function createAgentModelSetup(config: NovaConfig, options: ModelSetupOptions = {}): AgentModelSetup {
+  const setup = options.preferExplicit
+    ? (fromExplicitConfig(config) ?? fromEnvironment(config) ?? fromPiConfig(config))
+    : (fromPiConfig(config) ?? fromEnvironment(config) ?? fromExplicitConfig(config));
   if (!setup) {
     throw new ModelNotConfiguredError(
       [
@@ -309,6 +320,90 @@ export function createAgentModelSetup(config: NovaConfig): AgentModelSetup {
 export function assertModel(setup: AgentModelSetup, providerId: string, modelId: string): void {
   const model = setup.models.getModel(providerId as ProviderId, modelId);
   if (!model) throw new Error(`Unknown model ${providerId}/${modelId}`);
+}
+
+export type ModelProbeResult = {
+  readonly ok: boolean;
+  /** Short human-readable reason, suitable for a toast or a log line. */
+  readonly detail: string;
+  readonly latencyMs: number;
+  readonly model: string;
+  /** First characters of the reply, when the provider returned text. */
+  readonly sample?: string;
+};
+
+/**
+ * Sends one minimal completion to prove the configured provider, base URL and
+ * key actually work.
+ *
+ * `modelStatus()` only proves that a model can be *resolved*; a wrong key or a
+ * base URL that is not OpenAI-compatible still looks "ready" there. The admin
+ * panel's test button needs the round trip, so this performs it with a tiny
+ * token budget and a hard timeout.
+ */
+export async function probeModel(config: NovaConfig, timeoutMs = 15_000): Promise<ModelProbeResult> {
+  const startedAt = Date.now();
+  let setup: AgentModelSetup;
+  try {
+    setup = createAgentModelSetup(config, { preferExplicit: true });
+  } catch (error) {
+    return {
+      ok: false,
+      detail: error instanceof Error ? error.message : String(error),
+      latencyMs: Date.now() - startedAt,
+      model: "unresolved",
+    };
+  }
+
+  const label = `${setup.providerId}/${setup.modelId}`;
+  const model = setup.models.getModel(setup.providerId as ProviderId, setup.modelId);
+  if (!model) {
+    return { ok: false, detail: `Unknown model ${label}`, latencyMs: Date.now() - startedAt, model: label };
+  }
+
+  try {
+    const message = await setup.models.complete(
+      model,
+      { messages: [{ role: "user", content: "Reply with the single word: pong", timestamp: Date.now() }] },
+      { maxTokens: 32, signal: AbortSignal.timeout(timeoutMs) },
+    );
+    const latencyMs = Date.now() - startedAt;
+
+    if (message.stopReason === "error") {
+      return {
+        ok: false,
+        detail: message.errorMessage ?? "provider returned an error",
+        latencyMs,
+        model: label,
+      };
+    }
+    if (message.stopReason === "aborted") {
+      return { ok: false, detail: `timed out after ${Math.round(timeoutMs / 1000)}s`, latencyMs, model: label };
+    }
+
+    const text = message.content
+      .filter((part): part is { type: "text"; text: string } => part.type === "text")
+      .map((part) => part.text)
+      .join("")
+      .trim();
+    return {
+      ok: true,
+      detail: text ? `replied in ${latencyMs} ms` : `connected in ${latencyMs} ms (empty reply)`,
+      latencyMs,
+      model: label,
+      sample: text ? text.slice(0, 120) : undefined,
+    };
+  } catch (error) {
+    const latencyMs = Date.now() - startedAt;
+    const raw = error instanceof Error ? error.message : String(error);
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    return {
+      ok: false,
+      detail: timedOut ? `timed out after ${Math.round(timeoutMs / 1000)}s` : raw,
+      latencyMs,
+      model: label,
+    };
+  }
 }
 
 export function setThinkingLevel(level: string): ThinkingLevel | undefined {

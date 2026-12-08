@@ -64,6 +64,25 @@ export function publicModelConfig(store: AuthStore): (Omit<ModelConfig, "apiKey"
 }
 
 export function writeModelConfig(store: AuthStore, body: Record<string, unknown>): ModelConfig {
+  const config = parseModelConfigInput(body);
+
+  store.setSetting(KEYS.provider, config.provider);
+  store.setSetting(KEYS.model, config.model);
+  if (config.baseUrl) store.setSetting(KEYS.baseUrl, config.baseUrl);
+  else store.deleteSetting(KEYS.baseUrl);
+  if (config.apiKey) store.setSetting(KEYS.apiKey, config.apiKey);
+
+  return config;
+}
+
+/**
+ * Validates a model form without persisting it.
+ *
+ * The admin panel tests a draft before saving, so the same rules have to run
+ * on a body that is not written yet. `current` supplies the fields the form
+ * intentionally leaves blank: an empty API key means "keep the stored one".
+ */
+export function parseModelConfigInput(body: Record<string, unknown>, current?: ModelConfig): ModelConfig {
   const provider = field(body.provider, "provider", 64);
   const model = field(body.model, "model", 200);
   if (!provider || !PROVIDER_PATTERN.test(provider)) {
@@ -86,13 +105,12 @@ export function writeModelConfig(store: AuthStore, body: Record<string, unknown>
   }
   const apiKey = field(body.apiKey, "apiKey", MAX_FIELD);
 
-  store.setSetting(KEYS.provider, provider);
-  store.setSetting(KEYS.model, model);
-  if (baseUrl) store.setSetting(KEYS.baseUrl, baseUrl);
-  else store.deleteSetting(KEYS.baseUrl);
-  if (apiKey) store.setSetting(KEYS.apiKey, apiKey);
-
-  return { provider, model, baseUrl, apiKey };
+  return {
+    provider,
+    model,
+    baseUrl: baseUrl ?? current?.baseUrl,
+    apiKey: apiKey ?? current?.apiKey,
+  };
 }
 
 export function clearModelConfig(store: AuthStore): void {

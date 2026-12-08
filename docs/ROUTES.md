@@ -161,7 +161,7 @@ The service worker is served from the same origin with `no-cache`, so a new
 build is picked up on the next load; it caches only the app shell and skips
 every `/api/` request.
 
-Including static assets the server exposes 73 route patterns in total.
+Including static assets the server exposes 74 route patterns in total.
 
 ## Auth and admin routes
 
@@ -188,6 +188,7 @@ the CSRF header.
 | GET | `/api/admin/model` | no | admin | Provider, model, base URL and `hasApiKey`; the key itself is never returned. |
 | PUT | `/api/admin/model` | yes | admin | Save the instance model settings; audited, then idle shards reopen with them. |
 | DELETE | `/api/admin/model` | yes | admin | Clear the stored settings and fall back to environment or pi config. |
+| POST | `/api/admin/model/test` | yes | admin | Send one minimal completion using the stored settings or the unsaved draft in the body; `200` when the provider answers, `502` with its message when it does not. |
 
 `/api/admin/model` is instance-level, not per account: the model choice lives in
 `auth.sqlite` and every shard uses it. Saving while a shard is mid-turn leaves
