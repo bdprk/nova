@@ -27,7 +27,7 @@ policy and channel bindings. The account model is specified in
 | `node scripts/test-multiuser.mjs` | 79 checks pass, including per-shard databases, a memory edit that returns plain JSON after commit, routine creation, and admin-only audit |
 | `node scripts/test-search.mjs` | 15 checks pass: a real model round-trip, then search finds the committed user and assistant messages, ANDs multiple words, and returns nothing from another account |
 | `node scripts/test-workspace.mjs` | 47 checks pass: per-account listing, nested folders, exact reads, create/update/rename/delete from the browser, literal content search scoped to a folder, CSRF required, 400 on traversal and absolute paths, 404 on a missing file, a rename never overwrites, a populated folder needs an explicit recursive delete, one account can neither read nor overwrite nor rename nor delete nor search another workspace, and archiving a chat is reversible |
-| `node scripts/test-ui.mjs` | 47 checks pass in headless Chrome: register, configure a model, reload, nine drawers reachable from a compact icon grid, conversations sit above the nav and are visible without scrolling, each conversation row carries its bot or group identity, nova branding, the sign-in card stays sharp while the workspace behind it blurs, the search drawer opens, the workspace drawer creates, searches, previews, renames and deletes a file, a bot can be created and bound, the rail and topbar show it, the switcher lists both bots, all seven channels have a collapsed row, picking one opens its connect form with a "连接" button, a credential-doc link and a bot/group picker, the bot creator renders as create rather than edit with a 12-glyph grid and 14-colour strip, and creating a bot starts its conversation, the member list shows presence and account age, a member row does not clip its meta line, the audit trail renders readable action labels, a 360px phone drawer opens with a 4-column nav, no overflowing labels and the conversation list visible, and no uncaught page errors |
+| `node scripts/test-ui.mjs` | 49 checks pass in headless Chrome: register, configure a model, reload, nine drawers reachable from a compact icon grid, conversations sit above the nav and are visible without scrolling, each conversation row carries its bot or group identity and a rebind updates that row in the same interaction, nova branding, the sign-in card stays sharp while the workspace behind it blurs, the search drawer opens, the workspace drawer creates, searches, previews, renames and deletes a file, a bot can be created and bound, the rail and topbar show it, the switcher lists both bots, all seven channels have a collapsed row, picking one opens its connect form with a "连接" button, a credential-doc link and a bot/group picker, the bot creator renders as create rather than edit with a 12-glyph grid and 14-colour strip, and creating a bot starts its conversation, the member list shows presence and account age, a member row does not clip its meta line, the audit trail renders readable action labels, a 360px phone drawer opens with a 4-column nav, no overflowing labels and the conversation list visible, and no uncaught page errors. Re-run on the Linux box against `/usr/bin/chromium`: 49/49 |
 | `node scripts/test-groups.mjs` | 22 checks pass on a real server with a scripted provider: two bots and a group are created, the chat binds to the group and defaults to its default speaker, an `@name` prefix selects that member for the next turn, the mention is stripped before the prompt reaches the model, the group roster reaches the model, the transcript stores the stripped text, the routing fact and the new active speaker persist across reloads, deleting a member repairs the roster and the default speaker, deleting the last member removes the group and clears its chat binding, and another account gets 404 binding to this group |
 | Admin panel | the member list shows display name, role, last sign-in, session count and creation date; the audit trail maps raw actions such as `login_failed` and `legacy_data_adopted` to readable labels and resolves actor/target ids to usernames |
 | `npm run screenshots` | regenerates `docs/screenshots/memory.png`, `goals.png`, `workspace.png`, `bots.png`, `bot-create.png`, `mobile.png`, `group.png`, `channels.png` and `admin.png` from a seeded instance; the bot capture seeds Sable and Atlas and binds the open chat, the creator capture drafts a name, glyph and colour in the real panel, the group capture binds a `Desk` group and drafts an `@Atlas` mention with both member chips visible, the phone capture opens the 390px drawer, the channel capture opens one real credential form, and the admin capture seeds a second account so the member list and resolved audit trail are real; skips cleanly when Chrome is absent |
@@ -52,7 +52,11 @@ policy and channel bindings. The account model is specified in
 | Flight Recorder timeline | real round-trip produced `user: 1, assistant: 1`; both items report `forkable: true` |
 | Fork at an entry | `POST /api/conversations/1/fork` created conversation `20` titled `分叉测试` |
 | Skill Forge round-trip | `forge-skill` → draft `pending` → `approve` → appears in `/api/skills` with a written `SKILL.md` |
-| Sandbox providers | `microsandbox` verified live (Linux 6.12 microVM, bind mount, timeout kill, network deny); `opensandbox` typechecked only |
+| Sandbox providers | `microsandbox` verified live (Linux 6.12 microVM, bind mount, timeout kill, network deny); `opensandbox` verified live below |
+| `opensandbox` on a real control plane | `deploy/install-opensandbox.sh` stood up the server on the box (loopback `127.0.0.1:18080`, own user unit, `allowed_host_paths` limited to the nova workspace). `npm run test:sandbox` then passed 5/5: probe reached the control plane, a command exited 0, an uploaded file was readable inside the container, an uploaded write came back byte-for-byte, and a file written at `/workspace/from-sandbox.txt` appeared in the host workspace. Re-run after a full machine cold boot: 5/5 |
+| `npm run test:agent` | 8 checks pass with a stub OpenAI-compatible stream: the first turn asks for a `remember` tool call, the harness commits it, the memory keeps its tag, and the transcript holds both the user and assistant turns. This is the only check that covers the tool-call path |
+| `npm run test:channels` on the server | `NOVA_CHANNEL_PROBE_LIVE=1` passes 17/17: Telegram, Discord, Feishu, DingTalk and QQ each reach their real platform and come back with that platform's own credential rejection in 0.1–2.2 s, and WhatsApp/WeChat answer "not linked yet" instead of throwing |
+| Cold boot on the managed box | after `instabox start eva`, `uptime -p` read `0 minutes` while `nova.service` and `opensandbox.service` were both `active`; `/api/health` and the sandbox control plane both answered. The platform stops the VM on `systemctl reboot`, so the restart itself has to come from `instabox start` |
 | Memory vector index | 4 seeded items indexed into `data/memory-vectors.sqlite`; typo query `deploymnt pipelin` rescued by vector similarity; direct CJK keyword still ranks first; unrelated query returns nothing |
 | Memory supersede | `supersedes` expires the old item (`validUntil`, revision bumped) without deleting it; the old item drops out of ranking and the replacement ranks |
 | Memory recall fixture | `scripts/bench-memory.mjs`: 40 memories, 40 queries; keyword-only 87.5% top-1 / 90% top-3, hybrid 90% top-1 / 92.5% top-3 |
@@ -67,15 +71,17 @@ policy and channel bindings. The account model is specified in
 ## Not verified here
 
 - A live inbound and outbound message on any IM platform. Credentials and
-  external accounts were not available. The adapters are implemented against
-  the documented protocols and typecheck, but each platform needs one live test.
+  external accounts were not available. Each adapter is now proven to reach its
+  platform and be answered by it (see `test:channels` above), but the round trip
+  of a real message — webhook or long-poll in, reply out — still needs one bot
+  token or app credential per platform.
 - WeChat iLink session behavior over several days.
 - WhatsApp ban behavior. Use a dedicated number.
-- `opensandbox` against a real control plane. It compiles and fails closed, but
-  no VPS endpoint was available to run it end to end.
 - A live attachment round-trip on any IM platform. The adapters follow each
   platform's documented upload and download APIs, but no real tenant or bot was
   available.
+- A real model provider. The server has no key yet, so the end-to-end turn was
+  proven with a stub streamer (`test:agent`) rather than a hosted model.
 
 ## Data state
 
@@ -121,7 +127,8 @@ For a first channel:
 3. Add a real isolation provider only when a concrete task needs it. Do not
    describe `local` as a sandbox in the product UI.
 4. Run `npm run demo` and keep its output as the reproducible baseline.
-5. Run one real `opensandbox` command against a VPS control plane.
+5. Put a provider key in the admin panel and repeat one real model turn, so the
+   hosted path replaces the stub in `test:agent`.
 6. Record a demo of the three differentiators: a goal that refuses to finish
    with an unchecked criterion, a fork from the recorder, and a skill draft that
    stays inert until approved.
