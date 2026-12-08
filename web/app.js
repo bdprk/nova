@@ -62,7 +62,13 @@
     goals: { items: [] },
     approvals: { items: [] },
     memory: { facts: [], items: [] },
+    bots: [],
+    groups: [],
+    botEditing: null,
+    groupEditing: null,
+    botMenuOpen: false,
     channels: [],
+    channelOpen: null,
     channelLinks: [],
     skills: [],
     skillDrafts: [],
@@ -102,7 +108,9 @@
     messageList: $("#messageList"),
     messages: $("#messages"),
     emptyState: $("#emptyState"),
+    emptyWordmark: $("#emptyWordmark"),
     input: $("#input"),
+    composerMembers: $("#composerMembers"),
     sendBtn: $("#sendBtn"),
     stopBtn: $("#stopBtn"),
     modelSelect: $("#modelSelect"),
@@ -127,6 +135,14 @@
     nav: $("#nav"),
     navPill: $("#navPill"),
     srStatus: $("#srStatus"),
+    botRail: $("#botRail"),
+    botList: $("#botList"),
+    botManage: $("#botManage"),
+    botSwitch: $("#botSwitch"),
+    botSwitchBtn: $("#botSwitchBtn"),
+    botSwitchAvatar: $("#botSwitchAvatar"),
+    botSwitchList: $("#botSwitchList"),
+    botSwitchLabel: $("#botSwitchLabel"),
   };
 
   const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -149,6 +165,16 @@
     arrow: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     repeat: '<path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/>',
     target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  };
+
+  const CHANNEL_ACCENTS = {
+    feishu: "#3370ff",
+    telegram: "#229ed9",
+    discord: "#5865f2",
+    dingtalk: "#1677ff",
+    qq: "#12b7f5",
+    wechat: "#07c160",
+    whatsapp: "#25d366",
   };
 
   function iconSvg(name) {
@@ -728,7 +754,7 @@
     els.emptyState.hidden = state.entries.length > 0 || state.busy;
     updateOnboarding();
     els.activity.hidden = !state.busy;
-    els.srStatus.textContent = state.busy ? "nova 正在处理" : "";
+    els.srStatus.textContent = state.busy ? `${activeBot().name} 正在处理` : "";
   }
 
   /**
@@ -788,6 +814,7 @@
 
   function renderAll() {
     renderSidebar();
+    renderBots();
     renderHeader();
     renderMessages();
     renderCounts();
@@ -904,15 +931,273 @@
     return state.conversations.find((conversation) => conversation.id === state.activeId) ?? null;
   }
 
+  function defaultBotView() {
+    return {
+      id: "default",
+      name: "nova",
+      description: "默认助手",
+      color: "#111827",
+      isDefault: true,
+    };
+  }
+
+  function activeBot() {
+    const conversation = activeConversation();
+    const bound = conversation?.bot;
+    if (!bound) return defaultBotView();
+    return state.bots.find((bot) => bot.id === bound.id) || { ...defaultBotView(), ...bound };
+  }
+
+  function botAvatar(bot, size = "") {
+    const glyph = bot.avatarEmoji || (bot.isDefault ? "n" : (bot.name || "n").trim().slice(0, 1).toUpperCase());
+    const color = /^#[0-9a-f]{6}$/i.test(bot.color || "") ? bot.color : "#111827";
+    return `<span class="bot-avatar ${size}" style="--bot-color:${color}" aria-hidden="true">${escapeHtml(glyph)}</span>`;
+  }
+
+  /**
+   * The bot rail is the product's primary identity surface: one row per
+   * assistant, and clicking a row retargets the open conversation. It is kept
+   * separate from the conversation list so "who am I talking to" never depends
+   * on scroll position.
+   */
+  function renderBots() {
+    if (!els.botList) return;
+    const active = activeBot();
+    els.botList.replaceChildren();
+    for (const group of state.groups) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "bot-row group-row";
+      row.dataset.groupId = group.id;
+      row.title = `${group.name} · ${group.botIds.length} 个成员`;
+      const isActive = activeGroup()?.id === group.id;
+      row.setAttribute("aria-pressed", String(isActive));
+      if (isActive) row.classList.add("active");
+      row.innerHTML = `<span class="group-glyph" aria-hidden="true">${group.botIds.length}</span><span class="bot-name">${escapeHtml(group.name)}</span><span class="group-label">群聊</span>`;
+      row.addEventListener("click", () => void bindGroup(group.id));
+      els.botList.append(row);
+    }
+    for (const bot of state.bots.length > 0 ? state.bots : [defaultBotView()]) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "bot-row";
+      row.dataset.botId = bot.id;
+      row.title = bot.description || bot.name;
+      const isActive = !activeGroup() && bot.id === active.id;
+      row.setAttribute("aria-pressed", String(isActive));
+      if (isActive) row.classList.add("active");
+      row.innerHTML = `${botAvatar(bot)}<span class="bot-name">${escapeHtml(bot.name)}</span>${
+        bot.isDefault ? "" : '<span class="bot-dot" aria-hidden="true"></span>'
+      }`;
+      row.addEventListener("click", () => void bindBot(bot.id));
+      els.botList.append(row);
+    }
+    renderBotSwitch();
+  }
+
+  function renderBotSwitch() {
+    if (!els.botSwitchLabel || !els.botSwitchAvatar) return;
+    const active = activeBot();
+    const group = activeGroup();
+    const label = group ? group.name : active.name;
+    els.botSwitchLabel.textContent = label;
+    els.botSwitchAvatar.textContent = group
+      ? String(group.botIds?.length ?? group.memberCount ?? "·")
+      : active.avatarEmoji || (active.name || "n").trim().slice(0, 1).toUpperCase();
+    els.botSwitchAvatar.style.setProperty("--bot-color", group ? "#0f766e" : /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827");
+    if (!els.botSwitchList) return;
+    els.botSwitchList.innerHTML = (state.groups.length > 0 ? state.groups : [])
+      .map(
+        (item) => `<button type="button" class="bot-switch-row${item.id === group?.id ? " active" : ""}" role="option" aria-selected="${item.id === group?.id}" data-switch-group="${escapeHtml(item.id)}">
+          <span class="group-glyph sm" aria-hidden="true">${item.botIds.length}</span>
+          <span class="bot-switch-meta"><strong>${escapeHtml(item.name)}</strong><span>群聊 · ${item.botIds.length} 个成员</span></span>
+          ${item.id === group?.id ? '<span class="bot-check" aria-hidden="true">✓</span>' : ""}
+        </button>`,
+      )
+      .join("") +
+      (state.bots.length > 0 ? state.bots : [defaultBotView()])
+      .map(
+        (bot) => `<button type="button" class="bot-switch-row${!group && bot.id === active.id ? " active" : ""}" role="option" aria-selected="${!group && bot.id === active.id}" data-switch-bot="${escapeHtml(bot.id)}">
+          ${botAvatar(bot, "sm")}
+          <span class="bot-switch-meta"><strong>${escapeHtml(bot.name)}</strong><span>${escapeHtml(bot.description || "")}</span></span>
+          ${!group && bot.id === active.id ? '<span class="bot-check" aria-hidden="true">✓</span>' : ""}
+        </button>`,
+      )
+      .join("");
+    $$("[data-switch-group]", els.botSwitchList).forEach((button) => {
+      button.addEventListener("click", () => {
+        closeBotMenu();
+        void bindGroup(button.getAttribute("data-switch-group"));
+      });
+    });
+    $$("[data-switch-bot]", els.botSwitchList).forEach((button) => {
+      button.addEventListener("click", () => {
+        closeBotMenu();
+        const id = button.getAttribute("data-switch-bot");
+        void bindBot(id);
+      });
+    });
+  }
+
+  function openBotMenu() {
+    if (!els.botSwitchList) return;
+    state.botMenuOpen = true;
+    els.botSwitchList.hidden = false;
+    els.botSwitchBtn?.setAttribute("aria-expanded", "true");
+  }
+
+  function closeBotMenu() {
+    state.botMenuOpen = false;
+    if (els.botSwitchList) els.botSwitchList.hidden = true;
+    els.botSwitchBtn?.setAttribute("aria-expanded", "false");
+  }
+
+  async function bindBot(botId) {
+    if (!state.activeId) {
+      toast("先打开一个对话", "Bot 是绑定在对话上的", "error");
+      return;
+    }
+    try {
+      const data = await api(`/api/conversations/${encodeURIComponent(state.activeId)}/bot`, {
+        method: "PUT",
+        body: JSON.stringify({ botId: botId === "default" ? "" : botId }),
+      });
+      const conversation = activeConversation();
+      if (conversation) {
+        delete conversation.group;
+        if (data.bot) {
+          conversation.bot = { id: data.bot.id, name: data.bot.name, color: data.bot.color, avatarEmoji: data.bot.avatarEmoji };
+          if (data.bot.provider && data.bot.modelId) {
+            conversation.agent.provider = data.bot.provider;
+            conversation.agent.modelId = data.bot.modelId;
+            conversation.agent.modelName =
+              state.models.find((model) => model.provider === data.bot.provider && model.id === data.bot.modelId)?.name ||
+              data.bot.modelId;
+          }
+        } else {
+          delete conversation.bot;
+        }
+      }
+      renderBots();
+      renderHeader();
+      toast("已切换 Bot", data.bot?.name || activeBot().name);
+    } catch (error) {
+      toast("切换失败", error.message, "error");
+    }
+  }
+
+  async function bindGroup(groupId) {
+    if (!state.activeId) {
+      toast("先打开一个对话", "群聊是绑定在对话上的", "error");
+      return;
+    }
+    try {
+      const data = await api(`/api/conversations/${encodeURIComponent(state.activeId)}/group`, {
+        method: "PUT",
+        body: JSON.stringify({ groupId: groupId || "" }),
+      });
+      const conversation = activeConversation();
+      if (conversation) {
+        if (data.group) {
+          conversation.group = {
+            id: data.group.id,
+            name: data.group.name,
+            memberCount: data.group.botIds?.length ?? data.group.memberCount,
+          };
+        } else {
+          delete conversation.group;
+        }
+        if (data.bot) {
+          conversation.bot = { id: data.bot.id, name: data.bot.name, color: data.bot.color, avatarEmoji: data.bot.avatarEmoji };
+          if (data.bot.provider && data.bot.modelId) {
+            conversation.agent.provider = data.bot.provider;
+            conversation.agent.modelId = data.bot.modelId;
+          }
+        } else {
+          delete conversation.bot;
+        }
+      }
+      renderBots();
+      renderHeader();
+      toast(data.group ? "已切到群聊" : "已退出群聊", data.group?.name || "");
+    } catch (error) {
+      toast("切换失败", error.message, "error");
+    }
+  }
+
+  function activeGroup() {
+    const conversation = activeConversation();
+    if (!conversation?.group) return null;
+    return state.groups.find((group) => group.id === conversation.group.id) || { ...conversation.group, botIds: [] };
+  }
+
+  /**
+   * The member strip above the composer is the group's `@` picker.
+   *
+   * Clicking a chip inserts `@name ` instead of sending, because the user
+   * still has something to say; the chip only removes the memory burden of
+   * spelling the name exactly.
+   */
+  function renderComposerMembers(group) {
+    const host = els.composerMembers;
+    if (!host) return;
+    const members = group.botIds
+      .map((id) => state.bots.find((bot) => bot.id === id))
+      .filter(Boolean);
+    if (members.length === 0) {
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
+    host.hidden = false;
+    host.replaceChildren();
+    const speaker = activeBot();
+    for (const member of members) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "member-chip";
+      if (member.id === speaker.id) chip.classList.add("speaking");
+      chip.title = member.id === speaker.id ? `当前发言人：${member.name}` : `让 ${member.name} 回答`;
+      chip.innerHTML = `${botAvatar(member, "sm")}<span>${escapeHtml(member.name)}</span>`;
+      chip.addEventListener("click", () => {
+        const current = els.input.value.replace(/^\s+/, "");
+        const prefix = `@${member.name} `;
+        els.input.value = prefix + current.replace(/^@[^\s，,:：]+[\s，,:：]*/, "");
+        els.input.focus();
+        els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+        resizeInput();
+      });
+      host.append(chip);
+    }
+  }
+
   function renderHeader() {
     const conversation = activeConversation();
     els.chatTitle.textContent = conversation?.title || "nova";
+    const name = activeBot().name;
+    const group = activeGroup();
+    if (group) {
+      const members = group.botIds
+        .map((id) => state.bots.find((bot) => bot.id === id)?.name)
+        .filter(Boolean);
+      if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = group.name;
+      els.input.placeholder = members.length > 0 ? `在群里发消息，@${members[0]} 指定回答` : "在群里发消息";
+      renderComposerMembers(group);
+    } else {
+      if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = name;
+      els.input.placeholder = `给 ${name} 发消息`;
+      if (els.composerMembers) {
+        els.composerMembers.hidden = true;
+        els.composerMembers.replaceChildren();
+      }
+    }
     if (conversation) {
       const value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
       if (els.modelSelect.value !== value && $$("option", els.modelSelect).some((option) => option.value === value)) {
         els.modelSelect.value = value;
       }
     }
+    renderBotSwitch();
     els.sendBtn.disabled = els.input.value.trim().length === 0;
   }
 
@@ -1114,6 +1399,8 @@
       state.health = data.health;
       state.models = data.models || [];
       state.conversations = data.conversations || [];
+      state.bots = data.bots || [];
+      state.groups = data.groups || [];
       state.memory = data.memory || { facts: [], items: [] };
       state.channels = data.channels || [];
       state.channelLinks = data.channelLinks || [];
@@ -1653,7 +1940,7 @@
   async function renderDrawer() {
     const name = state.drawer;
     if (!name) return;
-    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", notifications: "通知", recorder: "飞行记录", settings: "设置" };
+    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", notifications: "通知", recorder: "飞行记录", bots: "我的 Bot", settings: "设置" };
     els.drawerTitle.textContent = titles[name] || "nova";
     if (name === "search") return renderSearchDrawer();
     if (name === "memory") return renderMemoryDrawer();
@@ -1661,6 +1948,7 @@
     if (name === "routines") return renderRoutineDrawer();
     if (name === "goals") return renderGoalsDrawer();
     if (name === "channels") return renderChannelsDrawer();
+    if (name === "bots") return renderBotsDrawer();
     if (name === "skills") return renderSkillsDrawer();
     if (name === "workspace") {
       renderWorkspaceDrawer();
@@ -2243,6 +2531,409 @@
     return labels[status] || status;
   }
 
+  const BOT_COLORS = ["#111827", "#2563eb", "#7c3aed", "#0f766e", "#b45309", "#be123c"];
+
+  function botModelLabel(bot) {
+    if (!bot.provider || !bot.modelId) return "跟随对话模型";
+    const model = state.models.find((entry) => entry.provider === bot.provider && entry.id === bot.modelId);
+    return model?.name || `${bot.provider}/${bot.modelId}`;
+  }
+
+  function botCard(bot) {
+    const active = activeBot().id === bot.id;
+    return `<div class="bot-card${active ? " active" : ""}" data-bot="${escapeHtml(bot.id)}">
+      <div class="bot-card-top">
+        ${botAvatar(bot, "md")}
+        <div class="bot-card-main">
+          <div class="bot-card-title"><strong>${escapeHtml(bot.name)}</strong>${
+            bot.isDefault ? '<span class="tag">默认</span>' : ""
+          }${active ? '<span class="tag kind">当前</span>' : ""}</div>
+          <div class="bot-card-desc">${escapeHtml(bot.description || "还没有写简介")}</div>
+          <div class="bot-card-meta">${escapeHtml(botModelLabel(bot))}${bot.promptMode === "replace" ? " · 独立人设" : ""}</div>
+        </div>
+      </div>
+      <div class="bot-card-actions">
+        <button class="btn small" data-bot-start="${escapeHtml(bot.id)}">开始对话</button>
+        ${
+          bot.isDefault
+            ? ""
+            : `<button class="btn small" data-bot-edit="${escapeHtml(bot.id)}">编辑</button>
+               <button class="btn small danger" data-bot-delete="${escapeHtml(bot.id)}">删除</button>`
+        }
+      </div>
+    </div>`;
+  }
+
+  function botEditor(bot) {
+    const editing = Boolean(bot && !bot.isDefault);
+    const draft = bot || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" };
+    const color = /^#[0-9a-f]{6}$/i.test(draft.color || "") ? draft.color : BOT_COLORS[0];
+    return `<div class="bot-editor" id="botEditor">
+      <div class="section-title">${editing ? "编辑 Bot" : "新建 Bot"}</div>
+      <div class="field">
+        <label for="botName">名字</label>
+        <input id="botName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="例如：小北" />
+      </div>
+      <div class="field">
+        <label for="botDescription">一句话简介</label>
+        <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="写作搭档，负责把想法整理成文章" />
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="botEmoji">头像字符</label>
+          <input id="botEmoji" maxlength="4" value="${escapeHtml(draft.avatarEmoji || "")}" placeholder="可选，一个 emoji" />
+        </div>
+        <div class="field">
+          <label for="botColor">头像颜色</label>
+          <select id="botColor">
+            ${BOT_COLORS.map(
+              (value) => `<option value="${value}"${value === color ? " selected" : ""}>${value}</option>`,
+            ).join("")}
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="botModel">模型</label>
+        <select id="botModel">
+          <option value="">跟随对话模型</option>
+          ${state.models
+            .map((model) => {
+              const value = `${model.provider}|${model.id}`;
+              const selected = draft.provider && draft.modelId && value === `${draft.provider}|${draft.modelId}`;
+              return `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(model.name)}</option>`;
+            })
+            .join("")}
+        </select>
+      </div>
+      <div class="field">
+        <label for="botIdentity">Identity · 它是谁</label>
+        <textarea id="botIdentity" maxlength="20000" placeholder="你是一位严谨的技术编辑，擅长把复杂概念讲清楚。">${escapeHtml(draft.identity || "")}</textarea>
+      </div>
+      <div class="field">
+        <label for="botSoul">Soul · 性格与风格</label>
+        <textarea id="botSoul" maxlength="20000" placeholder="直接、克制。先给结论，再给理由，不堆砌形容词。">${escapeHtml(draft.soul || "")}</textarea>
+      </div>
+      <div class="field">
+        <label for="botAgents">Agents · 工作方式</label>
+        <textarea id="botAgents" maxlength="20000" placeholder="写代码前先读现有实现；改动后运行测试。">${escapeHtml(draft.agents || "")}</textarea>
+      </div>
+      <div class="field">
+        <label for="botTools">Tools · 工具偏好</label>
+        <textarea id="botTools" maxlength="20000" placeholder="优先使用工作区读写工具，不要臆造文件内容。">${escapeHtml(draft.tools || "")}</textarea>
+      </div>
+      <div class="field">
+        <label for="botPromptMode">平台规则</label>
+        <select id="botPromptMode">
+          <option value="append"${draft.promptMode !== "replace" ? " selected" : ""}>追加在 nova 内置规则之后（推荐）</option>
+          <option value="replace"${draft.promptMode === "replace" ? " selected" : ""}>替换 nova 的内置人设</option>
+        </select>
+      </div>
+      <div class="notice warn small">安全规则不随人设替换：Bot 仍然要在失败时如实说明，并在破坏性操作前询问。</div>
+      <div class="field-row">
+        <button class="btn primary" id="botSave">${editing ? "保存" : "创建 Bot"}</button>
+        <button class="btn" id="botCancel">取消</button>
+      </div>
+    </div>`;
+  }
+
+  function groupCard(group) {
+    const members = group.botIds
+      .map((id) => state.bots.find((bot) => bot.id === id))
+      .filter(Boolean);
+    const isActive = activeGroup()?.id === group.id;
+    return `<div class="bot-card group-card${isActive ? " active" : ""}" data-group="${escapeHtml(group.id)}">
+      <div class="bot-card-top">
+        <span class="group-glyph md" aria-hidden="true">${members.length}</span>
+        <div class="bot-card-main">
+          <div class="bot-card-title"><strong>${escapeHtml(group.name)}</strong>
+            <span class="tag">群聊</span>${isActive ? '<span class="tag kind">当前</span>' : ""}</div>
+          <div class="bot-card-desc">${escapeHtml(group.description || "还没有写简介")}</div>
+          <div class="bot-card-meta">${members.map((member) => escapeHtml(member.name)).join(" · ")}</div>
+        </div>
+      </div>
+      <div class="bot-card-actions">
+        <button class="btn small" data-group-start="${escapeHtml(group.id)}">开始对话</button>
+        <button class="btn small" data-group-edit="${escapeHtml(group.id)}">编辑</button>
+        <button class="btn small danger" data-group-delete="${escapeHtml(group.id)}">删除</button>
+      </div>
+    </div>`;
+  }
+
+  function groupEditor(group) {
+    const editing = Boolean(group);
+    const draft = group || { name: "", description: "", botIds: [], defaultBotId: "" };
+    const selected = new Set(draft.botIds || []);
+    return `<div class="bot-editor" id="groupEditor">
+      <div class="section-title">${editing ? "编辑群聊" : "新建群聊"}</div>
+      <div class="field">
+        <label for="groupName">群聊名字</label>
+        <input id="groupName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="例如：写作组" />
+      </div>
+      <div class="field">
+        <label for="groupDescription">一句话简介</label>
+        <input id="groupDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="一个起草，一个审稿" />
+      </div>
+      <div class="field">
+        <label>成员（按发言顺序）</label>
+        <div class="group-members">
+          ${
+            state.bots.length === 0
+              ? '<div class="empty-note">先创建一个 Bot，再建群聊。</div>'
+              : state.bots
+                  .map(
+                    (bot) => `<label class="group-member"><input type="checkbox" data-group-member="${escapeHtml(bot.id)}" ${
+                      selected.has(bot.id) ? "checked" : ""
+                    }/> ${botAvatar(bot, "sm")} <span>${escapeHtml(bot.name)}</span></label>`,
+                  )
+                  .join("")
+          }
+        </div>
+      </div>
+      <div class="field">
+        <label for="groupDefault">默认发言人</label>
+        <select id="groupDefault">
+          ${state.bots
+            .filter((bot) => selected.has(bot.id))
+            .map(
+              (bot) => `<option value="${escapeHtml(bot.id)}"${bot.id === draft.defaultBotId ? " selected" : ""}>${escapeHtml(bot.name)}</option>`,
+            )
+            .join("")}
+        </select>
+      </div>
+      <div class="note">在输入框里用 <code>@名字</code> 指定谁回答，例如 <code>@${escapeHtml((state.bots[0] || { name: "小北" }).name)} 帮我改开头</code>。不写 @ 时由默认发言人回答。</div>
+      <div class="field-row">
+        <button class="btn primary" id="groupSave">${editing ? "保存" : "创建群聊"}</button>
+        <button class="btn" id="groupCancel">取消</button>
+      </div>
+    </div>`;
+  }
+
+  function renderBotsDrawer() {
+    const bots = state.bots.length > 0 ? state.bots : [defaultBotView()];
+    const editing = bots.find((bot) => bot.id === state.botEditing) || null;
+    const creating = state.botEditing === "new";
+    const editingGroup = state.groups.find((group) => group.id === state.groupEditing) || null;
+    const creatingGroup = state.groupEditing === "new";
+    els.drawerBody.innerHTML = `
+      <div class="note">Bot 是你自己命名的助手。群聊把多个 Bot 放进同一个对话，用 <code>@名字</code> 指定谁回答；不写 @ 时由默认发言人回答。</div>
+      <div class="bot-drawer-head">
+        <span>${bots.filter((bot) => !bot.isDefault).length} 个 Bot${state.groups.length ? ` · ${state.groups.length} 个群聊` : ""}</span>
+        <span class="bot-drawer-actions">
+          <button class="btn small" id="groupNew">新建群聊</button>
+          <button class="btn primary small" id="botNew">新建 Bot</button>
+        </span>
+      </div>
+      ${state.groups.length > 0 ? `<div class="bot-cards group-cards">${state.groups.map(groupCard).join("")}</div>` : ""}
+      <div class="bot-cards">${bots.map(botCard).join("")}</div>
+      ${creating || editing ? botEditor(editing || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" }) : ""}
+      ${creatingGroup || editingGroup ? groupEditor(editingGroup) : ""}`;
+
+    $("#botNew", els.drawerBody)?.addEventListener("click", () => {
+      state.botEditing = "new";
+      state.groupEditing = null;
+      renderBotsDrawer();
+    });
+    $("#groupNew", els.drawerBody)?.addEventListener("click", () => {
+      state.groupEditing = "new";
+      state.botEditing = null;
+      renderBotsDrawer();
+    });
+    $("#botCancel", els.drawerBody)?.addEventListener("click", () => {
+      state.botEditing = null;
+      renderBotsDrawer();
+    });
+    $("#groupCancel", els.drawerBody)?.addEventListener("click", () => {
+      state.groupEditing = null;
+      renderBotsDrawer();
+    });
+    $$("[data-bot-edit]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        state.botEditing = button.getAttribute("data-bot-edit");
+        renderBotsDrawer();
+      });
+    });
+    $$("[data-bot-start]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void startBotConversation(button.getAttribute("data-bot-start")));
+    });
+    $$("[data-bot-delete]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-bot-delete");
+        const bot = state.bots.find((item) => item.id === id);
+        if (!bot) return;
+        if (!window.confirm(`删除「${bot.name}」？绑定到它的对话会回到默认助手。`)) return;
+        try {
+          await api(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+          state.bots = state.bots.filter((item) => item.id !== id);
+          state.conversations.forEach((conversation) => {
+            if (conversation.bot?.id === id) delete conversation.bot;
+          });
+          state.botEditing = null;
+          renderBotsDrawer();
+          renderBots();
+          toast("已删除", bot.name);
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
+    $("#botSave", els.drawerBody)?.addEventListener("click", () => void saveBot(editing));
+    $("#groupSave", els.drawerBody)?.addEventListener("click", () => void saveGroup(editingGroup));
+    $$("[data-group-member]", els.drawerBody).forEach((input) => {
+      input.addEventListener("change", () => {
+        const members = $$("[data-group-member]:checked", els.drawerBody).map((box) => box.getAttribute("data-group-member"));
+        const select = $("#groupDefault", els.drawerBody);
+        if (!select) return;
+        const previous = select.value;
+        select.innerHTML = state.bots
+          .filter((bot) => members.includes(bot.id))
+          .map((bot) => `<option value="${escapeHtml(bot.id)}">${escapeHtml(bot.name)}</option>`)
+          .join("");
+        if (members.includes(previous)) select.value = previous;
+      });
+    });
+    $$("[data-group-start]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void startGroupConversation(button.getAttribute("data-group-start")));
+    });
+    $$("[data-group-edit]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        state.groupEditing = button.getAttribute("data-group-edit");
+        state.botEditing = null;
+        renderBotsDrawer();
+      });
+    });
+    $$("[data-group-delete]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-group-delete");
+        const group = state.groups.find((item) => item.id === id);
+        if (!group) return;
+        if (!window.confirm(`删除群聊「${group.name}」？使用它的对话会回到单个 Bot。`)) return;
+        try {
+          await api(`/api/groups/${encodeURIComponent(id)}`, { method: "DELETE" });
+          state.groups = state.groups.filter((item) => item.id !== id);
+          state.conversations.forEach((conversation) => {
+            if (conversation.group?.id === id) delete conversation.group;
+          });
+          state.groupEditing = null;
+          renderBotsDrawer();
+          renderBots();
+          toast("群聊已删除", group.name);
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  async function saveBot(existing) {
+    const name = $("#botName", els.drawerBody).value.trim();
+    if (!name) {
+      toast("缺少名字", "Bot 需要一个名字", "error");
+      return;
+    }
+    const [provider, modelId] = ($("#botModel", els.drawerBody).value || "").split("|");
+    const body = {
+      name,
+      description: $("#botDescription", els.drawerBody).value.trim(),
+      identity: $("#botIdentity", els.drawerBody).value.trim(),
+      soul: $("#botSoul", els.drawerBody).value.trim(),
+      agents: $("#botAgents", els.drawerBody).value.trim(),
+      tools: $("#botTools", els.drawerBody).value.trim(),
+      promptMode: $("#botPromptMode", els.drawerBody).value,
+      avatarEmoji: $("#botEmoji", els.drawerBody).value.trim(),
+      color: $("#botColor", els.drawerBody).value,
+      ...(provider && modelId ? { provider, modelId } : {}),
+    };
+    try {
+      const data = existing
+        ? await api(`/api/bots/${encodeURIComponent(existing.id)}`, { method: "PUT", body: JSON.stringify(body) })
+        : await api("/api/bots", { method: "POST", body: JSON.stringify(body) });
+      const saved = data.bot;
+      const index = state.bots.findIndex((bot) => bot.id === saved.id);
+      if (index >= 0) state.bots[index] = saved;
+      else state.bots.push(saved);
+      state.botEditing = null;
+      renderBotsDrawer();
+      renderBots();
+      toast(existing ? "Bot 已更新" : "Bot 已创建", saved.name);
+    } catch (error) {
+      toast("保存失败", error.message, "error");
+    }
+  }
+
+  async function startBotConversation(botId) {
+    const bot = state.bots.find((item) => item.id === botId);
+    try {
+      const created = await api("/api/conversations", {
+        method: "POST",
+        body: JSON.stringify({ title: bot ? `与 ${bot.name} 的对话` : "" }),
+      });
+      state.conversations.push(created.conversation);
+      if (bot && bot.id !== "default") {
+        await api(`/api/conversations/${encodeURIComponent(created.conversation.id)}/bot`, {
+          method: "PUT",
+          body: JSON.stringify({ botId: bot.id }),
+        });
+      }
+      closeDrawer();
+      await loadConversation(created.conversation.id);
+    } catch (error) {
+      toast("新建对话失败", error.message, "error");
+    }
+  }
+
+  async function saveGroup(existing) {
+    const name = $("#groupName", els.drawerBody).value.trim();
+    const botIds = $$("[data-group-member]:checked", els.drawerBody).map((input) => input.getAttribute("data-group-member"));
+    if (!name) {
+      toast("缺少名字", "群聊需要一个名字", "error");
+      return;
+    }
+    if (botIds.length < 2) {
+      toast("至少两个成员", "群聊需要至少两个 Bot；一对一请直接选 Bot", "error");
+      return;
+    }
+    const body = {
+      name,
+      description: $("#groupDescription", els.drawerBody).value.trim(),
+      botIds,
+      defaultBotId: $("#groupDefault", els.drawerBody).value || botIds[0],
+    };
+    try {
+      const data = existing
+        ? await api(`/api/groups/${encodeURIComponent(existing.id)}`, { method: "PUT", body: JSON.stringify(body) })
+        : await api("/api/groups", { method: "POST", body: JSON.stringify(body) });
+      const saved = data.group;
+      const index = state.groups.findIndex((group) => group.id === saved.id);
+      if (index >= 0) state.groups[index] = saved;
+      else state.groups.push(saved);
+      state.groupEditing = null;
+      renderBotsDrawer();
+      renderBots();
+      toast(existing ? "群聊已更新" : "群聊已创建", saved.name);
+    } catch (error) {
+      toast("保存失败", error.message, "error");
+    }
+  }
+
+  async function startGroupConversation(groupId) {
+    const group = state.groups.find((item) => item.id === groupId);
+    try {
+      const created = await api("/api/conversations", {
+        method: "POST",
+        body: JSON.stringify({ title: group ? `${group.name} 群聊` : "" }),
+      });
+      state.conversations.push(created.conversation);
+      await api(`/api/conversations/${encodeURIComponent(created.conversation.id)}/group`, {
+        method: "PUT",
+        body: JSON.stringify({ groupId }),
+      });
+      closeDrawer();
+      await loadConversation(created.conversation.id);
+    } catch (error) {
+      toast("新建群聊失败", error.message, "error");
+    }
+  }
+
   function sandboxSummary(sandbox) {
     const mode = sandbox?.mode || "none";
     const labels = {
@@ -2286,35 +2977,93 @@
     return `<div class="field"><label for="${id}">${escapeHtml(field.label)}</label><input id="${id}" type="${field.type === "number" ? "number" : "text"}" value="${escapeHtml(String(value ?? ""))}" placeholder="${escapeHtml(field.placeholder || "")}"/></div>`;
   }
 
+  /**
+   * A channel row stays collapsed until it is picked, because seven fully
+   * expanded credential forms is a wall, not a settings screen. The summary
+   * still shows the state that matters: whether nova is reachable there.
+   */
+  function channelRow(channel, isOpen) {
+    const identity = channel.enabled ? channelStatusLabel(channel.status) : "未连接";
+    return `<div class="channel-card${isOpen ? " open" : ""}" data-channel="${escapeHtml(channel.id)}">
+      <button class="channel-row" type="button" data-channel-open="${escapeHtml(channel.id)}" aria-expanded="${isOpen}">
+        <span class="channel-avatar" style="--channel-color:${CHANNEL_ACCENTS[channel.id] || "#6b7280"}">${escapeHtml(
+          channel.label.slice(0, 1),
+        )}</span>
+        <span class="channel-row-main">
+          <span class="channel-row-title">${escapeHtml(channel.label)}</span>
+          <span class="channel-row-sub">${escapeHtml(channel.description)}</span>
+        </span>
+        <span class="channel-status ${escapeHtml(channel.status)}">${escapeHtml(identity)}</span>
+        <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
+      </button>
+      ${isOpen ? channelForm(channel) : ""}
+    </div>`;
+  }
+
+  function channelForm(channel) {
+    return `<div class="channel-body">
+      ${channel.docsUrl ? `<a class="channel-docs" href="${escapeHtml(channel.docsUrl)}" target="_blank" rel="noreferrer">去哪里拿凭据 ↗</a>` : ""}
+      ${channel.riskNotice ? `<div class="notice warn small">${escapeHtml(channel.riskNotice)}</div>` : ""}
+      ${channel.error ? `<div class="notice warn small">${escapeHtml(channel.error)}</div>` : ""}
+      ${channel.qrDataUrl ? `<img class="channel-qr" src="${channel.qrDataUrl}" alt="QR code"/>` : ""}
+      <div class="channel-form">
+        ${channel.fields
+          .filter((field) => field.key !== "enabled")
+          .map((field) => channelFieldInput(channel.id, field, channel.config[field.key]))
+          .join("")}
+      </div>
+      ${channelAgentPicker(channel)}
+      <div class="channel-probe" data-channel-probe-result></div>
+      <div class="field-row">
+        <button class="btn primary" data-channel-probe>连接</button>
+        <button class="btn" data-channel-save>仅保存</button>
+        <button class="btn" data-channel-toggle>${channel.enabled ? "停止" : "启动"}</button>
+        ${channel.supportsQr ? '<button class="btn" data-channel-qr>二维码</button>' : ""}
+      </div>
+      <div class="section-title">测试发送</div>
+      <div class="field-row"><input data-channel-test-id placeholder="chat id"/><button class="btn" data-channel-test>发送测试</button></div>
+    </div>`;
+  }
+
+  /**
+   * Which assistant answers on this channel.
+   *
+   * A channel keeps its own conversation, so picking a group here is how a
+   * user reaches the whole roster from Telegram without opening the web UI.
+   * The empty option is the default assistant.
+   */
+  function channelAgentPicker(channel) {
+    const current = typeof channel.config.agentId === "string" ? channel.config.agentId : "";
+    const options = ['<option value="">默认助手（nova）</option>'];
+    for (const group of state.groups) {
+      options.push(
+        `<option value="group:${escapeHtml(group.id)}"${current === `group:${group.id}` ? " selected" : ""}>群聊 · ${escapeHtml(group.name)}</option>`,
+      );
+    }
+    for (const bot of state.bots) {
+      if (bot.isDefault) continue;
+      options.push(
+        `<option value="bot:${escapeHtml(bot.id)}"${current === `bot:${bot.id}` ? " selected" : ""}>Bot · ${escapeHtml(bot.name)}</option>`,
+      );
+    }
+    return `<div class="field">
+      <label for="channel-${escapeHtml(channel.id)}-agentId">由谁回答</label>
+      <select id="channel-${escapeHtml(channel.id)}-agentId" data-channel-agent>${options.join("")}</select>
+    </div>`;
+  }
+
   function renderChannelsDrawer() {
     const channels = state.channels || [];
+    const connected = channels.filter((channel) => channel.status === "connected").length;
+    const open = state.channelOpen && channels.some((channel) => channel.id === state.channelOpen) ? state.channelOpen : null;
     els.drawerBody.innerHTML = `
-      <div class="note">单用户模式：每个渠道绑定一个专用对话。首次发消息的账号会成为该渠道的 owner。所有渠道都支持文本，富媒体会以链接或占位符回复。</div>
+      <div class="note">把 nova 接到你已经在用的聊天软件：填入凭据后先点「连接」验证，验证通过才会保存并开始接收消息。每个渠道绑定一个专用对话；首次发消息的账号会成为该渠道的 owner。</div>
+      <div class="channel-summary">
+        <span class="channel-summary-count">${connected} / ${channels.length}</span>
+        <span>个渠道已连接</span>
+      </div>
       ${sandboxRow(state.sandbox)}
-      <div class="channel-list">${channels
-        .map(
-          (channel) => `<div class="channel-card" data-channel="${escapeHtml(channel.id)}">
-            <div class="channel-head">
-              <div><strong>${escapeHtml(channel.label)}</strong><div class="channel-desc">${escapeHtml(channel.description)}</div></div>
-              <span class="channel-status ${escapeHtml(channel.status)}">${escapeHtml(channelStatusLabel(channel.status))}</span>
-            </div>
-            ${channel.riskNotice ? `<div class="notice warn small">${escapeHtml(channel.riskNotice)}</div>` : ""}
-            ${channel.error ? `<div class="notice warn small">${escapeHtml(channel.error)}</div>` : ""}
-            ${channel.qrDataUrl ? `<img class="channel-qr" src="${channel.qrDataUrl}" alt="QR code"/>` : ""}
-            <div class="channel-form">
-              <label class="switch-row"><input type="checkbox" data-channel-enabled ${channel.enabled ? "checked" : ""}/><span>启用</span></label>
-              ${channel.fields.map((field) => channelFieldInput(channel.id, field, channel.config[field.key])).join("")}
-            </div>
-            <div class="field-row">
-              <button class="btn primary" data-channel-save>保存</button>
-              <button class="btn" data-channel-toggle>${channel.enabled ? "停止" : "启动"}</button>
-              ${channel.supportsQr ? '<button class="btn" data-channel-qr>二维码</button>' : ""}
-            </div>
-            <div class="section-title">测试发送</div>
-            <div class="field-row"><input data-channel-test-id placeholder="chat id"/><button class="btn" data-channel-test>发送测试</button></div>
-          </div>`,
-        )
-        .join("")}</div>`;
+      <div class="channel-list">${channels.map((channel) => channelRow(channel, open === channel.id)).join("")}</div>`;
     const cardOf = (event) => event.target.closest("[data-channel]");
     const readForm = (card) => {
       const id = card.getAttribute("data-channel");
@@ -2328,8 +3077,17 @@
           if (input.value.trim().length > 0) config[field.key] = input.value.trim();
         } else config[field.key] = input.value.trim();
       }
+      const agent = $("[data-channel-agent]", card);
+      if (agent) config.agentId = agent.value;
       return config;
     };
+    $$("[data-channel-open]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        const id = button.getAttribute("data-channel-open");
+        state.channelOpen = state.channelOpen === id ? null : id;
+        renderChannelsDrawer();
+      });
+    });
     $$("[data-channel-save]", els.drawerBody).forEach((button) => {
       button.addEventListener("click", async () => {
         const card = cardOf({ target: button });
@@ -2344,6 +3102,58 @@
           toast("渠道已更新", data.channel.label);
         } catch (error) {
           toast("保存失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-channel-probe]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const card = cardOf({ target: button });
+        const id = card.getAttribute("data-channel");
+        const result = $("[data-channel-probe-result]", card);
+        const label = channels.find((channel) => channel.id === id)?.label || id;
+        button.disabled = true;
+        if (result) {
+          result.className = "channel-probe pending";
+          result.textContent = "正在验证凭据…";
+        }
+        try {
+          const data = await api(`/api/channels/${encodeURIComponent(id)}/probe`, {
+            method: "POST",
+            body: JSON.stringify(readForm(card)),
+          });
+          const probe = data.probe || {};
+          if (!probe.ok) {
+            if (result) {
+              result.className = "channel-probe error";
+              result.textContent = probe.error || "验证失败";
+            }
+            toast(`${label} 未通过`, probe.error || "验证失败", "error");
+            return;
+          }
+          if (result) {
+            result.className = "channel-probe ok";
+            result.textContent = probe.identity ? `已验证：${probe.identity}` : "凭据已验证";
+          }
+          const form = readForm(card);
+          form.enabled = true;
+          const saved = await api(`/api/channels/${encodeURIComponent(id)}`, {
+            method: "PUT",
+            body: JSON.stringify(form),
+          });
+          state.channels = state.channels.map((channel) => (channel.id === saved.channel.id ? saved.channel : channel));
+          renderChannelsDrawer();
+          renderCounts();
+          const fresh = state.channels.find((channel) => channel.id === id);
+          if (fresh?.status === "error") toast(`${label} 已保存`, fresh.error || "启动失败，查看上方错误", "error");
+          else toast(`${label} 已连接`, probe.identity || "已开始接收消息");
+        } catch (error) {
+          if (result) {
+            result.className = "channel-probe error";
+            result.textContent = error.message;
+          }
+          toast("连接失败", error.message, "error");
+        } finally {
+          button.disabled = false;
         }
       });
     });
@@ -3600,6 +4410,18 @@
   $("#sidebarClose").addEventListener("click", closeSidebar);
   $("#sidebarScrim").addEventListener("click", closeSidebar);
   $("#settingsBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  els.botManage?.addEventListener("click", (event) => {
+    state.botEditing = null;
+    openDrawer("bots", event.currentTarget);
+  });
+  els.botSwitchBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (state.botMenuOpen) closeBotMenu();
+    else openBotMenu();
+  });
+  document.addEventListener("click", (event) => {
+    if (state.botMenuOpen && !event.target.closest?.("#botSwitch")) closeBotMenu();
+  });
   els.archivedToggle.addEventListener("click", () => {
     state.archivedOpen = state.archivedOpen !== true;
     renderArchived();
@@ -3656,12 +4478,15 @@
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       if (!els.drawer.hidden) closeDrawer();
+      else if (state.botMenuOpen) closeBotMenu();
       else closeSidebar();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
-      openDrawer("search", $(`[data-drawer="search"]`));
+      const trigger = $('[data-drawer="search"]');
+      if (els.drawer.hidden) openDrawer("search", trigger);
+      else closeDrawer();
     }
   });
   window.addEventListener("beforeunload", () => {

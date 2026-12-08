@@ -195,6 +195,33 @@ try {
 
       await call("/api/admin/model", "PUT", { provider: "openai", model: "test-model", apiKey: "test-key" });
 
+      const sable = (await call("/api/bots", "POST", {
+        name: "Sable",
+        description: "技术编辑，把草稿整理成能直接发的文章",
+        identity: "You are Sable, a precise technical editor for Chinese and English drafts.",
+        soul: "Direct and calm. Lead with the conclusion, then the reason.",
+        agents: "Read the draft first. Keep the author's voice. Never invent facts.",
+        tools: "Use workspace tools to read the draft; do not guess file contents.",
+        promptMode: "append",
+        avatarEmoji: "✎",
+        color: "#7c3aed",
+      })).body.bot;
+      const atlas = (await call("/api/bots", "POST", {
+        name: "Atlas",
+        description: "运维搭档，盯部署、日志和服务器状态",
+        identity: "You are Atlas, an operations assistant.",
+        soul: "Terse, evidence-first.",
+        agents: "Check the sandbox before claiming a command ran.",
+        color: "#0f766e",
+      })).body.bot;
+
+      const desk = (await call("/api/groups", "POST", {
+        name: "Desk",
+        description: "写作与运维两个搭档，@名字 指定谁回答",
+        botIds: [sable?.id, atlas?.id].filter(Boolean),
+        defaultBotId: sable?.id,
+      })).body.group;
+
       const remember = async (item) => (await call("/api/memory", "POST", item)).body.item;
 
       await remember({
@@ -271,7 +298,12 @@ try {
         text: "# Ideas\\n\\n- A weekly digest routine.\\n- A skill for release notes.\\n",
       });
 
-      return { active: active.id, done: done.id };
+      return {
+        active: active.id,
+        done: done.id,
+        bots: [sable?.id, atlas?.id].filter(Boolean),
+        group: desk?.id,
+      };
     })()`,
   );
   if (!seeded?.active) throw new Error("seeding failed");
@@ -315,6 +347,102 @@ try {
   // actor ids back to names, so seed one teammate before capturing it.
   await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
   await sleep(400);
+  // The Bot drawer is the product's identity surface: bind the open
+  // conversation to Sable first so the rail and the topbar show a real
+  // specialist rather than the default assistant.
+  await evaluate(
+    cdp,
+    `(async () => {
+      const csrf = await fetch("/api/auth/me").then((response) => response.json()).then((body) => body.csrf);
+      const boot = await fetch("/api/bootstrap").then((response) => response.json());
+      const conversation = boot.conversations.find((entry) => !entry.archived);
+      const sable = boot.bots.find((bot) => bot.name === "Sable");
+      if (!conversation || !sable) return false;
+      await fetch("/api/conversations/" + encodeURIComponent(conversation.id) + "/bot", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({ botId: sable.id }),
+      });
+      return true;
+    })()`,
+  );
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor(() => evaluate(cdp, "document.querySelectorAll('#botList .bot-row').length >= 3"), "the bot rail");
+  await waitFor(
+    async () => {
+      await evaluate(cdp, `document.querySelector('#botManage')?.click()`);
+      return evaluate(cdp, "document.querySelectorAll('#drawerBody .bot-card').length >= 3");
+    },
+    "the bot drawer",
+  );
+  await sleep(500);
+  await shot(cdp, "bots");
+  await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
+  await sleep(500);
+
+  // Group chat: bind the open chat to the seeded group so the capture shows
+  // the group row in the rail, the switcher on the group, the member strip
+  // above the composer, and a mention being drafted.
+  await evaluate(
+    cdp,
+    `(async () => {
+      const csrf = await fetch("/api/auth/me").then((response) => response.json()).then((body) => body.csrf);
+      const boot = await fetch("/api/bootstrap").then((response) => response.json());
+      const conversation = boot.conversations.find((entry) => !entry.archived);
+      const group = boot.groups?.find((entry) => entry.name === "Desk") ?? boot.groups?.[0];
+      if (!conversation || !group) return false;
+      await fetch("/api/conversations/" + encodeURIComponent(conversation.id) + "/group", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({ groupId: group.id }),
+      });
+      return true;
+    })()`,
+  );
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor(
+    () => evaluate(cdp, "document.querySelectorAll('#composerMembers .member-chip').length === 2"),
+    "the group member strip",
+  );
+  await evaluate(
+    cdp,
+    `(() => {
+      const input = document.querySelector('#input');
+      input.value = "@Atlas 把今天的部署日志整理成三点";
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+      input.focus();
+      return true;
+    })()`,
+  );
+  await sleep(600);
+  await shot(cdp, "group");
+
+  await waitFor(
+    async () => {
+      await evaluate(cdp, `document.querySelector('[data-drawer="channels"]')?.click()`);
+      return evaluate(cdp, "document.querySelectorAll('#drawerBody [data-channel-open]').length === 7");
+    },
+    "the channel drawer",
+  );
+  // Open one channel so the capture shows both the collapsed rail and what a
+  // real credential form looks like once it is picked.
+  await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('[data-channel-open="telegram"]')?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("[data-channel-probe]")) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`,
+  );
+  await sleep(500);
+  await shot(cdp, "channels");
+  await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
+  await sleep(500);
   const teammate = await evaluate(
     cdp,
     `fetch("/api/auth/register", {

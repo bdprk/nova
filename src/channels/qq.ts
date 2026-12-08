@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { downloadFile, guessMimeType, MAX_ATTACHMENT_BYTES, safeFileName } from "./attachments.ts";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import { probeFailure, probeRequest, runProbe } from "./probe.ts";
 import { configBoolean, errorMessage, requiredString } from "./util.ts";
 
 type QQAdapterState = {
@@ -447,5 +448,18 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
     status(): { status: ChannelRuntimeStatus; error?: string } {
       return { ...state };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const response = await probeRequest("https://bots.qq.com/app/getAppAccessToken", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ appId, clientSecret }),
+        });
+        if (!response.ok) return probeFailure(response);
+        const body = response.body as { access_token?: string };
+        if (!body.access_token) return probeFailure(response);
+        return { ok: true, identity: appId };
+      }),
   };
 }

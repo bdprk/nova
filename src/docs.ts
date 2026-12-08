@@ -157,6 +157,91 @@ export type ChannelLinksState = {
   items: ChannelLinkItem[];
 };
 
+/**
+ * A named assistant the user can bind a conversation to.
+ *
+ * nova ships with one default assistant, but the same account can keep several
+ * specialists ("Researcher", "Editor", "Ops") that differ in name, standing
+ * instructions, and optionally the model they run on. A conversation binds at
+ * most one bot; unbinding falls back to the account-level persona.
+ */
+export type BotItem = {
+  id: string;
+  name: string;
+  /** Short description shown in the picker. */
+  description: string;
+  /**
+   * Four prompt sections that answer, in order: who the bot is, how it behaves,
+   * how it works, and which tools it should prefer. Empty sections are omitted
+   * from the prompt.
+   */
+  identity: string;
+  soul: string;
+  agents: string;
+  tools: string;
+  /** `append` keeps nova's built-in rules; `replace` drops them for this bot. */
+  promptMode: "append" | "replace";
+  /** Avatar: an emoji, or a colour used to render the initial. */
+  avatarEmoji?: string;
+  /** Optional per-bot model override; empty means "use the conversation's". */
+  provider?: string;
+  modelId?: string;
+  /** Accent used for the avatar chip, a CSS colour. */
+  color: string;
+  /** The account's implicit default assistant cannot be deleted. */
+  isDefault?: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type BotsState = {
+  items: BotItem[];
+};
+
+/** A conversation's binding to a bot, keyed by conversation id. */
+export type BotBindingItem = {
+  conversationId: string;
+  botId: string;
+  updatedAt: number;
+};
+
+export type BotBindingsState = {
+  items: BotBindingItem[];
+};
+
+/**
+ * A group chat is several bots sharing one conversation.
+ *
+ * The conversation still has exactly one active speaker at a time (the bot
+ * binding), because every prompt, approval and reply belongs to one identity.
+ * A group adds the roster and the default speaker; an `@name` in the message
+ * selects a different member for that turn.
+ */
+export type BotGroupItem = {
+  id: string;
+  name: string;
+  description: string;
+  botIds: string[];
+  defaultBotId: string;
+  isDefault?: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type BotGroupsState = {
+  items: BotGroupItem[];
+};
+
+export type BotGroupBindingItem = {
+  conversationId: string;
+  groupId: string;
+  updatedAt: number;
+};
+
+export type BotGroupBindingsState = {
+  items: BotGroupBindingItem[];
+};
+
 /** Durable routines: prompts the agent runs on a schedule, posting into a conversation. */
 export const RoutinesDoc = defineDoc<RoutinesState>({
   kind: "nova.routines",
@@ -178,6 +263,42 @@ export const ApprovalsDoc = defineDoc<ApprovalsState>({
 /** One durable nova conversation per IM channel for single-user mode. */
 export const ChannelLinksDoc = defineDoc<ChannelLinksState>({
   kind: "nova.channel-links",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+/** Named assistants this account can talk to. */
+export const BotsDoc = defineDoc<BotsState>({
+  kind: "nova.bots",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+/** Which bot each conversation is bound to. */
+export const BotBindingsDoc = defineDoc<BotBindingsState>({
+  kind: "nova.bot-bindings",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+/** Multi-bot groups this account can open a conversation in. */
+export const BotGroupsDoc = defineDoc<BotGroupsState>({
+  kind: "nova.bot-groups",
+  version: 1,
+  scope: "session",
+  initial: () => ({ items: [] }),
+  checkpointWhen: () => false,
+});
+
+/** Which group each conversation belongs to. */
+export const BotGroupBindingsDoc = defineDoc<BotGroupBindingsState>({
+  kind: "nova.bot-group-bindings",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),

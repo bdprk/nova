@@ -7,6 +7,7 @@ import type {
   ChannelHostBridge,
   ChannelId,
   ChannelManagerOptions,
+  ChannelProbeResult,
   ChannelStatusView,
   ChannelTarget,
   InboundMessage,
@@ -344,6 +345,38 @@ export class ChannelManager {
     for (const part of chunkText(text, CHUNK_LIMITS[id])) await adapter.sendText(target, part);
   }
 
+  /**
+   * Checks credentials without starting the long-lived connection.
+   *
+   * This is what backs the "连接" button: the user pastes a token, we make one
+   * authenticated call, and only then do we enable polling. A probe must never
+   * throw, and it must not be able to leave a half-started adapter behind.
+   */
+  async probeChannel(
+    id: ChannelId,
+    override?: Record<string, unknown>,
+  ): Promise<ChannelProbeResult> {
+    this.requireDefinition(id);
+    await this.load();
+    const saved = this.channelConfig(id);
+    const merged: Record<string, unknown> = { ...saved };
+    for (const [key, value] of Object.entries(override ?? {})) {
+      // A masked password means "keep the stored one", same as updateChannel.
+      if (value === undefined || value === "***") continue;
+      merged[key] = value;
+    }
+    let adapter: ChannelAdapter;
+    try {
+      adapter = await this.createAdapterWith(id, merged);
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+    if (!adapter.probe) {
+      return { ok: false, error: `${this.requireDefinition(id).label} does not support a credential check` };
+    }
+    return adapter.probe();
+  }
+
   getDefinitions(): ChannelDefinition[] {
     return DEFINITIONS.map((definition) => ({
       ...definition,
@@ -446,6 +479,7 @@ export class ChannelManager {
     const definition = this.requireDefinition(id);
     const config = this.channelConfig(id);
     const enabled = configBoolean(config, "enabled", false);
+    const agentId = typeof config.agentId === "string" && config.agentId.trim() ? config.agentId.trim() : undefined;
     const adapter = this.adapters.get(id);
     const runtimeError = this.runtimeErrors.get(id);
     const adapterStatus = adapter?.status();
@@ -461,6 +495,7 @@ export class ChannelManager {
       id,
       label: definition.label,
       description: definition.description,
+      ...(definition.docsUrl ? { docsUrl: definition.docsUrl } : {}),
       status,
       enabled,
       ...(error ? { error } : {}),
@@ -469,6 +504,7 @@ export class ChannelManager {
       config: this.maskConfig(config, definition),
       supportsQr: definition.supportsQr,
       ...(definition.riskNotice ? { riskNotice: definition.riskNotice } : {}),
+      ...(agentId ? { agentId } : {}),
     };
   }
 
@@ -511,7 +547,11 @@ export class ChannelManager {
   }
 
   private async createAdapter(id: ChannelId): Promise<ChannelAdapter> {
-    const config = this.channelConfig(id);
+    return this.createAdapterWith(id, this.channelConfig(id));
+  }
+
+  /** Builds an adapter from an explicit config, used by probe before a save. */
+  private async createAdapterWith(id: ChannelId, config: Record<string, unknown>): Promise<ChannelAdapter> {
     switch (id) {
       case "telegram": {
         const { createTelegramAdapter } = await import("./telegram.ts");
@@ -608,6 +648,16 @@ export class ChannelManager {
         return;
       }
       const conversationId = await this.ensureConversation(id);
+      // A channel may be pointed at one bot or one group. Resolving on every
+      // inbound message (rather than caching) means a deleted bot falls back
+      // to the default assistant instead of breaking the channel.
+      const requested = typeof this.channelConfig(id).agentId === "string" ? String(this.channelConfig(id).agentId).trim() : "";
+      if (requested && this.host.resolveAgent) {
+        const agent = await this.host.resolveAgent(requested).catch(() => undefined);
+        if (agent && this.host.bindAgent) {
+          await this.host.bindAgent(conversationId, agent).catch(() => undefined);
+        }
+      }
       await adapter.setTyping?.(target, true).catch(() => undefined);
       const saved = await this.saveInbound(id, message);
       const prompt = `${message.text.trim()}${describeAttachments(saved)}`.trim();

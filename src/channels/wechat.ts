@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import QRCode from "qrcode";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import { runProbe } from "./probe.ts";
 import { configString, errorMessage } from "./util.ts";
 
 const DEFAULT_BASE_URL = "https://ilinkai.weixin.qq.com";
@@ -433,5 +434,13 @@ export function createWeChatAdapter(config: Record<string, unknown>, dataDir: st
       if (!qrDataUrl) return undefined;
       return { dataUrl: qrDataUrl, ...(qrExpiresAt ? { expiresAt: qrExpiresAt } : {}) };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        await loadAuth();
+        if (!botToken) return { ok: false, error: "Bot token is missing; finish QR onboarding first" };
+        if (!ilinkBotId) return { ok: false, error: "iLink Bot ID is missing; finish QR onboarding first" };
+        return { ok: true, identity: ilinkBotId };
+      }),
   };
 }

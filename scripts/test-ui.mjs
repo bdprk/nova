@@ -200,13 +200,31 @@ try {
 
   const openedSearch = await evaluate(
     cdp,
-    `(() => {
+    `(async () => {
+      // A close transition keeps #drawer visible for a frame or two; opening
+      // the next drawer during that window is dropped by design. Wait for the
+      // drawer to actually finish closing first.
+      await new Promise((resolve) => setTimeout(resolve, 900));
       document.querySelector('[data-drawer="search"]').click();
-      return Boolean(document.querySelector("#searchQuery"));
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#searchQuery")) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
     })()`,
   );
   check("the search drawer opens", openedSearch, true);
-  await evaluate(cdp, "document.querySelector('#drawerClose')?.click()");
+  await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('#drawerClose')?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#drawer").hidden) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`,
+  );
 
   const openedWorkspace = await evaluate(
     cdp,
@@ -281,11 +299,158 @@ try {
   );
   check("a file can be deleted in the drawer", deleted, 0);
 
-  const admin = await evaluate(
+  const botSwitched = await evaluate(
+    cdp,
+    `(async () => {
+      // The CSRF cookie is HttpOnly by design, so ask the session endpoint for
+      // a token instead of reading document.cookie.
+      const csrf = await fetch("/api/auth/me")
+        .then((response) => response.json())
+        .then((body) => body.csrf || "");
+      const created = await fetch("/api/bots", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({
+          name: "Sable",
+          description: "A test editor",
+          identity: "You are Sable.",
+          color: "#7c3aed",
+        }),
+      }).then((response) => response.json());
+      const id = created.bot?.id;
+      if (!id) return { created: false };
+      const second = await fetch("/api/bots", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({ name: "Atlas", description: "An ops bot", color: "#0f766e" }),
+      }).then((response) => response.json());
+      const group = await fetch("/api/groups", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({ name: "Desk", botIds: [id, second.bot?.id], defaultBotId: id }),
+      }).then((response) => response.json());
+      const boot = await fetch("/api/bootstrap").then((response) => response.json());
+      const conversation = boot.conversations.find((entry) => !entry.archived);
+      const bound = await fetch("/api/conversations/" + encodeURIComponent(conversation.id) + "/group", {
+        method: "PUT",
+        headers: { "content-type": "application/json", "x-nova-csrf": csrf },
+        credentials: "same-origin",
+        body: JSON.stringify({ groupId: group.group?.id }),
+      }).then((response) => response.json());
+      return { created: true, name: bound.bot?.name || "", group: bound.group?.name || "" };
+    })()`,
+  );
+  check("a bot can be created and bound", botSwitched.created && botSwitched.name, "Sable");
+  check("a group binds every member", botSwitched.group, "Desk");
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor(
+    () => evaluate(cdp, "document.querySelector('#botSwitchLabel')?.textContent === 'Desk'"),
+    "the reloaded bot state",
+  );
+  const rail = await evaluate(
+    cdp,
+    `(() => ({
+      rows: document.querySelectorAll("#botList .bot-row").length,
+      label: document.querySelector("#botSwitchLabel")?.textContent || "",
+      menuRows: document.querySelectorAll("#botSwitchList .bot-switch-row").length,
+    }))()`,
+  );
+  check("the bot rail lists the group and its bots", rail.rows, 4);
+  check("the topbar shows the group", rail.label, "Desk");
+  check("the switcher lists the group, the default and both bots", rail.menuRows, 4);
+  const groupUi = await evaluate(
+    cdp,
+    `(() => ({
+      groupRow: document.querySelectorAll("#botList .group-row").length,
+      chips: document.querySelectorAll("#composerMembers .member-chip").length,
+      speaking: document.querySelectorAll("#composerMembers .member-chip.speaking").length,
+    }))()`,
+  );
+  check("the rail shows the group", groupUi.groupRow, 1);
+  check("the composer lists both members as chips", groupUi.chips, 2);
+  check("the current speaker is marked", groupUi.speaking, 1);
+  const mention = await evaluate(
+    cdp,
+    `(async () => {
+      const chips = [...document.querySelectorAll("#composerMembers .member-chip")];
+      const atlas = chips.find((chip) => chip.textContent.includes("Atlas"));
+      atlas.click();
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      return document.querySelector("#input").value;
+    })()`,
+  );
+  check("a chip inserts the mention", mention, "@Atlas ");
+  await evaluate(
     cdp,
     `(async () => {
       document.querySelector('#drawerClose')?.click();
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      document.querySelector('[data-drawer="channels"]').click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("[data-channel-probe]")) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`,
+  );
+  const channelUi = await evaluate(
+    cdp,
+    `(() => ({
+      channelRows: document.querySelectorAll("[data-channel-open]").length,
+      docs: document.querySelectorAll(".channel-docs").length,
+      probeButtons: document.querySelectorAll("[data-channel-probe]").length,
+      singleUser: (document.body.innerText || "").includes("单用户模式"),
+    }))()`,
+  );
+  check("every channel has a row", channelUi.channelRows, 7);
+  check("a channel row stays collapsed until picked", channelUi.probeButtons, 0);
+  const channelExpanded = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('[data-channel-open]').click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("[data-channel-probe]")) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`,
+  );
+  check("picking a channel opens its connect form", channelExpanded, true);
+  const expanded = await evaluate(
+    cdp,
+    `(() => ({
+      probeButtons: document.querySelectorAll("[data-channel-probe]").length,
+      docs: document.querySelectorAll(".channel-docs").length,
+      agentOptions: document.querySelectorAll("[data-channel-agent] option").length,
+    }))()`,
+  );
+  check("the open channel has a connect button", expanded.probeButtons, 1);
+  check("the open channel links to its credential docs", expanded.docs, 1);
+  check("the open channel can pick a bot or group", expanded.agentOptions, 4);
+  check("the old single-user copy is gone", channelUi.singleUser, false);
+  await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('#drawerClose')?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#drawer").hidden) return true;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return false;
+    })()`,
+  );
+
+  const admin = await evaluate(
+    cdp,
+    `(async () => {
       document.querySelector('#settingsBtn').click();
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (document.querySelector(".admin-user")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       await new Promise((resolve) => setTimeout(resolve, 900));
       const user = document.querySelector(".admin-user")?.textContent || "";
       const audit = document.querySelector(".audit-row")?.textContent || "";

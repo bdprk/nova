@@ -41,12 +41,15 @@ export type ChannelDefinition = {
   fields: ChannelField[];
   supportsQr: boolean;
   riskNotice?: string;
+  /** Bot or group the user picked to answer here, encoded as "bot:<id>" or "group:<id>". */
+  agentId?: string;
 };
 
 export type ChannelStatusView = {
   id: ChannelId;
   label: string;
   description: string;
+  docsUrl?: string;
   status: ChannelRuntimeStatus;
   enabled: boolean;
   error?: string;
@@ -55,6 +58,14 @@ export type ChannelStatusView = {
   config: Record<string, unknown>;
   supportsQr: boolean;
   riskNotice?: string;
+};
+
+export type ChannelProbeResult = {
+  ok: boolean;
+  /** Human-readable identity of the bot/account, e.g. "@my_bot" or a team name. */
+  identity?: string;
+  /** Failure detail when ok is false. */
+  error?: string;
 };
 
 export interface ChannelAdapter {
@@ -68,6 +79,8 @@ export interface ChannelAdapter {
   onMessage(handler: InboundHandler): void;
   status(): { status: ChannelRuntimeStatus; error?: string; qrDataUrl?: string };
   getQr?(): Promise<{ dataUrl: string; expiresAt?: number } | undefined>;
+  /** Cheap credential check that does not start the long-lived connection. */
+  probe?(): Promise<ChannelProbeResult>;
 }
 
 export interface ChannelHostBridge {
@@ -76,6 +89,18 @@ export interface ChannelHostBridge {
     conversationId: string,
     text: string,
   ): Promise<{ status: "done" | "unanswered" | "error"; answer?: string; reason?: string }>;
+  /**
+   * Resolves the bot or group an inbound channel message should go to.
+   *
+   * The manager asks on every message rather than caching, so deleting a bot
+   * or group in the web UI takes effect on the next inbound text instead of
+   * failing until the account is reopened.
+   */
+  resolveAgent?(
+    agentId: string,
+  ): Promise<{ kind: "bot" | "group"; id: string; name: string } | undefined>;
+  /** Applies the resolved agent to the channel's dedicated conversation. */
+  bindAgent?(conversationId: string, agent: { kind: "bot" | "group"; id: string }): Promise<void>;
 }
 
 export type ChannelManagerOptions = {

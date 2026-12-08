@@ -1,6 +1,7 @@
 import { Client, Events, GatewayIntentBits, Partials } from "discord.js";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
 import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+import { probeFailure, probeRequest, runProbe } from "./probe.ts";
 import { parseCsv, configBoolean, errorMessage, requiredString } from "./util.ts";
 
 type DiscordAdapterState = {
@@ -161,5 +162,17 @@ export function createDiscordAdapter(config: Record<string, unknown>, _dataDir: 
     status(): { status: ChannelRuntimeStatus; error?: string } {
       return { ...state };
     },
+
+    probe: () =>
+      runProbe(async () => {
+        const response = await probeRequest("https://discord.com/api/v10/users/@me", {
+          headers: { authorization: `Bot ${botToken}` },
+        });
+        if (!response.ok) return probeFailure(response);
+        const body = response.body as { username?: string; discriminator?: string; global_name?: string };
+        const name = body.global_name ?? body.username ?? "";
+        const tag = body.discriminator && body.discriminator !== "0" ? `${name}#${body.discriminator}` : name;
+        return { ok: true, ...(tag ? { identity: tag } : {}) };
+      }),
   };
 }

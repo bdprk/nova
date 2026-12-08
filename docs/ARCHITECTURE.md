@@ -140,9 +140,58 @@ MCP servers are declared in `data/mcp/servers.json` and connected lazily. The
 manager prefers `@earendil-works/pi-mcp` over a bespoke protocol client so that
 transport behavior and schema validation stay aligned with the runtime.
 
-Both are files rather than database rows because they are configuration and
 content a person edits, diffs, and backs up. Durable documents are for runtime
 state, not for authored assets.
+
+## Bots: one identity per conversation, resolved inside the prompt
+
+A bot is a named assistant inside an account: a display name, an avatar, an
+optional model override, and a four-part profile (`identity`, `soul`, `agents`,
+`tools`). The four names are the profile's contract, but the storage
+is nova's own: two session documents (`nova.bots` and `nova.bot-bindings`) in the
+account shard, not a second database.
+
+The binding is read while the system prompt renders, not when the shard starts.
+That is why switching a conversation's bot applies to the next message without a
+restart, and why the conversation summary can carry just `bot {id, name, color,
+avatarEmoji}` instead of duplicating the whole profile into every chat row.
+
+The default assistant is synthesised, never stored: `id: "default"` is the
+account persona under the product's name, so an install that never creates a bot
+still has something to talk to, and "select the default" is simply "clear the
+binding". A profile with `promptMode: "replace"` may replace nova's persona, but
+not its safety invariants: honest failure reporting and asking before
+destructive actions stay in every prompt.
+
+### Groups: routing is a transcript fact, not a UI mode
+
+A group is 2–8 of the account's own bots plus a default speaker, stored as
+`nova.bot-groups` and bound to a chat through `nova.bot-group-bindings`. The
+binding is the routing rule: an unmentioned message goes to the speaker the chat
+last used, so a back-and-forth with one member does not need a mention on every
+turn.
+
+A leading `@name` in the submitted text retargets that chat's speaker before the
+turn starts, and the prefix is removed from the text that is both prompted and
+committed. That order matters: if the mention were only hidden in the client, the
+model would see `@Atlas` and could echo it, and the transcript would disagree with
+what the user meant. Because the speaker switch and the group binding are written
+through the same document transaction, a crash cannot leave a chat bound to a
+group that points at a deleted speaker.
+
+Only a leading mention counts, matched longest-name-first and case-insensitively
+so `@Sablex` never steals `@Sable`'s turn; a mid-sentence `@` is ordinary text.
+
+### Channels reach the same roster
+
+A channel owns one durable conversation, and that conversation can be bound to
+a bot or a group like any other. The channel stores `agentId` as
+`bot:<id>` or `group:<id>`; the manager resolves it on every inbound message
+rather than caching, so deleting a member in the web UI degrades to the default
+assistant on the next text instead of silently going quiet. This is the only
+place where an outside surface selects an agent, and it goes through the same
+binding documents as the web client, so there is no second routing path to keep
+consistent.
 
 ### Skill Forge: the agent proposes, the person enables
 

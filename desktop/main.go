@@ -209,9 +209,13 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
-	if !waitForBackend(25 * time.Second) {
+	// A cold first launch opens SQLite, runs migrations and starts the
+	// scheduler; on this machine that has taken over 25s with a cold file
+	// cache. Wait long enough that a slow disk is not reported as a broken
+	// backend, but still fail instead of hanging forever.
+	if !waitForBackend(75 * time.Second) {
 		_ = cmd.Process.Kill()
-		return nil, fmt.Errorf("backend did not become healthy on %s", backendURL)
+		return nil, fmt.Errorf("backend did not become healthy on %s within 75s", backendURL)
 	}
 	log.Printf("backend started pid=%d", cmd.Process.Pid)
 	return cmd, nil
