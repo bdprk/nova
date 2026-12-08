@@ -202,6 +202,28 @@ tail -n 5 ~/.local/log/maintenance.log
 `deploy/backup.sh` defaults to the root-VPS paths; the maintenance unit passes
 the shared-box paths through `APP_DIR` and `NOVA_DATA_DIR`.
 
+### What a backup contains
+
+Each `shards-<stamp>.tar.gz` holds, per account: a `VACUUM INTO` copy of
+`nova.sqlite`, plus the workspace, `skills`, `skills-drafts`, `mcp`, `channels`
+and `logs` folders and `policy.json`/`memory-vectors.sqlite` when present. The
+root `channels/channels.json` (which holds the IM tokens and owner bindings) and
+root `policy.json` are in the `root-<stamp>` folder. **These archives contain
+credentials and private files**: keep `~/nova-backups` mode 0700 and copy it
+somewhere encrypted; do not put it in a shared drive.
+
+To restore, stop the service, extract the archive over `~/nova-data` (the
+`.sqlite` files are already consistent, so no WAL replay is needed), and start
+it again:
+
+```bash
+systemctl --user stop nova
+tar xzf ~/nova-backups/shards-<stamp>.tar.gz -C /tmp/nova-restore
+# copy shards-<stamp>/*.sqlite and *-state.tar.gz contents back into
+# ~/nova-data/users/<id>/, and root-<stamp>/* into ~/nova-data/
+systemctl --user start nova
+```
+
 Verify the sandbox path on the server:
 
 ```bash
