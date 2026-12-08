@@ -170,7 +170,10 @@ account) or in `~/.config/nova/nova.env`:
 ```bash
 NOVA_PROVIDER=openai
 NOVA_MODEL=gpt-5.1
-OPENAI_API_KEY=...
+# put the key on NOVA_API_KEY: the app reads NOVA_* first, and one name works
+# for any provider id, including an OpenAI-compatible base URL
+NOVA_API_KEY=...
+# NOVA_BASE_URL=...    # only for a non-default or self-hosted endpoint
 ```
 
 Then `systemctl --user restart nova`. If no key is set, the app still boots and
