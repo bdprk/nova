@@ -61,14 +61,30 @@ export function createSkillsExtension(registry: SkillRegistry) {
         parameters: obj({
           id: str({ description: "Skill id from list_skills().", minLength: 1, maxLength: 64 }),
         }),
-        execute: async (args) => {
+        execute: async (args, api) => {
           try {
             const manifest = await registry.get(args.id);
             if (!manifest) return errorResult(`No skill with id "${args.id}".`);
             const body = await registry.read(args.id);
+            // `allowedTools` is the skill's own declaration of what it needs.
+            // Comparing it against the live registry turns a typo or a removed
+            // extension into a message in the same turn, instead of a skill
+            // that silently cannot do what it says.
+            const available = new Set(api.registry.tools().map((entry) => entry.tool.name));
+            const missing = manifest.allowedTools.filter((tool) => !available.has(tool));
+            const note =
+              missing.length === 0
+                ? ""
+                : `\n\n> Note: this skill declares tools that are not available here: ${missing.join(", ")}. ` +
+                  "Do what you can with the tools that are available, and tell the user what is missing.";
             return {
-              output: [{ type: "text", text: `# ${manifest.name}\n\n${manifest.description}\n\n${body}` }],
-              details: { id: manifest.id, name: manifest.name },
+              output: [{ type: "text", text: `# ${manifest.name}\n\n${manifest.description}\n\n${body}${note}` }],
+              details: {
+                id: manifest.id,
+                name: manifest.name,
+                allowedTools: manifest.allowedTools,
+                missingTools: missing,
+              },
             };
           } catch (error) {
             return errorResult(`Could not load skill "${args.id}": ${messageOf(error)}`);

@@ -45,6 +45,7 @@ import { createSkillsExtension } from "./extensions/skills.ts";
 import { McpManager } from "./mcp/manager.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { PolicyEngine } from "./policy/engine.ts";
+import { createGuardExtension } from "./extensions/guard.ts";
 import { SandboxManager } from "./sandbox/manager.ts";
 import { createSandboxExtension } from "./extensions/sandbox.ts";
 import { EventLog } from "./observability/event-log.ts";
@@ -223,6 +224,7 @@ export class AgentHost {
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
     registry.install(createSandboxExtension(sandbox, { evaluate: (input) => policy.evaluate(input) }));
+    registry.install(createGuardExtension(policy));
     registry.install(ReminderExtension);
     registry.install(createFilesExtension(config.workspaceDir));
     registry.install(createWebExtension(config.allowPrivateFetch));
