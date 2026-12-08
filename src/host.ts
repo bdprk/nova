@@ -69,7 +69,8 @@ import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
 import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
 import { rankTranscriptHits, type TranscriptHit } from "./search/transcript.ts";
-import { listDirectory, resolveSafe, type WorkspaceEntry } from "./workspace/paths.ts";
+import { listDirectory, resolveSafe, WorkspacePathError, type WorkspaceEntry } from "./workspace/paths.ts";
+import { HttpError } from "./http.ts";
 
 import { NotFoundError } from "./errors.ts";
 export { NotFoundError };
@@ -107,6 +108,7 @@ export type WorkspaceFile = {
 };
 
 const WORKSPACE_READ_LIMIT = 256 * 1024;
+const WORKSPACE_WRITE_LIMIT = 2 * 1024 * 1024;
 
 export type AskResult = {
   status: "done" | "unanswered";
@@ -583,6 +585,28 @@ export class AgentHost {
     const buffer = await readFile(target);
     if (buffer.includes(0)) throw new Error("This looks like a binary file.");
     return { path: rawPath.trim(), text: buffer.toString("utf8"), bytes: buffer.length, truncated: false };
+  }
+
+  /**
+   * Write a text file the user typed in the browser. This is the user acting
+   * directly, so it does not park on the approval gate the agent's `write_file`
+   * tool uses; the containment check is the same.
+   */
+  async writeWorkspaceFile(rawPath: string, text: string): Promise<{ path: string; bytes: number; created: boolean }> {
+    const clean = rawPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    if (clean.length === 0) throw new WorkspacePathError("A file path is required.");
+    const bytes = Buffer.byteLength(text, "utf8");
+    if (bytes > WORKSPACE_WRITE_LIMIT) {
+      throw new HttpError(413, `File is larger than the ${WORKSPACE_WRITE_LIMIT}-byte write limit.`);
+    }
+    const target = await resolveSafe(this.config.workspaceDir, clean, false);
+    const { mkdir, stat, writeFile } = await import("node:fs/promises");
+    const { dirname } = await import("node:path");
+    const existing = await stat(target).catch(() => undefined);
+    if (existing?.isDirectory()) throw new HttpError(400, "That path is a directory.");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, text, "utf8");
+    return { path: clean, bytes, created: existing === undefined };
   }
 
   async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {
