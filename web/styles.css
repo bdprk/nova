@@ -1703,6 +1703,58 @@ summary:focus-visible {
   color: var(--danger);
 }
 
+.policy-rules {
+  margin: 8px 0 14px;
+  border-top: 1px solid var(--line);
+}
+
+.policy-row {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.policy-row-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.policy-row-meta {
+  margin-top: 3px;
+  color: var(--muted-dim);
+  font-size: 11px;
+  word-break: break-word;
+}
+
+.policy-action {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--sunken);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 17px;
+}
+
+.policy-action.allow {
+  background: rgba(21, 128, 61, 0.1);
+  color: var(--success);
+}
+
+.policy-action.deny {
+  background: rgba(185, 28, 28, 0.1);
+  color: var(--danger);
+}
+
+.policy-match {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .sandbox-actions {
   display: flex;
   align-items: center;

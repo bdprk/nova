@@ -2439,6 +2439,7 @@
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
       <div id="personaPanel"></div>
+      <div id="policyPanel"></div>
       <div class="section-title">当前对话</div>
       <div class="field">
         <label for="drawerModel">模型</label>
@@ -2529,6 +2530,108 @@
     if (user?.role === "admin") void loadAdminPanel();
     if (user?.role === "admin") void loadModelPanel();
     void loadPersonaPanel();
+    void loadPolicyPanel();
+  }
+
+  function policyRuleLabel(rule) {
+    const match = rule.match || {};
+    const parts = [];
+    if (match.tool) parts.push(`工具 ${match.tool}`);
+    if (match.pathPrefix) parts.push(`路径 ${match.pathPrefix}`);
+    if (match.urlPrefix) parts.push(`URL ${match.urlPrefix}`);
+    if (match.channel) parts.push(`渠道 ${match.channel}`);
+    if (match.commandPattern) parts.push(`命令 /${match.commandPattern}/`);
+    return parts.join(" · ") || "全部工具";
+  }
+
+  const POLICY_ACTIONS = { allow: "允许", ask: "询问", deny: "拒绝" };
+
+  async function loadPolicyPanel() {
+    const panel = $("#policyPanel", els.drawerBody);
+    if (!panel) return;
+    let policy;
+    try {
+      const data = await api("/api/policy");
+      policy = data.policy;
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取策略失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    if (!policy) {
+      panel.innerHTML = "";
+      return;
+    }
+    state.policy = policy;
+    const rules = policy.rules || [];
+    panel.innerHTML = `
+      <div class="section-title">工具策略</div>
+      <div class="note">按顺序匹配，第一条命中的规则生效。拒绝会在工具执行前拦截，包括 MCP 和技能工具。</div>
+      <div class="field">
+        <label for="policyDefault">未命中任何规则时</label>
+        <select id="policyDefault">
+          ${Object.entries(POLICY_ACTIONS)
+            .map(
+              ([value, label]) =>
+                `<option value="${value}"${policy.defaultAction === value ? " selected" : ""}>${label}（${value}）</option>`,
+            )
+            .join("")}
+        </select>
+      </div>
+      <div class="policy-rules">
+        ${
+          rules.length === 0
+            ? '<div class="empty-note">没有规则</div>'
+            : rules
+                .map(
+                  (rule) => `<div class="policy-row">
+                    <div class="policy-row-main">
+                      <span class="policy-action ${escapeHtml(rule.action)}">${escapeHtml(POLICY_ACTIONS[rule.action] || rule.action)}</span>
+                      <span class="policy-match">${escapeHtml(policyRuleLabel(rule))}</span>
+                    </div>
+                    <div class="policy-row-meta">${escapeHtml(rule.id)}${rule.reason ? ` · ${escapeHtml(rule.reason)}` : ""}</div>
+                  </div>`,
+                )
+                .join("")
+        }
+      </div>
+      <div class="field">
+        <label for="policyJson">规则 JSON（保存前会校验）</label>
+        <textarea id="policyJson" rows="8" spellcheck="false">${escapeHtml(JSON.stringify(rules, null, 2))}</textarea>
+      </div>
+      <div class="field-row">
+        <button class="btn" id="policySave">保存策略</button>
+      </div>`;
+
+    $("#policySave", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      let parsed;
+      try {
+        parsed = JSON.parse($("#policyJson", panel).value || "[]");
+      } catch (error) {
+        toast("JSON 有误", error.message, "error");
+        return;
+      }
+      if (!Array.isArray(parsed)) {
+        toast("格式不对", "规则必须是数组", "error");
+        return;
+      }
+      button.disabled = true;
+      try {
+        const saved = await api("/api/policy", {
+          method: "PUT",
+          body: JSON.stringify({
+            policy: { version: 1, defaultAction: $("#policyDefault", panel).value, rules: parsed },
+          }),
+        });
+        state.policy = saved.policy;
+        toast("策略已保存", `${saved.policy.rules.length} 条规则，下一条消息生效`);
+        await loadPolicyPanel();
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
   }
 
   async function loadPersonaPanel() {
