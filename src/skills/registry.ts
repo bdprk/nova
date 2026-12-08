@@ -24,6 +24,11 @@ export type SkillError = {
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_ID_LENGTH = 64;
 const SKILL_FILE = "SKILL.md";
+const MAX_NAME_LENGTH = 120;
+const MAX_DESCRIPTION_LENGTH = 1_000;
+const MAX_TAGS = 12;
+const MAX_TAG_LENGTH = 40;
+const MAX_ALLOWED_TOOLS = 50;
 
 function isMissing(error: unknown): boolean {
   return error instanceof Error && "code" in error && (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -51,10 +56,6 @@ function sanitizeId(input: string): string {
   return id;
 }
 
-function stringValue(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined;
-}
-
 function stringList(value: unknown): string[] {
   if (Array.isArray(value)) {
     return [...new Set(value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter((item) => item.length > 0))];
@@ -76,6 +77,43 @@ function booleanValue(value: unknown, fallback: boolean): boolean {
     if (normalized === "false") return false;
   }
   return fallback;
+}
+
+/**
+ * Rejects a frontmatter field that is present with the wrong type instead of
+ * silently dropping it.
+ *
+ * A skill whose `tags` is a bare string, or whose `enabled` is `"yes"`, used to
+ * load with that field quietly ignored, which made a broken manifest look fine
+ * in the UI. Unknown keys are still allowed: `license`, `metadata` and similar
+ * are common in hand-written skills.
+ */
+function expectString(data: Record<string, unknown>, key: string, max: number): string | undefined {
+  const value = data[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw new Error(`SKILL.md frontmatter "${key}" must be a string.`);
+  const trimmed = value.trim();
+  if (trimmed.length > max) throw new Error(`SKILL.md frontmatter "${key}" is longer than ${max} characters.`);
+  return trimmed;
+}
+
+function expectList(data: Record<string, unknown>, keys: readonly string[], maxItems: number, maxItem: number): string[] {
+  const key = keys.find((candidate) => data[candidate] !== undefined);
+  if (key === undefined) return [];
+  const value = data[key];
+  if (typeof value !== "string" && !Array.isArray(value)) {
+    throw new Error(`SKILL.md frontmatter "${key}" must be a list of strings.`);
+  }
+  if (Array.isArray(value) && value.some((item) => typeof item !== "string")) {
+    throw new Error(`SKILL.md frontmatter "${key}" must contain only strings.`);
+  }
+  const items = stringList(value);
+  if (items.length > maxItems) throw new Error(`SKILL.md frontmatter "${key}" has more than ${maxItems} entries.`);
+  const tooLong = items.find((item) => item.length > maxItem);
+  if (tooLong !== undefined) {
+    throw new Error(`SKILL.md frontmatter "${key}" entry "${tooLong.slice(0, 40)}…" is longer than ${maxItem} characters.`);
+  }
+  return items;
 }
 
 function unescapeDoubleQuoted(value: string): string {
@@ -388,15 +426,26 @@ export class SkillRegistry {
     const text = await readFile(entryPath, "utf8");
     const { data } = splitFrontmatter(text);
 
-    const name = (stringValue(data.name) ?? "").trim();
-    const description = (stringValue(data.description) ?? "").trim();
+    const name = expectString(data, "name", MAX_NAME_LENGTH) ?? "";
+    const description = expectString(data, "description", MAX_DESCRIPTION_LENGTH) ?? "";
     if (name.length === 0) throw new Error("SKILL.md frontmatter is missing a name.");
     if (description.length === 0) throw new Error("SKILL.md frontmatter is missing a description.");
 
-    const version = stringValue(data.version)?.trim();
-    const author = stringValue(data.author)?.trim();
-    const tags = stringList(data.tags);
-    const allowedTools = stringList(data.allowedTools ?? data.allowed_tools ?? data["allowed-tools"]);
+    const version = expectString(data, "version", 40);
+    const author = expectString(data, "author", 120);
+    const tags = expectList(data, ["tags"], MAX_TAGS, MAX_TAG_LENGTH);
+    const allowedTools = expectList(
+      data,
+      ["allowedTools", "allowed_tools", "allowed-tools"],
+      MAX_ALLOWED_TOOLS,
+      MAX_ID_LENGTH,
+    );
+    if (data.enabled !== undefined && typeof data.enabled !== "boolean") {
+      const text = typeof data.enabled === "string" ? data.enabled.trim().toLowerCase() : "";
+      if (text !== "true" && text !== "false") {
+        throw new Error('SKILL.md frontmatter "enabled" must be true or false.');
+      }
+    }
     const info = await stat(entryPath);
 
     return {

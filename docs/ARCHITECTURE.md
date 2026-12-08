@@ -211,6 +211,23 @@ call: allow, ask, or deny. It is intentionally small:
 This is the seam where a future durable approval flow, per-task budgets, and
 per-channel restrictions plug in without touching every tool.
 
+The rules are enforced in one place: `nova-guard` registers a `beforeTool` hook
+on the built-in tool task, so a `deny` reaches every tool, including MCP servers
+and skills, without each extension re-implementing it. The hook maps a call to
+the fields a rule can match (`tool`, `path`, `url`, `command`, `channel`) and
+reads only documented argument names — a tool that carries its path under a
+different key does not accidentally satisfy a path rule. A policy that throws
+while being evaluated blocks the call rather than falling through to allow.
+
+`ask` is honoured by the tools that own an interactive gate (`write_file`,
+`edit_file`, `run_command`, `delete_skill`); for any other tool the guard blocks
+with an explicit message instead of pretending an approval happened.
+
+The same hook caps every tool result at 24,000 characters of text. Individual
+tools already limit what they produce, but MCP servers are third-party code and
+a single unbounded result can push the conversation it was answering out of the
+context window.
+
 ## Channels: adapters, not a second agent
 
 Each IM adapter translates platform events into an `InboundMessage` and platform

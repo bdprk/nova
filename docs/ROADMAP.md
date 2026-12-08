@@ -94,10 +94,20 @@ insufficient on a real corpus.
 
 ### M4 — Skills and MCP depth
 
-- Skill validation (frontmatter schema, allowed-tools enforcement).
+- **Done**: skill validation. Frontmatter fields are typed and bounded instead
+  of silently dropped (`name` ≤120, `description` ≤1000, ≤12 tags, ≤50 allowed
+  tools, `enabled` must be a boolean or `"true"`/`"false"`), and `load_skill`
+  compares `allowedTools` with the live registry so a skill that needs a tool
+  this instance does not have says so in the turn.
 - **Done**: Skill Forge turns a completed task into a draft `SKILL.md` for
   review; drafts are inert until approved.
-- MCP OAuth flow, tool-result size limits, per-tool policy rules.
+- **Done**: tool-result size limit. `nova-guard` caps every result at 24,000
+  characters of text in an `afterTool` hook, which covers MCP servers and any
+  other third-party tool, not just the built-ins.
+- **Done**: per-tool policy rules. The same hook evaluates the first-match rule
+  list before every call, including MCP and skill tools, fails closed when a rule
+  cannot be evaluated, and refuses `ask` for tools with no interactive gate.
+- Remaining: MCP OAuth flow.
 
 Exit criteria: one filesystem MCP server and one HTTP MCP server work end to end;
 a skill created in the UI is loaded by the agent in the next run.
