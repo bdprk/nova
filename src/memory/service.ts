@@ -146,15 +146,35 @@ export function rankMemoryItemsHybrid(
     const similarity = Math.max(0, similarities.get(item.id) ?? 0);
     // A vector hit alone is weak evidence; require 0.35 cosine before it can
     // surface an item that keyword search would have dropped.
+    // Keyword order is never rewritten by a vector score: if the user's own
+    // words matched, that ordering stands. Vectors only rescue items keyword
+    // matching missed, which keeps ranking stable and explainable.
+    if (keyword > 0) {
+      return {
+        item,
+        score: keyword * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4),
+        keyword,
+      };
+    }
     const vector = similarity >= 0.35 ? similarity * 12 : 0;
-    const base = keyword + vector;
-    if (base === 0) return { item, score: 0 };
-    const recency = keyword > 0 ? 0 : Math.max(0, 3 - Math.max(0, (now - item.updatedAt) / 86_400_000) / 30);
-    return { item, score: (base + recency) * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4) };
+    if (vector === 0) return { item, score: 0, keyword: 0 };
+    const recency = Math.max(0, 3 - Math.max(0, (now - item.updatedAt) / 86_400_000) / 30);
+    return {
+      item,
+      score: (vector + recency) * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4),
+      keyword: 0,
+    };
   });
   return scored
     .filter((entry) => entry.score > 0)
-    .sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt)
+    // Keyword hits form a hard tier: a fuzzy-only match never outranks a memory
+    // the user's own words already matched, no matter how similar the vector is.
+    .sort(
+      (a, b) =>
+        Number(b.keyword > 0) - Number(a.keyword > 0) ||
+        b.score - a.score ||
+        b.item.updatedAt - a.item.updatedAt,
+    )
     .slice(0, limit)
     .map((entry) => entry.item);
 }

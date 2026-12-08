@@ -14,6 +14,7 @@
     "smoke": "tsx scripts/smoke-model.ts",
     "smoke:memory": "node scripts/smoke-memory.mjs",
     "demo": "node scripts/demo.mjs",
+    "bench:memory": "node --import tsx scripts/bench-memory.mjs",
     "test:recovery": "node scripts/test-recovery.mjs",
     "test:multiuser": "node scripts/test-multiuser.mjs",
     "check:docs": "node scripts/check-docs.mjs",

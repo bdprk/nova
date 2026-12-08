@@ -6,6 +6,7 @@ import {
   legacyFactToMemory,
   memoryStats,
   rankMemoryItems,
+  rankMemoryItemsHybrid,
   searchTerms,
   scoreMemoryItem,
 } from "./service.ts";
@@ -124,4 +125,27 @@ test("memory stats count kinds and expired items", () => {
   assert.equal(stats.superseded, 1);
   assert.equal(stats.byKind.fact, 2);
   assert.equal(stats.byKind.decision, 1);
+});
+
+test("a vector hit rescues a keyword miss but never outranks a keyword hit", () => {
+  const exact = item({ id: "exact", text: "production deploy target is a VPS", kind: "fact" });
+  const fuzzy = item({ id: "fuzzy", text: "deployment notes from last year", kind: "fact" });
+  // The fuzzy item is a near-perfect vector match; the exact item only matched
+  // the query literally. Keyword ranking must still win.
+  const similarities = new Map([
+    ["exact", 0.4],
+    ["fuzzy", 0.99],
+  ]);
+  const ranked = rankMemoryItemsHybrid([exact, fuzzy], "deploy", {}, similarities);
+  assert.deepEqual(ranked.map((entry) => entry.id), ["exact", "fuzzy"]);
+
+  // With no keyword hit at all, the vector still surfaces the right memory.
+  const rescued = rankMemoryItemsHybrid([exact, fuzzy], "deploymnt", {}, similarities);
+  assert.equal(rescued[0]?.id, "fuzzy");
+});
+
+test("a vector hit below the floor does not surface an unrelated memory", () => {
+  const unrelated = item({ id: "unrelated", text: "dentist appointment", kind: "event" });
+  const ranked = rankMemoryItemsHybrid([unrelated], "deploy", {}, new Map([["unrelated", 0.2]]));
+  assert.deepEqual(ranked, []);
 });

@@ -44,6 +44,8 @@ policy and channel bindings. The account model is specified in
 | Sandbox providers | `microsandbox` verified live (Linux 6.12 microVM, bind mount, timeout kill, network deny); `opensandbox` typechecked only |
 | Memory vector index | 4 seeded items indexed into `data/memory-vectors.sqlite`; typo query `deploymnt pipelin` rescued by vector similarity; direct CJK keyword still ranks first; unrelated query returns nothing |
 | Memory supersede | `supersedes` expires the old item (`validUntil`, revision bumped) without deleting it; the old item drops out of ranking and the replacement ranks |
+| Memory recall fixture | `scripts/bench-memory.mjs`: 40 memories, 40 queries; keyword-only 87.5% top-1 / 90% top-3, hybrid 90% top-1 / 92.5% top-3 |
+| Hybrid ordering invariant | unit test: a 0.99-cosine fuzzy match never outranks a literal keyword hit, but still rescues a typo when no keyword matches |
 | Memory drawer | headless Chrome verified the summary line (mode + counts), expired card with strikethrough and `已过期`, `v2` revision badge, and no focus outline on the drawer heading |
 | Agent memory round-trip | real model called `remember` (procedure, tags) then `recall` on the next turn and returned the three stored steps; both tool calls appear in the timeline |
 | Channel hardening | DingTalk token moved to `api.dingtalk.com/v1.0/oauth2/accessToken` with legacy fallback; QQ passive-reply context persisted with a 5-minute window; WhatsApp history-sync replay guarded and backoff jittered; `sendTest` starts stopped adapters and enforces `enabled` |

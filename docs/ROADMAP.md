@@ -83,7 +83,15 @@ reply, and a restart does not duplicate or drop messages.
 
 Exit criteria: vector smoke script passes (index, typo rescue, CJK ordering,
 supersede, expiry) and the agent can `remember` then `recall` across turns with
-a real model. Remaining: a 30-query recall fixture on a real corpus.
+a real model.
+
+- **Done**: recall fixture. `scripts/bench-memory.mjs` runs 40 curated memories
+  against 40 queries (English, CJK, paraphrase, typo, tag-only, distractors)
+  and reports top-1 and top-3 for keyword-only and hybrid ranking. It also
+  caught a real ordering bug: vector scores used to be added on top of keyword
+  scores, so a fuzzy match could outrank an exact one. Keyword hits are now a
+  hard tier and vectors only rescue keyword misses; hybrid scores 90% top-1
+  against 87.5% keyword-only on this fixture.
 
 Note on full-text search: FTS5 was evaluated and deliberately not adopted. A
 `trigram` tokenizer cannot match two-character CJK terms, and a `LIKE`-based
