@@ -11,7 +11,7 @@ import type {
   ChannelTarget,
   InboundMessage,
 } from "./types.ts";
-import { chunkText, configBoolean, DedupeCache, errorMessage } from "./util.ts";
+import { chunkText, configBoolean, DedupeCache, errorMessage, RateLimiter } from "./util.ts";
 import { NotFoundError } from "../errors.ts";
 import {
   archiveOutbox,
@@ -197,6 +197,8 @@ export class ChannelManager {
   private readonly conversations = new Map<ChannelId, string>();
   private readonly conversationPromises = new Map<ChannelId, Promise<string>>();
   private readonly dedupe = new DedupeCache(1_000, 30 * 60 * 1_000);
+  private readonly rateLimiter = new RateLimiter(6, 20, 2_000);
+  private readonly throttledNotice = new Map<string, number>();
   private readonly queues = new Map<string, Promise<void>>();
   private readonly ownerPromises = new Map<ChannelId, Promise<string>>();
   private readonly deniedAt = new Map<string, number>();
@@ -546,6 +548,10 @@ export class ChannelManager {
     if (this.dedupe.isDuplicate(`${id}:${message.messageId}`)) return Promise.resolve();
     if (message.text.trim().length === 0 && (message.attachments?.length ?? 0) === 0) return Promise.resolve();
     const key = `${id}:${message.chatId}`;
+    if (!this.rateLimiter.allow(key)) {
+      void this.noticeThrottled(id, message);
+      return Promise.resolve();
+    }
     const previous = this.queues.get(key) ?? Promise.resolve();
     const next = previous
       .catch(() => undefined)
@@ -562,6 +568,26 @@ export class ChannelManager {
       });
     this.queues.set(key, next);
     return next;
+  }
+
+  /** Tell a flooding chat once per ten minutes, not on every dropped message. */
+  private async noticeThrottled(id: ChannelId, message: InboundMessage): Promise<void> {
+    const adapter = this.adapters.get(id);
+    if (!adapter) return;
+    const key = `${id}:${message.chatId}`;
+    const last = this.throttledNotice.get(key) ?? 0;
+    if (Date.now() - last < 10 * 60_000) return;
+    this.throttledNotice.set(key, Date.now());
+    this.logger("warn", "Channel message rate limited", {
+      channel: id,
+      chatId: message.chatId,
+    });
+    await adapter
+      .sendText(
+        { chatId: message.chatId, threadId: message.threadId },
+        "Too many messages in a row. Please wait a moment before sending again.",
+      )
+      .catch(() => undefined);
   }
 
   private async processInbound(id: ChannelId, message: InboundMessage): Promise<void> {
