@@ -406,6 +406,16 @@ this process, streams a `remember` tool call and an answer, and asserts that the
 harness wrote the memory and recorded both turns. It is the check that covers
 the tool-call path, which the durable-state tests never reach.
 
+Two checks only mean something on a real box:
+
+- `npm run test:channels` builds every adapter with a deliberately invalid
+  credential and requires the platform itself to reject it. A stubbed unit test
+  cannot tell a correct adapter from one pointing at a dead host; this can.
+- `npm run test:sandbox` runs a command through OpenSandbox and proves a file
+  written inside the container appears in the host workspace. It skips unless
+  `NOVA_SANDBOX_SERVER` is set, and needs `NOVA_SANDBOX_WORKSPACE` when the
+  control plane only allows a specific host path.
+
 `npm run dev` and `npm start` run TypeScript directly with `tsx`. There is no build output to manage.
 
 ## Design notes and references

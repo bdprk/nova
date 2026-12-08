@@ -24,6 +24,7 @@
     "test:adopt": "node scripts/test-adopt.mjs",
     "test:agent": "node scripts/test-agent-loop.mjs",
     "test:sandbox": "node --import tsx scripts/test-sandbox.mjs",
+    "test:channels": "node --import tsx scripts/test-channels-live.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:brand": "node scripts/check-brand.mjs",
