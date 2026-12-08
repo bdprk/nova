@@ -500,23 +500,24 @@ summary:focus-visible {
 
 .nav {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding-bottom: 16px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 10px 4px 4px;
+  border-top: 1px solid var(--hairline);
 }
 
 .nav-pill {
   position: absolute;
   top: 0;
   left: 4px;
-  right: 4px;
-  height: 40px;
-  border-radius: var(--radius-row);
+  width: calc((100% - 8px) / 4);
+  height: 56px;
+  border-radius: 12px;
   background: var(--sunken);
   opacity: 0;
   pointer-events: none;
-  transform: translateY(var(--nav-pill-y, 0px));
+  transform: translate(var(--nav-pill-x, 0px), var(--nav-pill-y, 0px));
   transition: opacity 160ms var(--ease-standard), transform 400ms var(--ease-continuity);
 }
 
@@ -536,18 +537,20 @@ summary:focus-visible {
   position: relative;
   z-index: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 10px;
-  width: 100%;
-  height: 40px;
-  padding: 0 10px;
+  justify-content: center;
+  gap: 4px;
+  height: 56px;
+  padding: 4px 2px;
   border: 0;
-  border-radius: var(--radius-row);
+  border-radius: 12px;
   background: transparent;
   color: var(--muted);
-  font-size: 14px;
-  font-weight: 500;
-  text-align: left;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: center;
   transition: color 120ms var(--ease-standard);
 }
 
@@ -561,21 +564,25 @@ summary:focus-visible {
 }
 
 .nav-count {
-  min-width: 18px;
-  margin-left: auto;
+  position: absolute;
+  top: 5px;
+  right: 8px;
+  /* Sits over the icon, so a stray click on the count still hits the button. */
+  pointer-events: none;
   color: var(--muted-dim);
-  font-size: 12px;
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
-  text-align: right;
 }
 
 .nav-count.badge {
+  min-width: 15px;
+  padding: 0 4px;
   border-radius: 999px;
   background: var(--accent);
   color: #fff;
-  font-size: 11px;
+  font-size: 9px;
   font-weight: 600;
-  line-height: 18px;
+  line-height: 15px;
   text-align: center;
 }
 
@@ -593,6 +600,28 @@ summary:focus-visible {
   margin: 0 -8px;
   padding: 0 8px 8px;
   scrollbar-width: thin;
+}
+
+/* Conversations sit above the nav so the latest chats are the first thing in
+   the column, not something you scroll past nine drawers to reach. */
+.chat-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 8px;
+}
+
+.chat-head .rail-label {
+  flex: 1;
+}
+
+.chat-head .rail-add {
+  opacity: 0;
+}
+
+.chat-head:hover .rail-add,
+.chat-head .rail-add:focus-visible {
+  opacity: 1;
 }
 
 .archived-list {
@@ -660,6 +689,7 @@ summary:focus-visible {
   cursor: pointer;
   display: flex;
   align-items: center;
+  gap: 8px;
   width: 100%;
   min-height: 44px;
   padding: 8px 36px 8px 12px;
@@ -668,6 +698,28 @@ summary:focus-visible {
   background: transparent;
   text-align: left;
   transition: background 120ms var(--ease-standard);
+}
+
+/* A conversation row carries its speaker: the bot's glyph and colour, or the
+   member count for a group. It stays small so the title keeps the width. */
+.chat-agent {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  background: var(--bot-color, var(--ink));
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+.chat-agent.group {
+  background: rgba(15, 118, 110, 0.12);
+  border: 1px solid rgba(15, 118, 110, 0.22);
+  color: #0f766e;
 }
 
 .chat-item:hover,

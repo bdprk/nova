@@ -134,6 +134,7 @@
     topbar: $("#topbar"),
     nav: $("#nav"),
     navPill: $("#navPill"),
+    chatSearch: $("#chatSearch"),
     srStatus: $("#srStatus"),
     botRail: $("#botRail"),
     botList: $("#botList"),
@@ -854,6 +855,29 @@
     });
   }
 
+  /**
+   * The compact identity a conversation row shows: the group if the chat is a
+   * group, otherwise its bot, otherwise the implicit default assistant.
+   *
+   * Group rows show the member count rather than a glyph, so a group can never
+   * be confused with one bot that happens to sit in it.
+   */
+  function chatAgent(conversation) {
+    if (conversation?.group) {
+      return { kind: 'group', name: conversation.group.name, glyph: String(conversation.group.memberCount ?? 0), color: '' };
+    }
+    if (conversation?.bot) {
+      const bot = conversation.bot;
+      return {
+        kind: 'bot',
+        name: bot.name,
+        glyph: bot.avatarEmoji || (bot.name || 'n').trim().slice(0, 1).toUpperCase(),
+        color: /^#[0-9a-f]{6}$/i.test(bot.color || '') ? bot.color : '#111827',
+      };
+    }
+    return { kind: 'default', name: 'nova', glyph: 'n', color: '#111827' };
+  }
+
   function renderSidebar() {
     const conversations = state.conversations
       .filter((conversation) => !conversation.archived)
@@ -865,6 +889,14 @@
       button.tabIndex = 0;
       button.className = `chat-item${conversation.id === state.activeId ? " active" : ""}`;
       button.dataset.id = conversation.id;
+      // The row carries the identity too: with several bots and groups, the
+      // title alone does not say who is going to answer.
+      const agent = chatAgent(conversation);
+      const avatar = document.createElement('span');
+      avatar.className = agent.kind === 'group' ? 'chat-agent group' : 'chat-agent';
+      avatar.title = agent.name;
+      avatar.textContent = agent.glyph;
+      if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
       title.textContent = conversation.title || "未命名对话";
@@ -872,7 +904,7 @@
       meta.className = "chat-meta";
       const updated = new Date(conversation.updatedAt);
       meta.textContent = `${dayLabel(conversation.updatedAt)} · ${timeFmt.format(updated)}`;
-      button.append(title, meta);
+      button.append(avatar, title, meta);
       const archive = document.createElement("button");
       archive.type = "button";
       archive.className = "chat-archive";
@@ -910,6 +942,12 @@
     for (const conversation of archived) {
       const row = document.createElement("div");
       row.className = "chat-item archived";
+      const agent = chatAgent(conversation);
+      const avatar = document.createElement('span');
+      avatar.className = agent.kind === 'group' ? 'chat-agent group' : 'chat-agent';
+      avatar.textContent = agent.glyph;
+      avatar.title = agent.name;
+      if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
       title.textContent = conversation.title || "未命名对话";
@@ -922,7 +960,7 @@
         event.stopPropagation();
         void restoreConversation(conversation.id);
       });
-      row.append(title, restore);
+      row.append(avatar, title, restore);
       els.archivedList.append(row);
     }
   }
@@ -1780,9 +1818,11 @@
     }
     const navRect = els.nav.getBoundingClientRect();
     const rect = button.getBoundingClientRect();
+    const x = Math.round(rect.left - navRect.left);
     const y = Math.round(rect.top - navRect.top);
     if (!pill.classList.contains("visible")) {
       pill.classList.add("instant");
+      pill.style.setProperty("--nav-pill-x", `${x}px`);
       pill.style.setProperty("--nav-pill-y", `${y}px`);
       pill.classList.add("visible");
       setTimeout(() => pill.classList.remove("instant"), 0);
@@ -1790,6 +1830,7 @@
     }
     pill.classList.remove("moving");
     void pill.offsetWidth;
+    pill.style.setProperty("--nav-pill-x", `${x}px`);
     pill.style.setProperty("--nav-pill-y", `${y}px`);
     pill.classList.add("moving");
   }
@@ -4506,6 +4547,7 @@
   });
   $("#statusBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
+  els.chatSearch?.addEventListener("click", (event) => openDrawer("search", event.currentTarget));
   $$("[data-drawer]").forEach((button) => {
     button.addEventListener("click", () => openDrawer(button.dataset.drawer, button));
   });

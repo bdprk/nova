@@ -40,71 +40,12 @@
           <div class="bot-list" id="botList"></div>
         </div>
 
-        <nav class="nav" id="nav">
-          <span class="nav-pill" id="navPill" aria-hidden="true"></span>
-          <button class="nav-item" data-drawer="search" title="搜索对话 (Ctrl+K)">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
-            </span>
-            <span>搜索</span>
+        <div class="chat-head">
+          <span class="rail-label">对话</span>
+          <button class="rail-add" id="chatSearch" title="搜索对话 (Ctrl+K)" aria-label="搜索对话">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
           </button>
-          <button class="nav-item" data-drawer="memory">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z"/><path d="M18.5 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
-            </span>
-            <span>记忆</span>
-            <span class="nav-count" id="memoryCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="reminders">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg>
-            </span>
-            <span>提醒</span>
-            <span class="nav-count" id="reminderCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="routines">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/></svg>
-            </span>
-            <span>日常</span>
-            <span class="nav-count" id="routineCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="goals">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 4V2M12 22v-2M4 12H2M22 12h-2"/></svg>
-            </span>
-            <span>目标</span>
-            <span class="nav-count" id="goalCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="channels">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H8l-4 4V5z"/><path d="M8 9h8M8 12h5"/></svg>
-            </span>
-            <span>渠道</span>
-            <span class="nav-count" id="channelCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="skills">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M6 18h12"/></svg>
-            </span>
-            <span>技能</span>
-            <span class="nav-count" id="skillCount">0</span>
-          </button>
-          <button class="nav-item" data-drawer="workspace">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 3V7.5z"/></svg>
-            </span>
-            <span>工作区</span>
-          </button>
-          <button class="nav-item" data-drawer="notifications">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5s1.5-1.5 1.5-5.5"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
-            </span>
-            <span>通知</span>
-            <span class="nav-count badge" id="notificationCount">0</span>
-          </button>
-        </nav>
-
+        </div>
         <div class="chat-list" id="chatList"></div>
 
         <button class="archived-toggle" id="archivedToggle" hidden>
@@ -112,6 +53,66 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
         </button>
         <div class="chat-list archived-list" id="archivedList" hidden></div>
+
+        <nav class="nav" id="nav">
+          <span class="nav-pill" id="navPill" aria-hidden="true"></span>
+          <button class="nav-item" data-drawer="memory" data-tip="记忆">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z"/><path d="M18.5 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
+            </span>
+            <span>记忆</span>
+            <span class="nav-count" id="memoryCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="reminders" data-tip="提醒">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg>
+            </span>
+            <span>提醒</span>
+            <span class="nav-count" id="reminderCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="routines" data-tip="日常">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/></svg>
+            </span>
+            <span>日常</span>
+            <span class="nav-count" id="routineCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="goals" data-tip="目标">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 4V2M12 22v-2M4 12H2M22 12h-2"/></svg>
+            </span>
+            <span>目标</span>
+            <span class="nav-count" id="goalCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="channels" data-tip="渠道">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H8l-4 4V5z"/><path d="M8 9h8M8 12h5"/></svg>
+            </span>
+            <span>渠道</span>
+            <span class="nav-count" id="channelCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="skills" data-tip="技能">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M6 18h12"/></svg>
+            </span>
+            <span>技能</span>
+            <span class="nav-count" id="skillCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="workspace" data-tip="工作区">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 3V7.5z"/></svg>
+            </span>
+            <span>工作区</span>
+          </button>
+          <button class="nav-item" data-drawer="notifications" data-tip="通知">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5s1.5-1.5 1.5-5.5"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
+            </span>
+            <span>通知</span>
+            <span class="nav-count badge" id="notificationCount">0</span>
+          </button>
+          <button class="nav-item" data-drawer="search" data-tip="搜索" hidden></button>
+        </nav>
 
         <div class="sidebar-footer">
           <button class="status" id="statusBtn" title="状态" aria-label="状态">

@@ -30,6 +30,8 @@ it deliberately does not copy, is in
 
 ![Bot creator: a live avatar preview, a glyph grid, and a colour strip](docs/screenshots/bot-create.png)
 
+![Phone layout: the drawer shows bots, conversations, and a 4-column nav grid](docs/screenshots/mobile.png)
+
 ![Group chat: a group row, the member strip above the composer, and an @mention being drafted](docs/screenshots/group.png)
 
 ![Channels: seven collapsed rows, one open credential form, and a connect check](docs/screenshots/channels.png)
@@ -129,6 +131,11 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
 ## Web client
 
 The browser client is plain HTML, CSS, and JavaScript with no build step. It uses a neutral light canvas, one functional accent, Geist (bundled under the SIL Open Font License), and secondary actions that stay hidden until hover or focus. Conversation switches and drawers use the View Transitions API when the tab is visible and slowly degrade to a CSS transition otherwise; `prefers-reduced-motion` removes movement.
+
+The sidebar reads top-down as the product does: the bot rail, then the
+conversation list, then a compact eight-cell nav grid. Each conversation row
+carries the glyph and colour of the bot that will answer, or the member count of
+its group, so "who am I talking to" is answered before the chat is opened.
 
 It is installable as a PWA over HTTPS: `/manifest.webmanifest` and `/sw.js` cache only the app shell, never `/api/` responses or the SSE streams.
 
