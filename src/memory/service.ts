@@ -1,0 +1,198 @@
+import type { MemoryFact } from "../docs.ts";
+import type { MemoryItem, MemoryKind, MemoryQuery } from "./types.ts";
+
+const KIND_WEIGHT: Record<MemoryKind, number> = {
+  preference: 3,
+  decision: 3,
+  person: 2,
+  project: 2,
+  procedure: 1,
+  fact: 1,
+  event: 0,
+};
+
+export function normalizeMemoryText(text: string): string {
+  return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+export function searchTerms(query: string): string[] {
+  const normalized = normalizeMemoryText(query);
+  const terms = new Set<string>();
+  for (const word of normalized.match(/[a-z0-9_]{2,}/g) ?? []) terms.add(word);
+  for (const run of normalized.match(/[\u3400-\u9fff]+/g) ?? []) {
+    terms.add(run);
+    if (run.length > 2) {
+      for (let index = 0; index < run.length - 1; index++) terms.add(run.slice(index, index + 2));
+    }
+  }
+  return [...terms];
+}
+
+export function isMemoryExpired(item: MemoryItem, now = Date.now()): boolean {
+  return item.validUntil !== undefined && item.validUntil <= now;
+}
+
+export function scoreMemoryItem(item: MemoryItem, query: string, terms: readonly string[], now = Date.now()): number {
+  const text = normalizeMemoryText(item.text);
+  const tags = item.tags.map(normalizeMemoryText);
+  const normalizedQuery = normalizeMemoryText(query);
+  let score = 0;
+  if (normalizedQuery.length > 0 && text.includes(normalizedQuery)) score += 14;
+  for (const term of terms) {
+    if (text.includes(term)) score += Math.min(6, term.length);
+    if (tags.some((tag) => tag.includes(term))) score += 4;
+  }
+  if (score === 0) return 0;
+  score += KIND_WEIGHT[item.kind];
+  const ageDays = Math.max(0, (now - item.updatedAt) / 86_400_000);
+  score += Math.max(0, 4 - ageDays / 14);
+  return score * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4);
+}
+
+export function rankMemoryItems(items: readonly MemoryItem[], query: string, options: MemoryQuery = {}, now = Date.now()): MemoryItem[] {
+  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const candidates = filterMemoryItems(items, options, now);
+  if (query.trim().length === 0) {
+    return [...candidates]
+      .sort((a, b) => b.updatedAt - a.updatedAt || KIND_WEIGHT[b.kind] - KIND_WEIGHT[a.kind])
+      .slice(0, limit);
+  }
+  const terms = searchTerms(query);
+  return candidates
+    .map((item) => ({ item, score: scoreMemoryItem(item, query, terms, now) }))
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt)
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+export function filterMemoryItems(items: readonly MemoryItem[], options: MemoryQuery = {}, now = Date.now()): MemoryItem[] {
+  return items.filter((item) => {
+    if (!options.includeExpired && isMemoryExpired(item, now)) return false;
+    if (options.kind !== undefined && item.kind !== options.kind) return false;
+    if (options.scope !== undefined && item.scope !== options.scope) return false;
+    if (item.scope === "conversation" && options.conversationId !== undefined && item.conversationId !== options.conversationId) {
+      return false;
+    }
+    return true;
+  });
+}
+
+/**
+ * Contradiction handling.
+ *
+ * A new memory can declare that it replaces an older one. The old item is kept
+ * (never deleted) so the user can audit what the agent used to believe; it is
+ * simply given an expiry so ranking stops returning it. Returns the ids that
+ * were actually superseded.
+ */
+export function applySupersede(
+  items: MemoryItem[],
+  replacementId: string,
+  supersededIds: readonly string[],
+  now = Date.now(),
+): string[] {
+  const applied: string[] = [];
+  for (const id of new Set(supersededIds)) {
+    if (id === replacementId) continue;
+    const old = items.find((item) => item.id === id);
+    if (!old) continue;
+    if (old.validUntil !== undefined && old.validUntil <= now) continue;
+    old.validUntil = now;
+    old.updatedAt = now;
+    old.revision += 1;
+    applied.push(old.id);
+  }
+  return applied;
+}
+
+export function memoryStats(items: readonly MemoryItem[], now = Date.now()) {
+  const byKind: Record<string, number> = {};
+  let expired = 0;
+  let superseded = 0;
+  for (const item of items) {
+    byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
+    if (isMemoryExpired(item, now)) expired += 1;
+    if (item.supersedes !== undefined) superseded += 1;
+  }
+  return { total: items.length, expired, superseded, byKind };
+}
+
+/**
+ * Hybrid ranking: keyword score plus cosine similarity from the vector index.
+ *
+ * Keyword score stays authoritative because it is explainable — a user can see
+ * why a memory matched. Vector similarity only re-orders and rescues items that
+ * keyword matching missed entirely (paraphrase, word order, partial tokens).
+ * Items with no similarity entry score exactly as they do today.
+ */
+export function rankMemoryItemsHybrid(
+  items: readonly MemoryItem[],
+  query: string,
+  options: MemoryQuery = {},
+  similarities: ReadonlyMap<string, number> = new Map(),
+  now = Date.now(),
+): MemoryItem[] {
+  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const candidates = filterMemoryItems(items, options, now);
+  if (query.trim().length === 0) {
+    return [...candidates]
+      .sort((a, b) => b.updatedAt - a.updatedAt || KIND_WEIGHT[b.kind] - KIND_WEIGHT[a.kind])
+      .slice(0, limit);
+  }
+  const terms = searchTerms(query);
+  const scored = candidates.map((item) => {
+    const keyword = scoreMemoryItem(item, query, terms, now);
+    const similarity = Math.max(0, similarities.get(item.id) ?? 0);
+    // A vector hit alone is weak evidence; require 0.35 cosine before it can
+    // surface an item that keyword search would have dropped.
+    const vector = similarity >= 0.35 ? similarity * 12 : 0;
+    const base = keyword + vector;
+    if (base === 0) return { item, score: 0 };
+    const recency = keyword > 0 ? 0 : Math.max(0, 3 - Math.max(0, (now - item.updatedAt) / 86_400_000) / 30);
+    return { item, score: (base + recency) * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4) };
+  });
+  return scored
+    .filter((entry) => entry.score > 0)
+    .sort((a, b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt)
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+export function legacyFactToMemory(fact: MemoryFact): MemoryItem {
+  return {
+    id: fact.id,
+    text: fact.text,
+    kind: "fact",
+    scope: "global",
+    tags: [...fact.tags],
+    source: "user",
+    confidence: 1,
+    createdAt: fact.createdAt,
+    updatedAt: fact.updatedAt,
+    useCount: 0,
+    revision: 1,
+  };
+}
+
+export function memoryToLegacyFact(item: MemoryItem): MemoryFact {
+  return {
+    id: item.id,
+    text: item.text,
+    tags: [...item.tags],
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt,
+  };
+}
+
+export function clampConfidence(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value)) return 1;
+  return Math.min(1, Math.max(0, value));
+}
+
+export function formatMemoryItem(item: MemoryItem): string {
+  const expiry = item.validUntil !== undefined ? `, expires ${new Date(item.validUntil).toISOString()}` : "";
+  return `- [${item.id}] (${item.kind}/${item.scope}, confidence ${item.confidence.toFixed(2)}${expiry}) ${item.text}${
+    item.tags.length > 0 ? ` (tags: ${item.tags.join(", ")})` : ""
+  }`;
+}

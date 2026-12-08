@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>aedot · 连接中</title>
+    <style>
+      * { box-sizing: border-box; }
+      html, body { height: 100%; margin: 0; }
+      body {
+        font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: #f6f7f9;
+        color: #181818;
+        display: grid;
+        place-items: center;
+      }
+      main { text-align: center; padding: 32px; }
+      h1 { font-size: 20px; font-weight: 600; margin: 0 0 8px; }
+      p { color: #6a6a6a; font-size: 14px; margin: 0; }
+      .dot { display: inline-block; width: 6px; height: 6px; border-radius: 99px; background: #1d4ed8; margin-left: 4px; }
+      button { margin-top: 20px; padding: 9px 16px; border: 0; border-radius: 10px; background: #2563eb; color: white; font: inherit; font-size: 14px; cursor: pointer; }
+      button:hover { opacity: .9; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>aedot<span class="dot"></span></h1>
+      <p id="msg">正在启动本地服务…</p>
+      <button id="retry" hidden>重试</button>
+    </main>
+    <script>
+      const url = "http://127.0.0.1:4317/api/health";
+      const msg = document.getElementById("msg");
+      const retry = document.getElementById("retry");
+      let tries = 0;
+      async function check() {
+        try {
+          const r = await fetch(url, { cache: "no-store" });
+          if (r.ok) {
+            location.replace("http://127.0.0.1:4317/");
+            return;
+          }
+        } catch (_) {}
+        tries++;
+        if (tries > 6) {
+          msg.textContent = "本地服务没有启动。请检查 Magpie 和后端日志。";
+          retry.hidden = false;
+          return;
+        }
+        msg.textContent = "正在启动本地服务… (" + tries + ")";
+        setTimeout(check, 500);
+      }
+      retry.addEventListener("click", () => { tries = 0; check(); });
+      check();
+    </script>
+  </body>
+</html>

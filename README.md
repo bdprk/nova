@@ -1,0 +1,325 @@
+# aedot
+
+A durable, single-user personal agent that lives on your own machine or a small
+VPS. Chat through the web client or seven IM platforms, with structured memory,
+skills, MCP tools, reminders, scheduled routines, a private workspace, and a
+policy engine — all backed by SQLite through
+[`@earendil-works/pi-durable`](https://www.npmjs.com/package/@earendil-works/pi-durable).
+
+aedot is intentionally a single-user product, not a multi-tenant SaaS. The
+roadmap in [`docs/ROADMAP.md`](docs/ROADMAP.md) defines v1.0 scope and what is
+explicitly out of scope. Channel setup, per-platform limits, and the real-world
+caveats of each integration are documented in
+[`docs/CHANNELS.md`](docs/CHANNELS.md). Design rationale — why memory is local,
+why the sandbox is an interface, and why IM adapters sit outside the agent — is
+in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Verification status and known gaps are in [`docs/DELIVERY.md`](docs/DELIVERY.md).
+The comparison against OpenDot — what was kept, what was replaced, and why — is
+in [`docs/OPENDOT.md`](docs/OPENDOT.md).
+
+## Screenshots
+
+![Memory drawer: hybrid recall, revision badges, expired items](docs/screenshots/memory.png)
+
+![Goal cards in the transcript: in progress and completed with evidence](docs/screenshots/goals.png)
+
+Both images are captured from a seeded local instance with a headless browser,
+not mockups.
+
+## What it does
+
+- **Durable chats** — every message, model turn, tool call, and task checkpoint is committed to SQLite before it is shown. Restart the process mid-run and it resumes from the last checkpoint.
+- **Long-term memory** — `remember`, `recall`, and `forget` tools backed by a session document shared across conversations.
+- **Structured memory** — every memory has a kind (`fact`, `preference`, `person`,
+  `project`, `decision`, `procedure`, `event`), a scope (`global` or
+  `conversation`), confidence, revision, tags, and optional expiry. Ranking mixes
+  keyword matching, kind weight, recency, and confidence. Legacy `facts` are
+  migrated automatically on open.
+- **Hybrid recall** — an optional local vector index (`data/memory-vectors.sqlite`)
+  adds cosine similarity to the keyword score, so a typo or a paraphrase can
+  still find the right memory. The default provider is offline and needs no key;
+  an OpenAI-compatible embedding endpoint is available for better semantics.
+  Keyword hits always outrank fuzzy ones. New memories can `supersede` older
+  ones: the old item is expired but kept for audit.
+- **Skills** — a `SKILL.md` registry under `data/skills`. The agent sees names and
+  descriptions, then loads full instructions with `load_skill`. Create and delete
+  skills from the web UI or the API.
+- **Skill Forge** — turn a finished conversation into a draft `SKILL.md`. Drafts
+  land in `data/skills-drafts` and stay inert until you review and enable them, so
+  the agent never writes its own permissions.
+- **Goals** — a durable multi-turn delegation: objective, completion criteria,
+  optional turn/minute budget, and evidence. The agent reports progress with
+  goal tools; the UI blocks "done" until every criterion is checked.
+- **Flight Recorder** — the whole conversation as one timeline (user, assistant,
+  tool, error, with counts and timings). Fork from any message to branch a new
+  conversation, or distil the transcript into a skill draft. It reads the entries
+  pi-durable already commits, so it adds no second write path.
+- **MCP** — stdio and Streamable HTTP servers via
+  [`@earendil-works/pi-mcp`](https://www.npmjs.com/package/@earendil-works/pi-mcp),
+  configured in `data/mcp/servers.json`, with status and tool discovery.
+- **Policy engine** — first-match rules in `data/policy.json` for allow / ask /
+  deny decisions on tools, paths, URLs, and commands.
+- **Command execution** — off by default. Three providers share one interface:
+  `microsandbox` boots a hardware-isolated Linux microVM on Windows/macOS/Linux
+  with only the workspace bind-mounted; `opensandbox` runs the command in a
+  container on a remote control plane (the VPS path); `local` is a
+  workspace-confined host runner. Only the first two are isolation.
+- **Seven IM channels** — Feishu/Lark, Telegram, Discord, DingTalk, QQ, WeChat
+  (Tencent iLink), and WhatsApp. Single-owner per channel, deduplication, reply
+  chunking, config UI, test send, and QR onboarding for WeChat and WhatsApp.
+- **Event log** — JSONL records under `data/logs` for host lifecycle, memory
+  changes, channel updates, and policy changes.
+- **Reminders** — durable sleeping tasks. A reminder survives restarts and posts a passive entry plus a notification when it fires; it does not burn model tokens just to remind you.
+- **Routines** — scheduled prompts ("every day at 08:00", "every 2 hours", "once at..."). Each run posts into its conversation, survives restarts, and adds a notification when it finishes.
+- **Private workspace** — `list_files`, `read_file`, `write_file`, `edit_file`, and `search_files` confined to `data/workspace`.
+- **Approvals for file changes** — overwriting or editing an existing workspace file parks the tool on a durable approval signal. The web UI shows a pending bar; the run resumes only after Allow or Deny, even across a restart.
+- **Approvals for commands** — the default policy answers `ask` for `run_command`, so a command parks on the same durable signal before anything executes.
+- **Web fetch** — `fetch_url` with private-network blocking; disabled networking simply returns a tool error.
+- **Web UI + CLI** — a dependency-free browser client streamed over SSE, and a terminal client that talks to the same server.
+
+## Web client
+
+The browser client is plain HTML, CSS, and JavaScript with no build step. It uses a neutral light canvas, one functional accent, Geist (bundled under the SIL Open Font License), and secondary actions that stay hidden until hover or focus. Conversation switches and drawers use the View Transitions API when the tab is visible and slowly degrade to a CSS transition otherwise; `prefers-reduced-motion` removes movement.
+
+## Requirements
+
+- Node.js 24 or newer (uses the built-in `node:sqlite`).
+- A model provider. aedot reuses the local pi CLI configuration by default, or reads standard provider environment variables.
+
+## Quick start
+
+```bash
+npm install
+npm start
+# open http://127.0.0.1:4317
+```
+
+The first start creates `data/aedot.sqlite` and `data/workspace`. Use the model picker in the header to switch models for the current conversation.
+
+### Model configuration
+
+aedot looks for a model in this order:
+
+1. `aedot.config.json` / environment (`AEDOT_PROVIDER`, `AEDOT_MODEL`).
+2. The local pi config at `~/.pi/agent/models.json` (or `PI_AGENT_DIR`), using its default provider and model. Credentials stay in pi's config; aedot only reads them at runtime.
+3. Standard environment keys: `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `DEEPSEEK_API_KEY`, `GOOGLE_API_KEY` / `GEMINI_API_KEY`.
+
+If nothing is configured, the server exits with a message explaining what to set.
+
+### CLI
+
+```bash
+npm run ask -- "帮我看看工作区里有哪些文件"
+npm run ask -- --new "开始一个新对话"
+```
+
+With no message, the CLI opens a small REPL (`/new`, `/stop`, `/compact`, `/status`, `/exit`). It talks to the running server, so only one process ever writes the database.
+
+## Configuration
+
+Copy `.env.example` to `.env` or create `aedot.config.json`. Environment variables win.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AEDOT_HOST` | `127.0.0.1` | Bind address. Keep it loopback unless you add a token. |
+| `AEDOT_PORT` | `4317` | HTTP port. |
+| `AEDOT_TOKEN` | unset | Require `Authorization: Bearer <token>` or `?token=` for `/api/*`. |
+| `AEDOT_DATA_DIR` | `./data` | SQLite, workspace, runtime files. |
+| `AEDOT_WORKSPACE` | `<data>/workspace` | Root for the file tools. |
+| `AEDOT_PROVIDER` | pi default | Provider id to use. |
+| `AEDOT_MODEL` | pi default | Model id within that provider. Model ids may contain `/`. |
+| `AEDOT_THINKING` | `medium` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
+| `AEDOT_DISPLAY_NAME` | `there` | How the agent addresses you. |
+| `AEDOT_PERSONA` | unset | Extra standing instructions appended to the system prompt. |
+| `AEDOT_ALLOW_PRIVATE_FETCH` | `false` | Allow `fetch_url` to reach loopback/private addresses. |
+| `AEDOT_SANDBOX` | `none` | `none`, `local`, `microsandbox`, or `opensandbox`. Only the last two isolate. |
+| `AEDOT_SANDBOX_IMAGE` | `alpine:3.20` | OCI image for the microVM / remote container. |
+| `AEDOT_SANDBOX_NETWORK` | `deny` | `deny` or `allow` egress from the VM/container. |
+| `AEDOT_SANDBOX_TIMEOUT_SECONDS` | `300` | Hard ceiling for one command (1–3600). |
+| `AEDOT_SANDBOX_SERVER` | unset | OpenSandbox control plane, e.g. `sandbox.example.com:8080`. |
+| `AEDOT_SANDBOX_API_KEY` | unset | OpenSandbox API key. |
+| `AEDOT_CHANNELS_AUTOSTART` | `true` | Start enabled IM channels at boot. |
+| `AEDOT_LOG_EVENTS` | `true` | Write JSONL event logs. |
+| `AEDOT_SERVER` | `http://<host>:<port>` | CLI only: where the server lives. |
+| `AEDOT_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
+| `AEDOT_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
+| `AEDOT_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
+| `AEDOT_EMBEDDING_MODEL` | unset | Embedding model id, e.g. `text-embedding-3-small`. |
+| `AEDOT_EMBEDDING_DIM` | `1536` | Vector dimensions; must match the model. |
+
+## Architecture
+
+```
+src/
+  server.ts            HTTP API, SSE, static web client
+  host.ts              Harness lifecycle, managers, conversation/memory/reminder/routine operations
+  models.ts            pi-ai provider setup, reusing pi config or env keys
+  config.ts            .env/config loading and paths
+  docs.ts              typed durable documents and entries
+  memory/              memory types, ranking, embeddings, vector index, search
+  skills/              SKILL.md registry
+  mcp/                 MCP server manager
+  policy/              allow/ask/deny rule engine
+  sandbox/             SandboxProvider: none / local / microsandbox / opensandbox
+  observability/       JSONL event log
+  channels/            channel types, manager, and 7 adapters
+  extensions/
+    persona.ts         identity, local time, current_time
+    memory.ts          remember / recall / update_memory / forget
+    skills.ts          list_skills / load_skill / create_skill / delete_skill
+    mcp.ts             mcp_servers / mcp_tools / mcp_call
+    sandbox.ts         sandbox_status / run_command
+    reminders.ts       durable reminder task + tools
+    routines.ts        durable scheduled routines + tools
+    files.ts           sandboxed workspace tools
+    web.ts             ssrf-guarded fetch_url
+  cli.ts               terminal client
+web/                   vanilla HTML/CSS/JS client (no build step)
+```
+
+- One `Harness` owns one SQLite file. The HTTP server is the only writer.
+- Conversations are pi-durable conversations. The UI streams a conversation's structural view over SSE.
+- Memory, chat metadata, reminders, routines, notifications, approvals, and
+  channel links are session-scoped pi-durable documents. Memory entries are
+  structured (`kind`, `scope`, `confidence`, `revision`, tags, expiry) rather
+  than a flat fact list.
+- Skills, MCP definitions, policy, channel configuration, and event logs live in
+  files under `data/` and are owned by their corresponding managers.
+- Reminders and routines are durable pi-durable tasks. They sleep without holding a process and are resumed by `harness.resume()` after a restart.
+- The model is accessed through `@earendil-works/pi-ai`; the browser never sees provider credentials.
+
+### HTTP API
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/health` | Process, model, storage, workspace info. |
+| `GET` | `/api/bootstrap` | UI snapshot: conversations, models, memory, reminders, routines, notifications, usage. |
+| `GET/POST` | `/api/conversations` | List or create conversations. |
+| `GET` | `/api/conversations/:id/messages` | Transcript page (`before`, `limit`). |
+| `GET` | `/api/conversations/:id/stream` | SSE view stream. |
+| `POST` | `/api/conversations/:id/messages` | Submit input (`text`, optional `requestId`). |
+| `POST` | `/api/conversations/:id/ask` | Submit and wait for the final answer. |
+| `POST` | `/api/conversations/:id/abort` | Stop the current run. |
+| `POST` | `/api/conversations/:id/compact` | Compact older context. |
+| `PATCH` | `/api/conversations/:id` | Title, archive flag, model, thinking level. |
+| `GET/POST/DELETE` | `/api/memory` | List, add, delete long-term facts. |
+| `PATCH` | `/api/memory/:id` | Update a memory item. |
+| `GET/POST` | `/api/skills` | List or create skills. |
+| `GET/DELETE` | `/api/skills/:id` | Read or delete a skill. |
+| `GET` | `/api/mcp` | MCP server status. |
+| `POST` | `/api/mcp/:name/connect` | Connect one MCP server. |
+| `GET` | `/api/mcp/:name/tools` | List tools for one server. |
+| `GET/PUT` | `/api/policy` | Read or replace the policy file. |
+| `GET` | `/api/sandbox` | Sandbox mode, availability, isolation flag, image, network. |
+| `POST` | `/api/sandbox/probe` | Reachability check; creates a throwaway remote sandbox for `opensandbox`. |
+| `GET` | `/api/events/log` | Recent JSONL events. |
+| `GET` | `/api/channels` | Channel status and conversation links. |
+| `PUT` | `/api/channels/:id` | Update channel config. |
+| `POST` | `/api/channels/:id/start\|stop` | Start or stop one channel. |
+| `GET` | `/api/channels/:id/qr` | QR onboarding data for WeChat or WhatsApp. |
+| `POST` | `/api/channels/:id/test` | Send a test message. |
+| `GET/POST` | `/api/reminders` | List or create reminders. |
+| `POST` | `/api/reminders/:id/cancel` | Cancel a reminder. |
+| `GET/POST` | `/api/routines` | List or create routines. |
+| `POST` | `/api/routines/:id/cancel` | Cancel a routine. |
+| `GET` | `/api/approvals` | List pending and decided file approvals. |
+| `POST` | `/api/approvals/:id/decision` | Allow or deny a parked file change. |
+| `GET/POST` | `/api/notifications` | List notifications and mark them read. |
+| `GET` | `/api/events` | SSE stream of session documents. |
+| `GET` | `/api/usage` | Token and cost totals. |
+| `GET` | `/api/conversations/:id/timeline` | Flight Recorder timeline (`limit`). |
+| `POST` | `/api/conversations/:id/fork` | Fork a conversation at an entry (`at`, `title`). |
+| `POST` | `/api/conversations/:id/forge-skill` | Draft a `SKILL.md` from the conversation. |
+| `GET/POST` | `/api/goals` | List or create goals. |
+| `POST` | `/api/goals/:id/criterion` | Check or uncheck a completion criterion. |
+| `POST` | `/api/goals/:id/evidence` | Attach evidence to a goal. |
+| `POST` | `/api/goals/:id/status` | Pause, resume, finish, fail, or reopen. |
+| `DELETE` | `/api/goals/:id` | Delete a goal. |
+| `GET` | `/api/skill-drafts` | List forged skill drafts. |
+| `POST` | `/api/skill-drafts/:id/approve\|discard` | Review a draft. |
+| `DELETE` | `/api/skill-drafts/:id` | Delete a draft. |
+
+Request and response bodies are JSON. `/stream` and `/events` are `text/event-stream`.
+
+## Safety
+
+- The server binds to `127.0.0.1` by default and has no login screen. Do not expose it to the internet without setting `AEDOT_TOKEN` and putting it behind a proper proxy.
+- File tools reject absolute paths, `..`, and symlink escapes; they only operate under the workspace directory.
+- `fetch_url` blocks loopback, link-local, private, and multicast addresses unless `AEDOT_ALLOW_PRIVATE_FETCH=true`.
+- Overwriting or editing an existing workspace file requires an explicit Allow from the UI. Creating a new file does not. The approval is a durable signal, so a restart does not lose the pending question.
+- The workspace is a folder boundary, not a security boundary. Use
+  `AEDOT_SANDBOX=microsandbox` or `opensandbox` when commands must be contained.
+- Command execution is off by default. `AEDOT_SANDBOX=local` runs commands on
+  the host; it is not a container or VM. A configured but unavailable sandbox
+  fails the tool call — it never falls back to host execution.
+- Channel credentials are stored in `data/channels/channels.json`. Secret fields
+  are masked in the API and never written to the event log.
+- WhatsApp uses an unofficial Web client. Your number may be banned; use a
+  dedicated number. WeChat uses Tencent iLink and may expire its session.
+
+## Desktop app (MyGo)
+
+A native Windows desktop app is available under [`desktop/`](desktop/README.md). It wraps the same web UI in a WebView2 window, starts the local Node backend automatically, adds a tray and login startup, and can optionally manage the Magpie reverse tunnel in Go. The packaged installer is `desktop/build/windows-amd64/aedot-setup-0.1.0-amd64.exe`.
+
+aedot also ships a Magpie agent plugin under [`integrations/magpie-agent`](integrations/magpie-agent/README.md): an **aedot** row appears on Magpie's Agents page, and the model picked there becomes aedot's default model (`%USERPROFILE%\.aedot\config.env`).
+
+## Deployment
+
+A Debian 12 VPS deployment (systemd + nginx + Let's Encrypt, with basic auth and SSE-safe proxying) lives under [`deploy/`](deploy/README.md). It is deployed on the Huawei Cloud Singapore host and leaves the existing `mail.bdprk.com` nginx site untouched.
+
+Live instance: **https://aedot.188.239.19.15.sslip.io** (basic auth; credentials are not stored in this repository).
+
+The model path is a reverse SSH tunnel from the Windows host to the VPS loopback: aedot on the VPS reaches the tunnel endpoint at `127.0.0.1:13425`, which forwards to Magpie on the PC, so the PC's Magpie model catalog is used without exposing the gateway publicly. The PC and Magpie must stay running; the tunnel reconnects automatically and starts at logon.
+
+## Development
+
+```bash
+npm run typecheck
+npm test           # unit tests for memory, policy, and channel ownership
+npm run dev        # tsx watch
+npm run smoke      # one model round-trip through the configured provider
+```
+
+`npm run dev` and `npm start` run TypeScript directly with `tsx`. There is no build output to manage.
+
+## Design notes and references
+
+This project was built by reading the pi-durable specification and examples, then borrowing architecture ideas — not code — from several open-source personal agents:
+
+- [`earendil-works/pi`](https://github.com/earendil-works/pi) / `@earendil-works/pi-durable`: the durable harness, documents, tasks, sleeps, and view stream.
+- [`disler/durable-pi`](https://github.com/disler/durable-pi): a small device-owned backend, SQLite per agent, clients that receive committed state.
+- [`TannerMidd/pi-pocket`](https://github.com/TannerMidd/pi-pocket): mobile-first chat over durable pi.
+- [`smixs/pi-durable-telegram`](https://github.com/smixs/pi-durable-telegram): an always-on gateway that keeps history in SQLite.
+- [`composio-community/open-dot`](https://github.com/composio-community/open-dot) and [`meetopenbot/openbot`](https://github.com/meetopenbot/openbot): local-first event streaming, routines, approvals, and one server that owns agent state.
+- [`CopilotKit/OpenDots`](https://github.com/CopilotKit/OpenDots): specialist agents and documents as first-class workspace objects.
+
+Longer architecture notes on Muse/nanoMuse, Grok Bot, and Dots/Open Dot — and
+what aedot did or did not borrow — are in
+[`docs/reference-notes.md`](docs/reference-notes.md). The decisions that follow
+from those notes are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+aedot's own contribution is the combination: a single-user durable harness,
+structured memory, skills, MCP, a policy engine, pluggable command sandboxes,
+seven IM adapters, a dependency-free web client, and a CLI over the same API.
+
+## Limitations
+
+- Routines run while the server process runs. Sleeps are durable, so a missed run fires on the next start, but there is no wake-on-LAN or background service installer yet.
+- Web search is not included; `fetch_url` only reads a URL you or the model already has.
+- Memory ranking is keyword-first with an optional vector layer. Vectors are
+  brute-force cosine over a capped in-memory map, not `sqlite-vec`; the index is
+  derived state and can be deleted at any time.
+- `AEDOT_SANDBOX=local` is not isolation. Use `microsandbox` (verified on
+  Windows) or `opensandbox` (needs a reachable control plane) for a real
+  boundary.
+- Channel adapters are implemented against the documented protocols but require
+  real credentials and a live smoke test per platform before production use.
+- `AEDOT_SANDBOX=local` is a host runner, not isolation. With `microsandbox` or
+  `opensandbox`, the guest only sees the bind-mounted workspace; the network is
+  denied unless `AEDOT_SANDBOX_NETWORK=allow`.
+- Streamed assistant text is persisted through pi-durable's progress commits; a power loss can lose the last second of a stream, not the answer entry.
+- Windows is the primary target. Paths and the CLI work on macOS/Linux, but the launcher is not packaged.
+
+## License
+
+MIT. See `LICENSE`.

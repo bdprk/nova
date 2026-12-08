@@ -1,0 +1,2438 @@
+/* aedot web client — no framework, no build step. */
+(() => {
+  "use strict";
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+  const params = new URLSearchParams(location.search);
+  const storedToken = localStorage.getItem("aedot.token") || "";
+  const token = params.get("token") || storedToken;
+  if (token) localStorage.setItem("aedot.token", token);
+  if (params.has("token")) {
+    params.delete("token");
+    const query = params.toString();
+    history.replaceState(null, "", location.pathname + (query ? `?${query}` : ""));
+  }
+
+  const state = {
+    health: null,
+    models: [],
+    conversations: [],
+    activeId: null,
+    entries: [],
+    entryMap: new Map(),
+    rendered: new Set(),
+    oldestId: null,
+    hasMore: false,
+    docs: {},
+    live: null,
+    busy: false,
+    fullRender: false,
+    activeStream: null,
+    globalStream: null,
+    streamOpen: false,
+    globalOpen: false,
+    notifications: { items: [] },
+    reminders: { items: [] },
+    routines: { items: [] },
+    goals: { items: [] },
+    approvals: { items: [] },
+    memory: { facts: [], items: [] },
+    channels: [],
+    channelLinks: [],
+    skills: [],
+    skillDrafts: [],
+    mcp: [],
+    policy: null,
+    sandbox: null,
+    usage: null,
+    knownNotifications: new Set(),
+    drawer: null,
+    drawerTrigger: null,
+    pendingRender: false,
+    lastDay: null,
+  };
+
+  const els = {
+    app: $("#app"),
+    sidebar: $("#sidebar"),
+    chatList: $("#chatList"),
+    chatTitle: $("#chatTitle"),
+    messageList: $("#messageList"),
+    messages: $("#messages"),
+    emptyState: $("#emptyState"),
+    input: $("#input"),
+    sendBtn: $("#sendBtn"),
+    stopBtn: $("#stopBtn"),
+    modelSelect: $("#modelSelect"),
+    compactBtn: $("#compactBtn"),
+    statusDot: $("#statusDot"),
+    statusBtn: $("#statusBtn"),
+    memoryCount: $("#memoryCount"),
+    reminderCount: $("#reminderCount"),
+    routineCount: $("#routineCount"),
+    goalCount: $("#goalCount"),
+    channelCount: $("#channelCount"),
+    skillCount: $("#skillCount"),
+    notificationCount: $("#notificationCount"),
+    drawer: $("#drawer"),
+    drawerTitle: $("#drawerTitle"),
+    drawerBody: $("#drawerBody"),
+    overlay: $("#overlay"),
+    toasts: $("#toasts"),
+    activity: $("#activity"),
+    approvalBar: $("#approvalBar"),
+    topbar: $("#topbar"),
+    nav: $("#nav"),
+    navPill: $("#navPill"),
+    srStatus: $("#srStatus"),
+  };
+
+  const timeFmt = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+  const dayFmt = new Intl.DateTimeFormat(undefined, { year: "numeric", month: "short", day: "numeric" });
+  const fullFmt = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  const ICON_PATHS = {
+    close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    trash: '<path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/>',
+    clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/>',
+    arrow: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+    repeat: '<path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/>',
+    target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+  };
+
+  function iconSvg(name) {
+    return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${ICON_PATHS[name] || ""}</svg>`;
+  }
+
+  function prefersReducedMotion() {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  }
+
+  function canUseViewTransition() {
+    return Boolean(document.startViewTransition) && document.visibilityState === "visible" && !prefersReducedMotion();
+  }
+
+  function withViewTransition(update, kind) {
+    if (!canUseViewTransition()) {
+      update();
+      return;
+    }
+    const root = document.documentElement;
+    if (kind === "drawer") root.classList.add("vt-drawer");
+    let applied = false;
+    const run = () => {
+      if (applied) return;
+      applied = true;
+      update();
+    };
+    try {
+      const transition = document.startViewTransition(run);
+      transition.ready.catch(() => {
+        run();
+      });
+      transition.finished.catch(() => {
+        if (!applied) run();
+        if (kind === "drawer") root.classList.remove("vt-drawer");
+      });
+    } catch {
+      if (kind === "drawer") root.classList.remove("vt-drawer");
+      run();
+    }
+  }
+
+  function inlineMarkdown(text) {
+    const escaped = escapeHtml(text);
+    const codeParts = escaped.split(/(`[^`]+`)/g);
+    return codeParts
+      .map((part) => {
+        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+          return `<code>${part.slice(1, -1)}</code>`;
+        }
+        let output = part;
+        output = output.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+          return `<a href="${url}" target="_blank" rel="noreferrer noopener">${label}</a>`;
+        });
+        output = output.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+        output = output.replace(/__([^_]+)__/g, "<strong>$1</strong>");
+        output = output.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+        output = output.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+        return output;
+      })
+      .join("");
+  }
+
+  function codeBlockHtml(code, lang) {
+    const language = (lang || "").replace(/[^\w+-]/g, "").slice(0, 20);
+    return `<div class="code-wrap${language ? " has-lang" : ""}"><pre><code>${escapeHtml(code)}</code></pre>${
+      language ? `<span class="code-lang">${escapeHtml(language)}</span>` : ""
+    }<button class="copy-code" type="button">复制</button></div>`;
+  }
+
+  function renderMarkdown(source) {
+    const lines = String(source ?? "").replace(/\r\n/g, "\n").split("\n");
+    const html = [];
+    let paragraph = [];
+    let index = 0;
+
+    const flushParagraph = () => {
+      if (paragraph.length === 0) return;
+      html.push(`<p>${paragraph.map(inlineMarkdown).join("<br>")}</p>`);
+      paragraph = [];
+    };
+
+    while (index < lines.length) {
+      const line = lines[index];
+
+      if (/^\s*```/.test(line)) {
+        flushParagraph();
+        const lang = line.replace(/^\s*```/, "").trim();
+        const code = [];
+        index++;
+        while (index < lines.length && !/^\s*```/.test(lines[index])) {
+          code.push(lines[index]);
+          index++;
+        }
+        index++;
+        html.push(codeBlockHtml(code.join("\n"), lang));
+        continue;
+      }
+
+      if (/^\s*$/.test(line)) {
+        flushParagraph();
+        index++;
+        continue;
+      }
+
+      const heading = line.match(/^(#{1,4})\s+(.*)$/);
+      if (heading) {
+        flushParagraph();
+        const level = heading[1].length;
+        html.push(`<h${level}>${inlineMarkdown(heading[2])}</h${level}>`);
+        index++;
+        continue;
+      }
+
+      if (/^\s*([-*_])\s*\1\s*\1[\s-*_]*$/.test(line)) {
+        flushParagraph();
+        html.push("<hr>");
+        index++;
+        continue;
+      }
+
+      if (/^\s*>\s?/.test(line)) {
+        flushParagraph();
+        const quote = [];
+        while (index < lines.length && /^\s*>\s?/.test(lines[index])) {
+          quote.push(lines[index].replace(/^\s*>\s?/, ""));
+          index++;
+        }
+        html.push(`<blockquote>${quote.map(inlineMarkdown).join("<br>")}</blockquote>`);
+        continue;
+      }
+
+      if (/^\s*[-*+]\s+/.test(line)) {
+        flushParagraph();
+        const items = [];
+        while (index < lines.length && /^\s*[-*+]\s+/.test(lines[index])) {
+          items.push(lines[index].replace(/^\s*[-*+]\s+/, ""));
+          index++;
+        }
+        html.push(`<ul>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join("")}</ul>`);
+        continue;
+      }
+
+      if (/^\s*\d+[.)]\s+/.test(line)) {
+        flushParagraph();
+        const items = [];
+        while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
+          items.push(lines[index].replace(/^\s*\d+[.)]\s+/, ""));
+          index++;
+        }
+        html.push(`<ol>${items.map((item) => `<li>${inlineMarkdown(item)}</li>`).join("")}</ol>`);
+        continue;
+      }
+
+      if (line.includes("|") && index + 1 < lines.length && /^\s*\|?[\s:|-]+\|[\s:|-]*$/.test(lines[index + 1])) {
+        flushParagraph();
+        const parseRow = (row) =>
+          row
+            .trim()
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((cell) => cell.trim());
+        const header = parseRow(line);
+        index += 2;
+        const rows = [];
+        while (index < lines.length && lines[index].includes("|")) {
+          rows.push(parseRow(lines[index]));
+          index++;
+        }
+        html.push(
+          `<table><thead><tr>${header.map((cell) => `<th>${inlineMarkdown(cell)}</th>`).join("")}</tr></thead><tbody>${rows
+            .map((row) => `<tr>${row.map((cell) => `<td>${inlineMarkdown(cell)}</td>`).join("")}</tr>`)
+            .join("")}</tbody></table>`,
+        );
+        continue;
+      }
+
+      if (line.startsWith("@@CODE")) {
+        flushParagraph();
+        index++;
+        continue;
+      }
+
+      paragraph.push(line);
+      index++;
+    }
+    flushParagraph();
+    return html.join("\n");
+  }
+
+  function contentText(content) {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.filter((part) => part && part.type === "text").map((part) => part.text).join("");
+  }
+
+  function entryTimestamp(entry) {
+    const message = entry?.model?.[0];
+    if (message && typeof message.timestamp === "number") return message.timestamp;
+    if (entry?.data && typeof entry.data === "object") {
+      if (typeof entry.data.firedAt === "number") return entry.data.firedAt;
+      if (typeof entry.data.createdAt === "number") return entry.data.createdAt;
+      if (typeof entry.data.at === "number") return entry.data.at;
+    }
+    return Date.now();
+  }
+
+  function dayKey(timestamp) {
+    const date = new Date(timestamp);
+    return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  }
+
+  function dayLabel(timestamp) {
+    const date = new Date(timestamp);
+    const now = new Date();
+    const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const key = dayKey(timestamp);
+    if (key === dayKey(now.getTime())) return "今天";
+    if (key === `${yesterday.getFullYear()}-${yesterday.getMonth() + 1}-${yesterday.getDate()}`) return "昨天";
+    return dayFmt.format(date);
+  }
+
+  function toolContentText(entry) {
+    const message = entry?.model?.[0];
+    if (!message) return "";
+    const parts = [];
+    for (const block of Array.isArray(message.content) ? message.content : []) {
+      if (block.type === "text") parts.push(block.text);
+      else parts.push(`[${block.type}]`);
+    }
+    return parts.join("\n");
+  }
+
+  function dateSeparator(timestamp) {
+    const separator = document.createElement("div");
+    separator.className = "date-sep";
+    separator.textContent = dayLabel(timestamp);
+    state.lastDay = dayKey(timestamp);
+    return separator;
+  }
+
+  function buildToolCard(name, bodyText, isError, args) {
+    const card = document.createElement("details");
+    card.className = `tool-call${isError ? " error" : ""}`;
+    const summary = document.createElement("summary");
+    const label = document.createElement("span");
+    label.className = "tool-name";
+    label.textContent = name || "tool";
+    const stateLabel = document.createElement("span");
+    stateLabel.className = "tool-state";
+    if (isError) {
+      stateLabel.textContent = "错误";
+      summary.append(label, stateLabel);
+    } else {
+      summary.append(label);
+    }
+    const body = document.createElement("div");
+    body.className = "tool-body";
+    if (args && typeof args === "object" && Object.keys(args).length > 0) {
+      const argsLine = document.createElement("div");
+      argsLine.className = "tool-args";
+      argsLine.textContent = JSON.stringify(args);
+      body.append(argsLine);
+    }
+    body.append(document.createTextNode(String(bodyText || "(空)").slice(0, 8000)));
+    card.append(summary, body);
+    return card;
+  }
+
+  function createEntryElement(entry) {
+    if (!entry || typeof entry !== "object") return null;
+    if (entry.kind === "pi.system") return null;
+
+    if (entry.kind === "pi.user") {
+      const message = entry.model?.[0];
+      const text = contentText(message?.content);
+      if (!text) return null;
+      const wrapper = document.createElement("div");
+      wrapper.className = "message user";
+      const inner = document.createElement("div");
+      inner.className = "user-inner";
+      const bubble = document.createElement("div");
+      bubble.className = "bubble";
+      bubble.textContent = text;
+      const time = document.createElement("div");
+      time.className = "time";
+      time.textContent = timeFmt.format(new Date(entryTimestamp(entry)));
+      inner.append(bubble, time);
+      wrapper.append(inner);
+      return wrapper;
+    }
+
+    if (entry.kind === "pi.assistant") {
+      const message = entry.model?.[0];
+      if (!message || !Array.isArray(message.content)) return null;
+      const text = contentText(message.content);
+      const thinking = message.content.filter((block) => block.type === "thinking").map((block) => block.thinking).join("\n");
+      const toolCalls = message.content.filter((block) => block.type === "toolCall");
+      if (!text && !thinking && toolCalls.length === 0) return null;
+
+      const wrapper = document.createElement("div");
+      wrapper.className = "message assistant";
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = "a";
+      const body = document.createElement("div");
+      body.className = "body";
+
+      if (thinking) {
+        const details = document.createElement("details");
+        details.className = "thinking";
+        const summary = document.createElement("summary");
+        summary.textContent = "思考";
+        const thinkingText = document.createElement("div");
+        thinkingText.className = "thinking-text";
+        thinkingText.textContent = thinking;
+        details.append(summary, thinkingText);
+        body.append(details);
+      }
+
+      if (text) {
+        const prose = document.createElement("div");
+        prose.className = "prose";
+        prose.innerHTML = renderMarkdown(text);
+        body.append(prose);
+      }
+
+      const time = document.createElement("div");
+      time.className = "time";
+      time.textContent = timeFmt.format(new Date(entryTimestamp(entry)));
+      body.append(time);
+      wrapper.append(avatar, body);
+      return wrapper;
+    }
+
+    if (entry.kind === "pi.tool-result") {
+      const message = entry.model?.[0];
+      if (!message) return null;
+      const wrapper = document.createElement("div");
+      wrapper.className = "message assistant tool-message";
+      const avatar = document.createElement("div");
+      avatar.className = "avatar";
+      avatar.textContent = "·";
+      const body = document.createElement("div");
+      body.className = "body";
+      body.append(buildToolCard(message.toolName, toolContentText(entry), Boolean(message.isError), undefined));
+      wrapper.append(avatar, body);
+      return wrapper;
+    }
+
+    if (entry.kind === "app.routine") {
+      const data = entry.data || {};
+      const card = document.createElement("div");
+      card.className = "reminder-card";
+      const icon = document.createElement("div");
+      icon.className = "reminder-icon";
+      icon.innerHTML = iconSvg("repeat");
+      const content = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = data.title || "日常";
+      const meta = document.createElement("span");
+      meta.textContent = fullFmt.format(new Date(data.runAt || Date.now()));
+      content.append(title, meta);
+      card.append(icon, content);
+      return card;
+    }
+
+    if (entry.kind === "app.reminder") {
+      const data = entry.data || {};
+      const card = document.createElement("div");
+      card.className = "reminder-card";
+      const icon = document.createElement("div");
+      icon.className = "reminder-icon";
+      icon.innerHTML = iconSvg("clock");
+      const content = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = data.text || "提醒";
+      const meta = document.createElement("span");
+      meta.textContent = `提醒时间 ${fullFmt.format(new Date(data.dueAt || Date.now()))}`;
+      content.append(title, meta);
+      card.append(icon, content);
+      return card;
+    }
+
+    if (entry.kind === "app.goal") {
+      const data = entry.data || {};
+      const card = document.createElement("div");
+      card.className = "reminder-card goal-entry";
+      const icon = document.createElement("div");
+      icon.className = "reminder-icon";
+      icon.innerHTML = iconSvg("target");
+      const content = document.createElement("div");
+      const title = document.createElement("strong");
+      title.textContent = data.title || "目标";
+      const meta = document.createElement("span");
+      const status = data.status ? goalStatusLabel[data.status] || data.status : undefined;
+      const parts = [status, data.note].filter(Boolean);
+      meta.textContent = parts.length > 0 ? parts.join(" · ") : "目标已记录";
+      content.append(title, meta);
+      card.append(icon, content);
+      return card;
+    }
+
+    if (entry.kind === "pi.reset") {
+      const notice = document.createElement("div");
+      notice.className = "notice";
+      notice.textContent = "开始了新的上下文";
+      return notice;
+    }
+
+    if (entry.kind === "pi.compaction") {
+      const notice = document.createElement("div");
+      notice.className = "notice";
+      notice.textContent = "较早的对话已压缩为摘要";
+      return notice;
+    }
+
+    if (entry.data !== undefined) {
+      const details = document.createElement("details");
+      details.className = "tool-call";
+      const summary = document.createElement("summary");
+      const label = document.createElement("span");
+      label.className = "tool-name";
+      label.textContent = entry.kind;
+      summary.append(label);
+      const body = document.createElement("div");
+      body.className = "tool-body";
+      body.textContent = JSON.stringify(entry.data, null, 2);
+      details.append(summary, body);
+      return details;
+    }
+
+    return null;
+  }
+
+  function appendRenderedEntry(entry, prependInto) {
+    if (state.rendered.has(entry.id)) return;
+    const element = createEntryElement(entry);
+    state.rendered.add(entry.id);
+    if (!element) return;
+    const timestamp = entryTimestamp(entry);
+    const container = prependInto || els.messageList;
+    if (!prependInto && state.lastDay && state.lastDay !== dayKey(timestamp)) {
+      container.append(dateSeparator(timestamp));
+    } else if (!prependInto && !state.lastDay) {
+      container.prepend(dateSeparator(timestamp));
+    }
+    container.append(element);
+  }
+
+  function prependEntries(entries) {
+    const fragment = document.createDocumentFragment();
+    for (const entry of entries) {
+      if (state.rendered.has(entry.id)) continue;
+      const element = createEntryElement(entry);
+      state.rendered.add(entry.id);
+      if (element) fragment.append(element);
+    }
+    const first = els.messageList.querySelector(".message, .reminder-card, .tool-call, .notice, .date-sep");
+    els.messageList.insertBefore(fragment, first || null);
+  }
+
+  function rebuildMessages() {
+    els.messageList.classList.add("no-anim");
+    els.messageList.replaceChildren();
+    state.rendered.clear();
+    state.lastDay = null;
+    const earlier = document.createElement("button");
+    earlier.className = "load-earlier";
+    earlier.id = "loadEarlier";
+    earlier.type = "button";
+    earlier.textContent = "加载更早的消息";
+    earlier.hidden = !state.hasMore;
+    els.messageList.append(earlier);
+    for (const entry of state.entries) appendRenderedEntry(entry);
+    state.fullRender = false;
+    setTimeout(() => els.messageList.classList.remove("no-anim"), 0);
+  }
+
+  function streamingElement() {
+    let element = $("#streamingMessage");
+    if (!element) {
+      element = document.createElement("div");
+      element.id = "streamingMessage";
+      element.className = "message assistant streaming";
+      element.innerHTML = '<div class="avatar">a</div><div class="body"><div class="thinking" hidden></div><div class="prose"></div><div class="time"></div></div>';
+    }
+    return element;
+  }
+
+  function renderLive() {
+    const existing = $("#streamingMessage");
+    const live = state.live;
+    const generation = live?.generation;
+    const message = generation?.message;
+    const text = message ? contentText(message.content) : "";
+    const thinking = message
+      ? message.content.filter((block) => block.type === "thinking").map((block) => block.thinking).join("\n")
+      : "";
+    const running = Boolean(live?.run);
+    if (!running && !generation) {
+      existing?.remove();
+      return;
+    }
+    if (!running && !text && !thinking) {
+      existing?.remove();
+      return;
+    }
+
+    const element = streamingElement();
+    const thinkingBox = $(".thinking", element);
+    const prose = $(".prose", element);
+    const time = $(".time", element);
+    if (thinking) {
+      thinkingBox.hidden = false;
+      thinkingBox.textContent = thinking;
+    } else {
+      thinkingBox.hidden = true;
+      thinkingBox.textContent = "";
+    }
+    if (text) prose.innerHTML = renderMarkdown(text);
+    else prose.innerHTML = "";
+    time.textContent = generation?.retry ? `重试中：${generation.retry.error}` : "";
+    if (!element.isConnected) els.messageList.append(element);
+  }
+
+  function renderRunState() {
+    const failure = state.live?.runFailure;
+    let notice = $("#runFailure");
+    if (failure) {
+      if (!notice) {
+        notice = document.createElement("div");
+        notice.id = "runFailure";
+        notice.className = "notice warn";
+        els.messageList.append(notice);
+      }
+      notice.textContent = `上一轮没有完成：${failure.reason}${failure.detail ? ` — ${failure.detail}` : ""}`;
+    } else {
+      notice?.remove();
+    }
+    els.stopBtn.hidden = !state.busy;
+    els.emptyState.hidden = state.entries.length > 0 || state.busy;
+    els.activity.hidden = !state.busy;
+    els.srStatus.textContent = state.busy ? "aedot 正在处理" : "";
+  }
+
+  function renderMessages(forceFull = false) {
+    if (forceFull || state.fullRender) rebuildMessages();
+    const earlier = $("#loadEarlier");
+    if (earlier) earlier.hidden = !state.hasMore;
+    const last = state.entries[state.entries.length - 1];
+    if (!state.fullRender && last && !state.rendered.has(last.id)) {
+      for (const entry of state.entries) {
+        if (entry.id <= (last.id || 0)) appendRenderedEntry(entry);
+      }
+    }
+    renderLive();
+    renderRunState();
+  }
+
+  function mergeEntries(entries) {
+    let changed = false;
+    for (const entry of entries || []) {
+      if (!entry || typeof entry.id !== "number") continue;
+      if (!state.entryMap.has(entry.id)) {
+        state.entryMap.set(entry.id, entry);
+        state.entries.push(entry);
+        changed = true;
+      }
+    }
+    if (changed) {
+      state.entries.sort((a, b) => a.id - b.id);
+      state.oldestId = state.entries[0]?.id ?? null;
+    }
+    return changed;
+  }
+
+  function scheduleRender(forceFull = false) {
+    if (forceFull) state.fullRender = true;
+    if (state.pendingRender) return;
+    state.pendingRender = true;
+    // A background or minimized tab must still receive durable updates;
+    // requestAnimationFrame can be paused there, so defer with a task.
+    setTimeout(() => {
+      state.pendingRender = false;
+      renderAll();
+    }, 0);
+  }
+
+  function renderAll() {
+    renderSidebar();
+    renderHeader();
+    renderMessages();
+    renderCounts();
+    renderStatus();
+    renderApprovals();
+  }
+
+  function renderApprovals() {
+    const pending = (state.approvals.items || []).filter((item) => item.status === "pending");
+    if (pending.length === 0) {
+      els.approvalBar.hidden = true;
+      els.approvalBar.replaceChildren();
+      return;
+    }
+    const item = pending[0];
+    els.approvalBar.hidden = false;
+    els.approvalBar.innerHTML = `<div class="approval-text"><span class="approval-dot"></span><strong>${escapeHtml(
+      item.summary || item.tool,
+    )}</strong></div><div class="approval-actions"><button class="btn" data-approval="deny">拒绝</button><button class="btn primary" data-approval="allow">允许</button></div>`;
+    $$("[data-approval]", els.approvalBar).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const allow = button.getAttribute("data-approval") === "allow";
+        button.disabled = true;
+        try {
+          const result = await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
+            method: "POST",
+            body: JSON.stringify({ allow }),
+          });
+          item.status = result.status;
+          renderApprovals();
+        } catch (error) {
+          toast("审批失败", error.message, "error");
+          renderApprovals();
+        }
+      });
+    });
+  }
+
+  function renderSidebar() {
+    const conversations = state.conversations
+      .filter((conversation) => !conversation.archived)
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+    els.chatList.replaceChildren();
+    for (const conversation of conversations) {
+      const button = document.createElement("div");
+      button.setAttribute("role", "button");
+      button.tabIndex = 0;
+      button.className = `chat-item${conversation.id === state.activeId ? " active" : ""}`;
+      button.dataset.id = conversation.id;
+      const title = document.createElement("span");
+      title.className = "chat-title";
+      title.textContent = conversation.title || "未命名对话";
+      const meta = document.createElement("span");
+      meta.className = "chat-meta";
+      const updated = new Date(conversation.updatedAt);
+      meta.textContent = `${dayLabel(conversation.updatedAt)} · ${timeFmt.format(updated)}`;
+      button.append(title, meta);
+      const archive = document.createElement("button");
+      archive.type = "button";
+      archive.className = "chat-archive";
+      archive.title = "归档";
+      archive.innerHTML = iconSvg("trash");
+      archive.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void archiveConversation(conversation.id);
+      });
+      button.append(archive);
+      button.addEventListener("click", () => {
+        if (conversation.id !== state.activeId) void loadConversation(conversation.id);
+        else closeSidebar();
+      });
+      button.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (conversation.id !== state.activeId) void loadConversation(conversation.id);
+        }
+      });
+      els.chatList.append(button);
+    }
+  }
+
+  function activeConversation() {
+    return state.conversations.find((conversation) => conversation.id === state.activeId) ?? null;
+  }
+
+  function renderHeader() {
+    const conversation = activeConversation();
+    els.chatTitle.textContent = conversation?.title || "aedot";
+    if (conversation) {
+      const value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
+      if (els.modelSelect.value !== value && $$("option", els.modelSelect).some((option) => option.value === value)) {
+        els.modelSelect.value = value;
+      }
+    }
+    els.sendBtn.disabled = els.input.value.trim().length === 0;
+  }
+
+  function renderCounts() {
+    const scheduled = state.reminders.items.filter((item) => item.status === "scheduled").length;
+    const activeRoutines = state.routines.items.filter((item) => item.status === "active").length;
+    const activeGoals = (state.goals?.items || []).filter((item) => item.status === "active" || item.status === "paused").length;
+    const unread = state.notifications.items.filter((item) => !item.read).length;
+    const memories = state.memory.items?.length ?? state.memory.facts?.length ?? 0;
+    const connectedChannels = (state.channels || []).filter((item) => item.status === "connected").length;
+    const enabledChannels = (state.channels || []).filter((item) => item.enabled).length;
+    els.memoryCount.textContent = String(memories);
+    els.reminderCount.textContent = String(scheduled);
+    els.routineCount.textContent = String(activeRoutines);
+    els.goalCount.textContent = String(activeGoals);
+    els.goalCount.dataset.zero = String(activeGoals === 0);
+    els.channelCount.textContent = `${connectedChannels}/${enabledChannels}`;
+    els.channelCount.dataset.zero = String(enabledChannels === 0);
+    els.channelCount.title = `${connectedChannels} connected, ${enabledChannels} enabled`;
+    els.skillCount.textContent = String((state.skills || []).length);
+    els.skillCount.dataset.zero = String((state.skills || []).length === 0);
+    els.notificationCount.textContent = String(unread);
+    els.notificationCount.dataset.count = String(unread);
+    els.notificationCount.dataset.zero = String(unread === 0);
+    els.memoryCount.dataset.zero = String(memories === 0);
+    els.reminderCount.dataset.zero = String(scheduled === 0);
+    els.routineCount.dataset.zero = String(activeRoutines === 0);
+  }
+
+  function renderStatus() {
+    if (!state.globalOpen) {
+      els.statusDot.className = "status-dot offline";
+      els.statusBtn.title = "连接断开，正在重试";
+      els.statusBtn.setAttribute("aria-label", "连接断开，正在重试");
+      return;
+    }
+    if (state.busy) {
+      els.statusDot.className = "status-dot busy";
+      els.statusBtn.title = "正在处理";
+      els.statusBtn.setAttribute("aria-label", "正在处理");
+      return;
+    }
+    els.statusDot.className = "status-dot";
+    const label = state.health ? `在线 · ${state.health.modelName}` : "在线";
+    els.statusBtn.title = label;
+    els.statusBtn.setAttribute("aria-label", label);
+  }
+
+  async function api(path, options = {}) {
+    const headers = { ...(options.headers || {}) };
+    if (options.body !== undefined) headers["content-type"] = "application/json";
+    if (token) headers.authorization = `Bearer ${token}`;
+    const separator = path.includes("?") ? "&" : "?";
+    const url = token ? `${path}${separator}token=${encodeURIComponent(token)}` : path;
+    const response = await fetch(url, { ...options, headers });
+    const text = await response.text();
+    let payload = null;
+    try {
+      payload = text ? JSON.parse(text) : null;
+    } catch {
+      payload = { error: text };
+    }
+    if (!response.ok) throw new Error(payload?.error || `HTTP ${response.status}`);
+    return payload;
+  }
+
+  const eventUrl = (path) => {
+    if (!token) return path;
+    return `${path}${path.includes("?") ? "&" : "?"}token=${encodeURIComponent(token)}`;
+  };
+
+  function toast(title, body, kind = "info") {
+    const element = document.createElement("div");
+    element.className = `toast${kind === "error" ? " error" : ""}`;
+    element.innerHTML = '<span class="toast-icon"></span><div><strong></strong><p></p></div>';
+    $("strong", element).textContent = title;
+    $("p", element).textContent = body || "";
+    els.toasts.append(element);
+    setTimeout(() => {
+      element.style.opacity = "0";
+      element.style.transform = "translateY(6px)";
+      setTimeout(() => element.remove(), 250);
+    }, 6500);
+  }
+
+  function browserNotify(title, body) {
+    if (typeof Notification === "undefined" || Notification.permission !== "granted") return;
+    try {
+      new Notification(title, { body, icon: "/favicon.svg" });
+    } catch {
+      // ignore
+    }
+  }
+
+  async function bootstrap() {
+    try {
+      const data = await api("/api/bootstrap");
+      state.health = data.health;
+      state.models = data.models || [];
+      state.conversations = data.conversations || [];
+      state.memory = data.memory || { facts: [], items: [] };
+      state.channels = data.channels || [];
+      state.channelLinks = data.channelLinks || [];
+      state.skills = data.skills || [];
+      state.skillDrafts = data.skillDrafts || [];
+      state.mcp = data.mcp || [];
+      state.policy = data.policy || null;
+      state.sandbox = data.health?.sandbox || null;
+      state.reminders = data.reminders || { items: [] };
+      state.routines = data.routines || { items: [] };
+      state.goals = data.goals || { items: [] };
+      state.approvals = data.approvals || { items: [] };
+      state.notifications = data.notifications || { items: [] };
+      state.usage = data.usage;
+      for (const item of state.notifications.items || []) state.knownNotifications.add(item.id);
+      fillModels();
+      const requested = localStorage.getItem("aedot.active");
+      const first = state.conversations.find((conversation) => !conversation.archived && conversation.id === requested)
+        || state.conversations.find((conversation) => !conversation.archived);
+      if (first) await loadConversation(first.id, { animate: false });
+      else await createConversation();
+      connectGlobal();
+      renderAll();
+    } catch (error) {
+      els.statusDot.className = "status-dot offline";
+      els.statusBtn.title = "无法连接服务";
+      els.emptyState.hidden = true;
+      const notice = document.createElement("div");
+      notice.className = "notice warn";
+      notice.textContent = `无法加载 aedot：${error.message}`;
+      els.messageList.append(notice);
+    }
+  }
+
+  function fillModels() {
+    els.modelSelect.replaceChildren();
+    for (const model of state.models) {
+      const option = document.createElement("option");
+      option.value = `${model.provider}|${model.id}`;
+      option.textContent = `${model.name}`;
+      option.title = `${model.provider}/${model.id} · ${Math.round(model.contextWindow / 1000)}k`;
+      els.modelSelect.append(option);
+    }
+  }
+
+  async function loadConversation(id, options = {}) {
+    closeStream();
+    try {
+      const page = await api(`/api/conversations/${encodeURIComponent(id)}/messages?limit=80`);
+      const apply = () => {
+        state.activeId = id;
+        state.entries = [];
+        state.entryMap.clear();
+        state.rendered.clear();
+        state.lastDay = null;
+        state.live = null;
+        state.busy = false;
+        state.docs = {};
+        state.oldestId = null;
+        state.hasMore = false;
+        state.fullRender = true;
+        localStorage.setItem("aedot.active", id);
+        const existing = state.conversations.find((conversation) => conversation.id === id);
+        if (existing) Object.assign(existing, page.conversation);
+        mergeEntries(page.entries || []);
+        state.hasMore = Boolean(page.hasMore);
+        renderAll();
+        openStream(id);
+        els.messages.scrollTop = els.messages.scrollHeight;
+      };
+      if (options.animate === false) apply();
+      else withViewTransition(apply, "page");
+    } catch (error) {
+      toast("打开对话失败", error.message, "error");
+    }
+  }
+
+  function openStream(id) {
+    const source = new EventSource(eventUrl(`/api/conversations/${encodeURIComponent(id)}/stream`));
+    state.activeStream = source;
+    source.addEventListener("open", () => {
+      state.streamOpen = true;
+      renderStatus();
+    });
+    source.addEventListener("view", (event) => {
+      let payload;
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      if (state.activeId !== id) return;
+      const fresh = mergeEntries(payload.entries || []);
+      state.docs = payload.docs || state.docs;
+      state.live = state.docs["pi.live"] || null;
+      state.busy = Boolean(state.live?.run);
+      if (payload.mode === "full" && state.entries.length === 0) state.fullRender = true;
+      if (fresh) {
+        const last = state.entries[state.entries.length - 1];
+        if (last && state.rendered.has(last.id)) {
+          renderLive();
+          renderRunState();
+          renderHeader();
+          renderStatus();
+          return;
+        }
+      }
+      scheduleRender();
+    });
+    source.addEventListener("error", () => {
+      state.streamOpen = false;
+      renderStatus();
+    });
+  }
+
+  function closeStream() {
+    state.activeStream?.close();
+    state.activeStream = null;
+    state.streamOpen = false;
+  }
+
+  function connectGlobal() {
+    state.globalStream?.close();
+    const source = new EventSource(eventUrl("/api/events"));
+    state.globalStream = source;
+    source.addEventListener("open", () => {
+      state.globalOpen = true;
+      renderStatus();
+    });
+    source.addEventListener("error", () => {
+      state.globalOpen = false;
+      renderStatus();
+    });
+    source.addEventListener("doc", (event) => {
+      let payload;
+      try {
+        payload = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      handleDoc(payload.kind, payload.value);
+    });
+  }
+
+  function handleDoc(kind, value) {
+    if (kind === "aedot.memory") {
+      // Doc events carry the raw session document (items only). Keep the
+      // derived stats and vector status that /api/bootstrap supplied, and
+      // recompute stats locally so the drawer never shows stale counts.
+      const items = value?.items || [];
+      state.memory = {
+        facts: value?.facts || [],
+        items,
+        stats: summarizeMemory(items),
+        vectors: state.memory.vectors,
+      };
+      renderCounts();
+    } else if (kind === "aedot.reminders") {
+      state.reminders = value || { items: [] };
+      renderCounts();
+    } else if (kind === "aedot.routines") {
+      state.routines = value || { items: [] };
+      renderCounts();
+    } else if (kind === "aedot.goals") {
+      state.goals = value || { items: [] };
+      renderCounts();
+      if (state.drawer === "goals") renderGoalsDrawer();
+    } else if (kind === "aedot.approvals") {
+      state.approvals = value || { items: [] };
+      renderApprovals();
+    } else if (kind === "aedot.notifications") {
+      const previous = state.notifications;
+      state.notifications = value || { items: [] };
+      const fresh = state.notifications.items.filter((item) => !item.read && !state.knownNotifications.has(item.id));
+      for (const item of fresh) {
+        state.knownNotifications.add(item.id);
+        toast("提醒", item.text, "info");
+        browserNotify("aedot 提醒", item.text);
+      }
+      if (!previous || previous.items.length !== state.notifications.items.length) {
+        for (const item of state.notifications.items) state.knownNotifications.add(item.id);
+      }
+      renderCounts();
+    } else if (kind === "aedot.chats") {
+      const metas = value?.items || [];
+      for (const meta of metas) {
+        const existing = state.conversations.find((conversation) => conversation.id === meta.id);
+        if (existing) {
+          existing.title = meta.title;
+          existing.updatedAt = meta.updatedAt;
+          existing.archived = meta.archived;
+        }
+      }
+      for (const conversation of state.conversations) {
+        if (!metas.some((meta) => meta.id === conversation.id)) {
+          conversation.archived = true;
+        }
+      }
+      renderSidebar();
+    }
+  }
+
+  async function createConversation() {
+    try {
+      const data = await api("/api/conversations", { method: "POST", body: JSON.stringify({}) });
+      state.conversations.push(data.conversation);
+      await loadConversation(data.conversation.id);
+      closeSidebar();
+    } catch (error) {
+      toast("新建对话失败", error.message, "error");
+    }
+  }
+
+  async function archiveConversation(id) {
+    try {
+      await api(`/api/conversations/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ archived: true }),
+      });
+      const conversation = state.conversations.find((entry) => entry.id === id);
+      if (conversation) conversation.archived = true;
+      if (state.activeId === id) {
+        const next = state.conversations.find((entry) => !entry.archived);
+        if (next) await loadConversation(next.id);
+        else await createConversation();
+      } else {
+        renderSidebar();
+      }
+    } catch (error) {
+      toast("归档失败", error.message, "error");
+    }
+  }
+
+  async function sendMessage(text) {
+    if (!state.activeId || text.trim().length === 0) return;
+    els.input.value = "";
+    resizeInput();
+    renderHeader();
+    const requestId = crypto.randomUUID();
+    try {
+      await api(`/api/conversations/${encodeURIComponent(state.activeId)}/messages`, {
+        method: "POST",
+        body: JSON.stringify({ text, requestId }),
+      });
+      els.messages.scrollTop = els.messages.scrollHeight;
+    } catch (error) {
+      els.input.value = text;
+      resizeInput();
+      toast("发送失败", error.message, "error");
+    }
+  }
+
+  async function stopRun() {
+    if (!state.activeId) return;
+    try {
+      await api(`/api/conversations/${encodeURIComponent(state.activeId)}/abort`, { method: "POST" });
+      toast("已停止", "当前这一轮已中止");
+    } catch (error) {
+      toast("停止失败", error.message, "error");
+    }
+  }
+
+  async function compactConversation() {
+    if (!state.activeId) return;
+    try {
+      await api(`/api/conversations/${encodeURIComponent(state.activeId)}/compact`, {
+        method: "POST",
+        body: JSON.stringify({}),
+      });
+      toast("压缩已开始", "后台会总结较早的对话");
+    } catch (error) {
+      toast("压缩失败", error.message, "error");
+    }
+  }
+
+  async function changeAgent(patch) {
+    if (!state.activeId) return;
+    try {
+      await api(`/api/conversations/${encodeURIComponent(state.activeId)}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      });
+      const conversation = activeConversation();
+      if (conversation && patch.modelId) {
+        const model = state.models.find((entry) => entry.id === patch.modelId && entry.provider === patch.provider);
+        if (model) {
+          conversation.agent.modelName = model.name;
+          conversation.agent.modelId = model.id;
+          conversation.agent.provider = model.provider;
+        }
+      }
+      if (conversation && patch.thinkingLevel) conversation.agent.thinkingLevel = patch.thinkingLevel;
+      renderHeader();
+    } catch (error) {
+      toast("设置失败", error.message, "error");
+      renderHeader();
+    }
+  }
+
+  async function loadEarlier() {
+    if (!state.activeId || !state.oldestId) return;
+    try {
+      const page = await api(
+        `/api/conversations/${encodeURIComponent(state.activeId)}/messages?before=${state.oldestId}&limit=80`,
+      );
+      mergeEntries(page.entries || []);
+      state.hasMore = Boolean(page.hasMore);
+      state.fullRender = true;
+      renderAll();
+      els.messages.scrollTop = 40;
+    } catch (error) {
+      toast("加载失败", error.message, "error");
+    }
+  }
+
+  function resizeInput() {
+    els.input.style.height = "auto";
+    els.input.style.height = `${Math.min(180, els.input.scrollHeight)}px`;
+    els.sendBtn.disabled = els.input.value.trim().length === 0;
+  }
+
+  function openSidebar() {
+    els.app.classList.add("sidebar-open");
+  }
+
+  function closeSidebar() {
+    els.app.classList.remove("sidebar-open");
+  }
+
+  function moveNavPill(button) {
+    const pill = els.navPill;
+    if (!button) {
+      pill.classList.remove("visible", "moving");
+      return;
+    }
+    const navRect = els.nav.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    const y = Math.round(rect.top - navRect.top);
+    if (!pill.classList.contains("visible")) {
+      pill.classList.add("instant");
+      pill.style.setProperty("--nav-pill-y", `${y}px`);
+      pill.classList.add("visible");
+      setTimeout(() => pill.classList.remove("instant"), 0);
+      return;
+    }
+    pill.classList.remove("moving");
+    void pill.offsetWidth;
+    pill.style.setProperty("--nav-pill-y", `${y}px`);
+    pill.classList.add("moving");
+  }
+
+  function openDrawer(name, trigger) {
+    if (state.drawer === name && !els.drawer.hidden) return;
+    state.drawer = name;
+    state.drawerTrigger = trigger || null;
+    renderDrawer();
+    const navButton = trigger && trigger.matches?.("[data-drawer]") ? trigger : null;
+    const apply = () => {
+      els.drawer.hidden = false;
+      els.overlay.hidden = false;
+      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
+      if (navButton) navButton.classList.add("active");
+      moveNavPill(navButton);
+      els.drawerTitle.tabIndex = -1;
+      els.drawerTitle.focus({ preventScroll: true });
+    };
+    closeSidebar();
+    const fallback = () => {
+      els.drawer.classList.add("drawer-enter");
+      els.overlay.classList.add("overlay-enter");
+      apply();
+      setTimeout(() => {
+        els.drawer.classList.remove("drawer-enter");
+        els.overlay.classList.remove("overlay-enter");
+      }, 320);
+    };
+    if (!canUseViewTransition() || !trigger) {
+      fallback();
+      return;
+    }
+    const root = document.documentElement;
+    root.classList.add("vt-drawer");
+    trigger.style.viewTransitionName = "drawer-origin";
+    let applied = false;
+    const update = () => {
+      if (applied) return;
+      applied = true;
+      trigger.style.viewTransitionName = "";
+      els.drawer.style.viewTransitionName = "drawer-origin";
+      apply();
+    };
+    try {
+      const transition = document.startViewTransition(update);
+      transition.ready.catch(() => {
+        if (!applied) {
+          els.drawer.style.viewTransitionName = "";
+          root.classList.remove("vt-drawer");
+          fallback();
+        }
+      });
+      transition.finished.catch(() => {
+        if (!applied) fallback();
+        els.drawer.style.viewTransitionName = "";
+        root.classList.remove("vt-drawer");
+      });
+    } catch {
+      root.classList.remove("vt-drawer");
+      trigger.style.viewTransitionName = "";
+      fallback();
+    }
+  }
+
+  function closeDrawer() {
+    if (els.drawer.hidden) return;
+    const trigger = state.drawerTrigger;
+    const apply = () => {
+      els.drawer.hidden = true;
+      els.overlay.hidden = true;
+      state.drawer = null;
+      state.drawerTrigger = null;
+      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
+      moveNavPill(null);
+    };
+    if (!canUseViewTransition() || !trigger) {
+      apply();
+      trigger?.focus?.({ preventScroll: true });
+      return;
+    }
+    const root = document.documentElement;
+    root.classList.add("vt-drawer");
+    els.drawer.style.viewTransitionName = "drawer-origin";
+    let applied = false;
+    const update = () => {
+      if (applied) return;
+      applied = true;
+      els.drawer.hidden = true;
+      els.overlay.hidden = true;
+      state.drawer = null;
+      state.drawerTrigger = null;
+      trigger.style.viewTransitionName = "drawer-origin";
+      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
+      moveNavPill(null);
+    };
+    try {
+      const transition = document.startViewTransition(update);
+      transition.ready.catch(() => {
+        if (!applied) {
+          apply();
+        }
+      });
+      transition.finished.catch(() => {
+        if (!applied) apply();
+        trigger.style.viewTransitionName = "";
+        els.drawer.style.viewTransitionName = "";
+        root.classList.remove("vt-drawer");
+        trigger.focus?.({ preventScroll: true });
+      });
+    } catch {
+      root.classList.remove("vt-drawer");
+      apply();
+      trigger.style.viewTransitionName = "";
+      els.drawer.style.viewTransitionName = "";
+      trigger.focus?.({ preventScroll: true });
+    }
+  }
+
+  function formatRelative(timestamp) {
+    return fullFmt.format(new Date(timestamp));
+  }
+
+  function summarizeMemory(items) {
+    const now = Date.now();
+    const byKind = {};
+    let expired = 0;
+    let superseded = 0;
+    for (const item of items) {
+      byKind[item.kind] = (byKind[item.kind] || 0) + 1;
+      if (item.validUntil !== undefined && item.validUntil <= now) expired += 1;
+      if (item.supersedes !== undefined) superseded += 1;
+    }
+    return { total: items.length, expired, superseded, byKind };
+  }
+
+  async function renderDrawer() {
+    const name = state.drawer;
+    if (!name) return;
+    const titles = { memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", notifications: "通知", recorder: "飞行记录", settings: "设置" };
+    els.drawerTitle.textContent = titles[name] || "aedot";
+    if (name === "memory") return renderMemoryDrawer();
+    if (name === "reminders") return renderReminderDrawer();
+    if (name === "routines") return renderRoutineDrawer();
+    if (name === "goals") return renderGoalsDrawer();
+    if (name === "channels") return renderChannelsDrawer();
+    if (name === "skills") return renderSkillsDrawer();
+    if (name === "notifications") return renderNotificationsDrawer();
+    if (name === "recorder") return renderRecorderDrawer();
+    return renderSettingsDrawer();
+  }
+
+  function renderMemoryDrawer() {
+    const items = state.memory.items || [];
+    const stats = state.memory.stats || summarizeMemory(items);
+    const vectors = state.memory.vectors || { enabled: false };
+    const kindLabels = { fact: "事实", preference: "偏好", person: "人物", project: "项目", decision: "决定", procedure: "流程", event: "事件" };
+    els.drawerBody.innerHTML = `
+      <div class="memory-summary">
+        <span class="tag ${vectors.enabled ? "kind" : ""}">${vectors.enabled ? `混合检索 · ${vectors.kind === "semantic" ? "语义" : "词法"}向量 ${vectors.indexed}` : "关键词检索"}</span>
+        <span>共 ${stats.total} 条</span>
+        ${stats.expired ? `<span>已过期 ${stats.expired}</span>` : ""}
+        ${stats.superseded ? `<span>已替换 ${stats.superseded}</span>` : ""}
+      </div>
+      <div class="field">
+        <label for="memoryText">新增一条长期记忆</label>
+        <textarea id="memoryText" placeholder="例如：我偏好简洁的中文回答，重要结论先给结论。"></textarea>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label for="memoryKind">类型</label>
+          <select id="memoryKind">
+            <option value="preference">偏好</option>
+            <option value="fact">事实</option>
+            <option value="person">人物</option>
+            <option value="project">项目</option>
+            <option value="decision">决定</option>
+            <option value="procedure">流程</option>
+            <option value="event">事件</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="memoryScope">范围</label>
+          <select id="memoryScope">
+            <option value="global">全局</option>
+            <option value="conversation">仅当前对话</option>
+          </select>
+        </div>
+      </div>
+      <div class="field">
+        <label for="memoryTags">标签（逗号分隔，可选）</label>
+        <input id="memoryTags" placeholder="偏好, 工作" />
+      </div>
+      <button class="btn primary" id="addMemory">保存记忆</button>
+      <div class="section-title">已保存 ${items.length} 条</div>
+      <div id="memoryList">${
+        items.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : items
+              .map(
+                (item) => `<div class="memory-card${item.validUntil !== undefined && item.validUntil <= Date.now() ? " expired" : ""}"><div class="memory-text">${escapeHtml(item.text)}</div><div class="memory-meta"><span class="tag kind">${escapeHtml(
+                  kindLabels[item.kind] || item.kind,
+                )}</span>${(item.tags || [])
+                  .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`)
+                  .join("")}<span>${item.scope === "conversation" ? "当前对话 · " : ""}${escapeHtml(formatRelative(item.updatedAt))}</span>${item.validUntil !== undefined && item.validUntil <= Date.now() ? `<span class="tag warn">已过期</span>` : ""}${item.revision > 1 ? `<span>v${item.revision}</span>` : ""}</div><button class="row-x" data-delete-memory="${escapeHtml(
+                  item.id,
+                )}" title="删除">${iconSvg("close")}</button></div>`,
+              )
+              .join("")
+      }</div>`;
+    $("#addMemory", els.drawerBody)?.addEventListener("click", async () => {
+      const text = $("#memoryText", els.drawerBody).value.trim();
+      const tags = $("#memoryTags", els.drawerBody)
+        .value.split(/[,，]/)
+        .map((tag) => tag.trim())
+        .filter(Boolean);
+      if (!text) return;
+      const body = {
+        text,
+        tags,
+        kind: $("#memoryKind", els.drawerBody).value,
+        scope: $("#memoryScope", els.drawerBody).value,
+      };
+      if (body.scope === "conversation") body.conversationId = state.activeId;
+      try {
+        const data = await api("/api/memory", { method: "POST", body: JSON.stringify(body) });
+        state.memory.items = state.memory.items || [];
+        state.memory.items.unshift(data.item);
+        renderMemoryDrawer();
+        renderCounts();
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      }
+    });
+    $$("[data-delete-memory]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-delete-memory");
+        try {
+          await api(`/api/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
+          state.memory.items = (state.memory.items || []).filter((item) => item.id !== id);
+          renderMemoryDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  function channelStatusLabel(status) {
+    const labels = {
+      connected: "已连接",
+      starting: "连接中",
+      error: "错误",
+      qr_required: "等待扫码",
+      disabled: "未启用",
+      stopped: "已停止",
+    };
+    return labels[status] || status;
+  }
+
+  function sandboxSummary(sandbox) {
+    const mode = sandbox?.mode || "none";
+    const labels = {
+      microsandbox: "microVM 隔离",
+      opensandbox: "远程容器隔离",
+      local: "本地（非隔离）",
+      none: "关闭",
+    };
+    const text = labels[mode] || mode;
+    if (mode !== "none" && sandbox?.available === false) {
+      return `${text} · 不可用`;
+    }
+    return text;
+  }
+
+  function sandboxRow(sandbox) {
+    if (!sandbox) return "";
+    const unavailable = sandbox.mode !== "none" && sandbox.available === false;
+    const tone = sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn";
+    const detail = unavailable && sandbox.detail ? ` title="${escapeHtml(sandbox.detail)}"` : "";
+    const network =
+      sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
+        ? ` · 网络${sandbox.network === "allow" ? "放行" : "拒绝"}`
+        : "";
+    return `<div class="kv"><span>命令沙箱</span><span><span class="sandbox-badge${tone}"${detail}>${escapeHtml(
+      sandboxSummary(sandbox),
+    )}</span>${escapeHtml(network)}</span></div>`;
+  }
+
+  function channelFieldInput(channelId, field, value) {
+    const id = `channel-${channelId}-${field.key}`;
+    if (field.type === "boolean") {
+      return `<label class="switch-row"><input id="${id}" type="checkbox" ${value ? "checked" : ""}/><span>${escapeHtml(field.label)}</span></label>`;
+    }
+    if (field.type === "textarea") {
+      return `<div class="field"><label for="${id}">${escapeHtml(field.label)}</label><textarea id="${id}" placeholder="${escapeHtml(field.placeholder || "")}">${escapeHtml(value ?? "")}</textarea></div>`;
+    }
+    if (field.type === "password") {
+      return `<div class="field"><label for="${id}">${escapeHtml(field.label)}</label><input id="${id}" type="password" autocomplete="off" value="${value === "***" ? "" : escapeHtml(value ?? "")}" placeholder="${value === "***" ? "已保存，留空保持不变" : escapeHtml(field.placeholder || "")}"/></div>`;
+    }
+    return `<div class="field"><label for="${id}">${escapeHtml(field.label)}</label><input id="${id}" type="${field.type === "number" ? "number" : "text"}" value="${escapeHtml(String(value ?? ""))}" placeholder="${escapeHtml(field.placeholder || "")}"/></div>`;
+  }
+
+  function renderChannelsDrawer() {
+    const channels = state.channels || [];
+    els.drawerBody.innerHTML = `
+      <div class="note">单用户模式：每个渠道绑定一个专用对话。首次发消息的账号会成为该渠道的 owner。所有渠道都支持文本，富媒体会以链接或占位符回复。</div>
+      ${sandboxRow(state.sandbox)}
+      <div class="channel-list">${channels
+        .map(
+          (channel) => `<div class="channel-card" data-channel="${escapeHtml(channel.id)}">
+            <div class="channel-head">
+              <div><strong>${escapeHtml(channel.label)}</strong><div class="channel-desc">${escapeHtml(channel.description)}</div></div>
+              <span class="channel-status ${escapeHtml(channel.status)}">${escapeHtml(channelStatusLabel(channel.status))}</span>
+            </div>
+            ${channel.riskNotice ? `<div class="notice warn small">${escapeHtml(channel.riskNotice)}</div>` : ""}
+            ${channel.error ? `<div class="notice warn small">${escapeHtml(channel.error)}</div>` : ""}
+            ${channel.qrDataUrl ? `<img class="channel-qr" src="${channel.qrDataUrl}" alt="QR code"/>` : ""}
+            <div class="channel-form">
+              <label class="switch-row"><input type="checkbox" data-channel-enabled ${channel.enabled ? "checked" : ""}/><span>启用</span></label>
+              ${channel.fields.map((field) => channelFieldInput(channel.id, field, channel.config[field.key])).join("")}
+            </div>
+            <div class="field-row">
+              <button class="btn primary" data-channel-save>保存</button>
+              <button class="btn" data-channel-toggle>${channel.enabled ? "停止" : "启动"}</button>
+              ${channel.supportsQr ? '<button class="btn" data-channel-qr>二维码</button>' : ""}
+            </div>
+            <div class="section-title">测试发送</div>
+            <div class="field-row"><input data-channel-test-id placeholder="chat id"/><button class="btn" data-channel-test>发送测试</button></div>
+          </div>`,
+        )
+        .join("")}</div>`;
+    const cardOf = (event) => event.target.closest("[data-channel]");
+    const readForm = (card) => {
+      const id = card.getAttribute("data-channel");
+      const definition = channels.find((channel) => channel.id === id);
+      const config = { enabled: $("[data-channel-enabled]", card).checked };
+      for (const field of definition?.fields || []) {
+        const input = $(`#channel-${id}-${field.key}`, card);
+        if (!input) continue;
+        if (field.type === "boolean") config[field.key] = input.checked;
+        else if (field.type === "password") {
+          if (input.value.trim().length > 0) config[field.key] = input.value.trim();
+        } else config[field.key] = input.value.trim();
+      }
+      return config;
+    };
+    $$("[data-channel-save]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const card = cardOf({ target: button });
+        try {
+          const data = await api(`/api/channels/${encodeURIComponent(card.getAttribute("data-channel"))}`, {
+            method: "PUT",
+            body: JSON.stringify(readForm(card)),
+          });
+          state.channels = state.channels.map((channel) => (channel.id === data.channel.id ? data.channel : channel));
+          renderChannelsDrawer();
+          renderCounts();
+          toast("渠道已更新", data.channel.label);
+        } catch (error) {
+          toast("保存失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-channel-toggle]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const card = cardOf({ target: button });
+        const id = card.getAttribute("data-channel");
+        const channel = channels.find((item) => item.id === id);
+        if (!channel) return;
+        try {
+          const action = channel.enabled ? "stop" : "start";
+          const data = await api(`/api/channels/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+          state.channels = state.channels.map((item) => (item.id === id ? data.channel : item));
+          renderChannelsDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("操作失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-channel-qr]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const card = cardOf({ target: button });
+        const id = card.getAttribute("data-channel");
+        try {
+          const data = await api(`/api/channels/${encodeURIComponent(id)}/qr`);
+          const channel = state.channels.find((item) => item.id === id);
+          if (channel) channel.qrDataUrl = data.qr?.dataUrl;
+          renderChannelsDrawer();
+        } catch (error) {
+          toast("无法获取二维码", error.message, "error");
+        }
+      });
+    });
+    $$("[data-channel-test]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const card = cardOf({ target: button });
+        const id = card.getAttribute("data-channel");
+        const chatId = $("[data-channel-test-id]", card).value.trim();
+        if (!chatId) return;
+        try {
+          await api(`/api/channels/${encodeURIComponent(id)}/test`, {
+            method: "POST",
+            body: JSON.stringify({ chatId, text: "aedot test message" }),
+          });
+          toast("已发送测试消息", chatId);
+        } catch (error) {
+          toast("测试失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  function renderSkillsDrawer() {
+    if (!state.skills) state.skills = [];
+    if (!state.skillDrafts) state.skillDrafts = [];
+    const pending = state.skillDrafts.filter((draft) => draft.status === "pending");
+    els.drawerBody.innerHTML = `
+      <div class="note">技能是 <code>SKILL.md</code> 指令包。Agent 先看到技能列表，需要时再加载全文，不会一次性塞进上下文。</div>
+      ${
+        pending.length === 0
+          ? ""
+          : `<div class="section-title">待审核草稿 ${pending.length}</div>
+             <div>${pending
+               .map(
+                 (draft) => `<div class="memory-card draft"><div class="memory-text">${escapeHtml(draft.name)}</div><div class="memory-meta"><span class="tag kind">草稿</span><span>${escapeHtml(
+                   draft.description,
+                 )}</span></div><div class="draft-actions"><button class="btn small primary" data-approve-draft="${escapeHtml(
+                   draft.id,
+                 )}">启用</button><button class="btn small" data-discard-draft="${escapeHtml(draft.id)}">丢弃</button></div></div>`,
+               )
+               .join("")}</div>`
+      }
+      <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder="weekly-review"/></div>
+      <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder="当用户要复盘本周工作时使用"/></div>
+      <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder="1. 读取本周对话与工作区文件&#10;2. 输出完成项、阻塞项、下周计划"></textarea></div>
+      <div class="field"><label for="skillTags">标签（逗号分隔）</label><input id="skillTags" placeholder="review, work"/></div>
+      <button class="btn primary" id="addSkill">创建技能</button>
+      <div class="section-title">已安装 ${state.skills.length} 个</div>
+      <div>${
+        state.skills.length === 0
+          ? '<div class="empty-note">暂无技能</div>'
+          : state.skills
+              .map(
+                (skill) => `<div class="memory-card"><div class="memory-text">${escapeHtml(skill.name)}</div><div class="memory-meta">${(skill.tags || [])
+                  .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`)
+                  .join("")}<span>${escapeHtml(skill.description)}</span></div><button class="row-x" data-delete-skill="${escapeHtml(skill.id)}" title="删除">${iconSvg("close")}</button></div>`,
+              )
+              .join("")
+      }</div>`;
+    $("#addSkill", els.drawerBody)?.addEventListener("click", async () => {
+      const name = $("#skillName", els.drawerBody).value.trim();
+      const description = $("#skillDescription", els.drawerBody).value.trim();
+      const instructions = $("#skillInstructions", els.drawerBody).value.trim();
+      const tags = $("#skillTags", els.drawerBody).value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
+      if (!name || !description || !instructions) {
+        toast("缺少字段", "名称、描述和正文都需要填写", "error");
+        return;
+      }
+      try {
+        const data = await api("/api/skills", { method: "POST", body: JSON.stringify({ name, description, instructions, tags }) });
+        state.skills.push(data.skill);
+        renderSkillsDrawer();
+        renderCounts();
+      } catch (error) {
+        toast("创建失败", error.message, "error");
+      }
+    });
+    $$("[data-delete-skill]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-delete-skill");
+        try {
+          await api(`/api/skills/${encodeURIComponent(id)}`, { method: "DELETE" });
+          state.skills = state.skills.filter((skill) => skill.id !== id);
+          renderSkillsDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-approve-draft]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-approve-draft");
+        try {
+          const data = await api(`/api/skill-drafts/${encodeURIComponent(id)}/approve`, { method: "POST" });
+          state.skillDrafts = state.skillDrafts.map((draft) => (draft.id === id ? data.draft : draft));
+          state.skills = await (await fetch("/api/skills", { headers: token ? { authorization: `Bearer ${token}` } : {} })).json().then((value) => value.skills || []);
+          renderSkillsDrawer();
+          renderCounts();
+          toast("技能已启用", data.draft.approvedSkillId || id);
+        } catch (error) {
+          toast("启用失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-discard-draft]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-discard-draft");
+        try {
+          const data = await api(`/api/skill-drafts/${encodeURIComponent(id)}/discard`, { method: "POST" });
+          state.skillDrafts = state.skillDrafts.map((draft) => (draft.id === id ? data.draft : draft));
+          renderSkillsDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("丢弃失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  const goalStatusLabel = { active: "进行中", paused: "暂停", done: "已完成", failed: "失败", cancelled: "已取消" };
+
+  function goalProgress(goal) {
+    const criteria = goal.criteria || [];
+    const done = criteria.filter((item) => item.done).length;
+    const total = criteria.length;
+    return { done, total, percent: total === 0 ? 0 : Math.floor((done / total) * 100) };
+  }
+
+  function renderGoalCard(goal) {
+    const progress = goal.progress || goalProgress(goal);
+    const budget = goal.budget || {};
+    const turnsLeft = budget.turns === undefined ? null : Math.max(0, budget.turns - (goal.turnsUsed || 0));
+    const criteria = (goal.criteria || [])
+      .map(
+        (criterion) => `<label class="criterion${criterion.done ? " done" : ""}"><input type="checkbox" data-criterion="${
+          escapeHtml(criterion.id)
+        }" data-goal="${escapeHtml(goal.id)}"${criterion.done ? " checked" : ""}${
+          goal.status === "done" || goal.status === "cancelled" ? " disabled" : ""
+        } /><span>${escapeHtml(criterion.text)}</span></label>`,
+      )
+      .join("");
+    const evidence = (goal.evidence || [])
+      .slice(-4)
+      .map((item) => `<div class="evidence-row"><span class="tag kind">${escapeHtml(item.kind)}</span>${escapeHtml(item.text)}</div>`)
+      .join("");
+    const terminal = goal.status === "done" || goal.status === "failed" || goal.status === "cancelled";
+    return `<div class="goal-card ${escapeHtml(goal.status)}">
+      <div class="goal-head">
+        <div class="goal-title">${escapeHtml(goal.title)}</div>
+        <span class="tag status-${escapeHtml(goal.status)}">${escapeHtml(goalStatusLabel[goal.status] || goal.status)}</span>
+      </div>
+      <div class="goal-objective">${escapeHtml(goal.objective)}</div>
+      <div class="goal-meter"><span style="width:${progress.percent}%"></span></div>
+      <div class="goal-meta">
+        <span>${progress.done}/${progress.total} 项</span>
+        <span>${goal.turnsUsed || 0} 轮${turnsLeft === null ? "" : ` · 余 ${turnsLeft}`}</span>
+        <span>${(goal.evidence || []).length} 条证据</span>
+      </div>
+      ${criteria ? `<div class="criterion-list">${criteria}</div>` : ""}
+      ${evidence ? `<div class="evidence-list">${evidence}</div>` : ""}
+      ${
+        terminal
+          ? `<div class="goal-actions"><button class="btn" data-reopen-goal="${escapeHtml(goal.id)}">重新打开</button><button class="btn danger" data-delete-goal="${escapeHtml(
+              goal.id,
+            )}">删除</button></div>`
+          : `<div class="goal-actions">
+              <button class="btn" data-pause-goal="${escapeHtml(goal.id)}" data-status="${goal.status === "paused" ? "active" : "paused"}">${
+                goal.status === "paused" ? "继续" : "暂停"
+              }</button>
+              <button class="btn" data-finish-goal="${escapeHtml(goal.id)}"${progress.total > 0 && progress.done < progress.total ? " disabled" : ""}>完成</button>
+              <button class="btn" data-fail-goal="${escapeHtml(goal.id)}">放弃</button>
+            </div>`
+      }
+    </div>`;
+  }
+
+  function renderGoalsDrawer() {
+    const items = state.goals?.items || [];
+    const active = items.filter((item) => item.status === "active" || item.status === "paused");
+    const finished = items.filter((item) => !active.includes(item));
+    els.drawerBody.innerHTML = `
+      <div class="note">目标是一次跨越多个回合的委托：写清完成条件，Agent 每轮汇报进度，完成前必须逐条打勾并留下证据。</div>
+      <div class="field"><label for="goalTitle">标题</label><input id="goalTitle" placeholder="上线个人主页 v1" /></div>
+      <div class="field"><label for="goalObjective">目标（完成时应当为真）</label><textarea id="goalObjective" placeholder="主页可以从公网访问，包含简介、项目列表和联系方式。"></textarea></div>
+      <div class="field"><label for="goalCriteria">完成条件（每行一条）</label><textarea id="goalCriteria" placeholder="域名解析生效&#10;移动端可读&#10;项目卡片链接可点"></textarea></div>
+      <div class="field-row">
+        <div class="field"><label for="goalTurns">轮数上限</label><input id="goalTurns" type="number" min="1" max="500" placeholder="不限" /></div>
+        <div class="field"><label for="goalMinutes">分钟上限</label><input id="goalMinutes" type="number" min="1" max="43200" placeholder="不限" /></div>
+      </div>
+      <button class="btn primary" id="addGoal">创建目标</button>
+      <div class="section-title">进行中 ${active.length}</div>
+      <div>${active.length === 0 ? '<div class="empty-note">暂无</div>' : active.map(renderGoalCard).join("")}</div>
+      <div class="section-title">已结束 ${finished.length}</div>
+      <div>${finished.length === 0 ? '<div class="empty-note">暂无</div>' : finished.slice(0, 20).map(renderGoalCard).join("")}</div>`;
+
+    $("#addGoal", els.drawerBody)?.addEventListener("click", async () => {
+      const title = $("#goalTitle", els.drawerBody).value.trim();
+      const objective = $("#goalObjective", els.drawerBody).value.trim();
+      if (!title || !objective) {
+        toast("缺少字段", "标题和目标都需要填写", "error");
+        return;
+      }
+      const criteria = $("#goalCriteria", els.drawerBody)
+        .value.split(/\r?\n/)
+        .map((line) => line.trim())
+        .filter(Boolean);
+      const turns = Number($("#goalTurns", els.drawerBody).value);
+      const minutes = Number($("#goalMinutes", els.drawerBody).value);
+      try {
+        const data = await api("/api/goals", {
+          method: "POST",
+          body: JSON.stringify({
+            title,
+            objective,
+            criteria,
+            conversationId: state.activeId,
+            ...(Number.isFinite(turns) && turns > 0 ? { turns } : {}),
+            ...(Number.isFinite(minutes) && minutes > 0 ? { minutes } : {}),
+          }),
+        });
+        state.goals.items.unshift(data.goal);
+        renderGoalsDrawer();
+        renderCounts();
+        toast("目标已创建", title);
+      } catch (error) {
+        toast("创建失败", error.message, "error");
+      }
+    });
+
+    const patchGoal = async (id, path, body) => {
+      try {
+        const data = await api(`/api/goals/${encodeURIComponent(id)}/${path}`, { method: "POST", body: JSON.stringify(body) });
+        const index = state.goals.items.findIndex((item) => item.id === id);
+        if (index >= 0) {
+          // The mutation endpoints return the stored goal, not the derived
+          // progress/budget view. Drop the cached derivation so the card
+          // recomputes from the new criteria instead of showing a stale meter.
+          const { progress, turnsLeft, minutesLeft, exhausted, ...stored } = state.goals.items[index];
+          state.goals.items[index] = { ...stored, ...data.goal };
+        }
+        renderGoalsDrawer();
+        renderCounts();
+      } catch (error) {
+        toast("操作失败", error.message, "error");
+      }
+    };
+
+    $$("[data-criterion]", els.drawerBody).forEach((input) => {
+      input.addEventListener("change", () =>
+        void patchGoal(input.getAttribute("data-goal"), "criterion", {
+          criterionId: input.getAttribute("data-criterion"),
+          done: input.checked,
+        }),
+      );
+    });
+    $$("[data-pause-goal]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () =>
+        void patchGoal(button.getAttribute("data-pause-goal"), "status", { status: button.getAttribute("data-status") }),
+      );
+    });
+    $$("[data-finish-goal]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void patchGoal(button.getAttribute("data-finish-goal"), "status", { status: "done" }));
+    });
+    $$("[data-fail-goal]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () =>
+        void patchGoal(button.getAttribute("data-fail-goal"), "status", { status: "cancelled", note: "用户放弃" }),
+      );
+    });
+    $$("[data-reopen-goal]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => void patchGoal(button.getAttribute("data-reopen-goal"), "status", { status: "active" }));
+    });
+    $$("[data-delete-goal]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-delete-goal");
+        try {
+          await api(`/api/goals/${encodeURIComponent(id)}`, { method: "DELETE" });
+          state.goals.items = state.goals.items.filter((item) => item.id !== id);
+          renderGoalsDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  async function renderRecorderDrawer() {
+    const id = state.activeId;
+    if (!id) {
+      els.drawerBody.innerHTML = '<div class="empty-note">先打开一个对话。</div>';
+      return;
+    }
+    els.drawerBody.innerHTML = '<div class="empty-note">正在读取…</div>';
+    let data;
+    try {
+      data = await api(`/api/conversations/${encodeURIComponent(id)}/timeline?limit=2000`);
+    } catch (error) {
+      els.drawerBody.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    if (state.drawer !== "recorder" || state.activeId !== id) return;
+    const counts = data.counts || {};
+    const items = data.items || [];
+    els.drawerBody.innerHTML = `
+      <div class="note">每次模型调用、工具调用与状态变更都在写入后才显示。你可以在这里回放整段轨迹，并从任意一条用户或助手消息处分叉出一个新对话。</div>
+      <div class="recorder-stats">
+        <div class="usage-cell"><strong>${counts.total || 0}</strong><span>条目</span></div>
+        <div class="usage-cell"><strong>${counts.user || 0}</strong><span>用户</span></div>
+        <div class="usage-cell"><strong>${counts.assistant || 0}</strong><span>助手</span></div>
+        <div class="usage-cell"><strong>${counts.tool || 0}</strong><span>工具</span></div>
+        <div class="usage-cell"><strong>${counts.errors || 0}</strong><span>错误</span></div>
+      </div>
+      <div class="field-row">
+        <button class="btn" id="forgeFromChat">把这段对话蒸馏成技能草稿</button>
+        <button class="btn" id="recorderRefresh">刷新</button>
+      </div>
+      <div class="section-title">时间线 ${items.length} 条</div>
+      <div class="timeline">${
+        items.length === 0
+          ? '<div class="empty-note">还没有条目</div>'
+          : items
+              .map(
+                (item) => `<div class="timeline-row role-${escapeHtml(item.role)}${item.isError ? " error" : ""}">
+                  <div class="timeline-dot"></div>
+                  <div class="timeline-body">
+                    <div class="timeline-head">
+                      <span class="tag kind">${escapeHtml(item.role)}</span>
+                      <span class="timeline-title">${escapeHtml(item.title)}</span>
+                      <span class="timeline-time">${escapeHtml(formatRelative(item.at))}</span>
+                    </div>
+                    ${item.toolCalls && item.toolCalls.length ? `<div class="timeline-tools">${item.toolCalls.map((name) => `<span class="tag">${escapeHtml(name)}</span>`).join("")}</div>` : ""}
+                    ${item.detail ? `<details class="timeline-detail"><summary>展开</summary><pre>${escapeHtml(item.detail)}</pre></details>` : ""}
+                    ${item.forkable ? `<button class="btn small" data-fork-at="${item.entryId}">从这里分叉</button>` : ""}
+                  </div>
+                </div>`,
+              )
+              .join("")
+      }</div>`;
+
+    $("#recorderRefresh", els.drawerBody)?.addEventListener("click", () => void renderRecorderDrawer());
+    $("#forgeFromChat", els.drawerBody)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        const result = await api(`/api/conversations/${encodeURIComponent(id)}/forge-skill`, {
+          method: "POST",
+          body: JSON.stringify({}),
+        });
+        state.skillDrafts = [result.draft, ...state.skillDrafts.filter((draft) => draft.id !== result.draft.id)];
+        toast("技能草稿已生成", "去「技能」里审核后启用");
+      } catch (error) {
+        toast("生成失败", error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+    $$("[data-fork-at]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        try {
+          const result = await api(`/api/conversations/${encodeURIComponent(id)}/fork`, {
+            method: "POST",
+            body: JSON.stringify({ at: Number(button.getAttribute("data-fork-at")) }),
+          });
+          state.conversations.unshift(result.conversation);
+          closeDrawer();
+          await loadConversation(result.conversation.id);
+          toast("已分叉", "原对话保持不变");
+        } catch (error) {
+          toast("分叉失败", error.message, "error");
+        } finally {
+          button.disabled = false;
+        }
+      });
+    });
+  }
+
+  function renderReminderDrawer() {
+    const items = state.reminders.items || [];
+    const scheduled = items.filter((item) => item.status === "scheduled").sort((a, b) => a.dueAt - b.dueAt);
+    const others = items.filter((item) => item.status !== "scheduled").slice(0, 30);
+    const defaultTime = new Date(Date.now() + 60 * 60 * 1000);
+    const pad = (value) => String(value).padStart(2, "0");
+    const localValue = `${defaultTime.getFullYear()}-${pad(defaultTime.getMonth() + 1)}-${pad(defaultTime.getDate())}T${pad(defaultTime.getHours())}:${pad(defaultTime.getMinutes())}`;
+    els.drawerBody.innerHTML = `
+      <div class="field">
+        <label for="reminderText">提醒内容</label>
+        <input id="reminderText" placeholder="例如：把周报发给团队" />
+      </div>
+      <div class="field">
+        <label for="reminderAt">时间</label>
+        <input id="reminderAt" type="datetime-local" value="${localValue}" />
+      </div>
+      <button class="btn primary" id="addReminder">设置提醒</button>
+      <div class="section-title">待触发 ${scheduled.length} 条</div>
+      <div>${
+        scheduled.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : scheduled
+              .map(
+                (item) => `<div class="reminder-row"><div class="reminder-time">${escapeHtml(formatRelative(item.dueAt))}</div><div class="reminder-text">${escapeHtml(
+                  item.text,
+                )}</div><div class="reminder-meta"><span>${escapeHtml(item.status)}</span></div><button class="row-x" data-cancel-reminder="${escapeHtml(
+                  item.id,
+                )}" title="取消">${iconSvg("close")}</button></div>`,
+              )
+              .join("")
+      }</div>
+      <div class="section-title">最近</div>
+      <div>${
+        others.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : others
+              .map(
+                (item) => `<div class="reminder-row ${item.status}"><div class="reminder-time">${escapeHtml(
+                  item.status === "fired" ? "已触发" : "已取消",
+                )} · ${escapeHtml(formatRelative(item.firedAt || item.dueAt))}</div><div class="reminder-text">${escapeHtml(item.text)}</div></div>`,
+              )
+              .join("")
+      }</div>`;
+    $("#addReminder", els.drawerBody)?.addEventListener("click", async () => {
+      const text = $("#reminderText", els.drawerBody).value.trim();
+      const at = $("#reminderAt", els.drawerBody).value;
+      const dueAt = new Date(at).getTime();
+      if (!text || !Number.isFinite(dueAt)) return;
+      try {
+        const data = await api("/api/reminders", {
+          method: "POST",
+          body: JSON.stringify({ conversationId: state.activeId, text, dueAt }),
+        });
+        state.reminders.items.push(data.reminder);
+        renderReminderDrawer();
+        renderCounts();
+        toast("提醒已设置", formatRelative(dueAt));
+      } catch (error) {
+        toast("设置失败", error.message, "error");
+      }
+    });
+    $$("[data-cancel-reminder]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-cancel-reminder");
+        try {
+          await api(`/api/reminders/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+          const item = state.reminders.items.find((entry) => entry.id === id);
+          if (item) item.status = "cancelled";
+          renderReminderDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("取消失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  function routineScheduleLabel(schedule) {
+    if (!schedule) return "";
+    if (schedule.kind === "interval") return `每 ${schedule.minutes} 分钟`;
+    if (schedule.kind === "daily") return `每天 ${schedule.time}`;
+    return `一次 · ${fullFmt.format(new Date(schedule.at))}`;
+  }
+
+  function renderRoutineDrawer() {
+    const items = state.routines.items || [];
+    const active = items.filter((item) => item.status === "active");
+    const others = items.filter((item) => item.status !== "active").slice(0, 30);
+    els.drawerBody.innerHTML = `
+      <div class="field">
+        <label for="routineTitle">名称</label>
+        <input id="routineTitle" placeholder="早间简报" />
+      </div>
+      <div class="field">
+        <label for="routinePrompt">每次执行的指令</label>
+        <textarea id="routinePrompt" placeholder="汇总今天的重要事项，先给结论。"></textarea>
+      </div>
+      <div class="field">
+        <label for="routineFrequency">频率</label>
+        <select id="routineFrequency">
+          <option value="daily">每天</option>
+          <option value="interval">间隔</option>
+          <option value="once">一次</option>
+        </select>
+      </div>
+      <div class="field" id="routineDaily">
+        <label for="routineTime">时间</label>
+        <input id="routineTime" type="time" value="08:00" />
+      </div>
+      <div class="field" id="routineInterval" hidden>
+        <label for="routineMinutes">间隔分钟</label>
+        <input id="routineMinutes" type="number" min="5" max="10080" value="120" />
+      </div>
+      <div class="field" id="routineOnce" hidden>
+        <label for="routineAt">执行时间</label>
+        <input id="routineAt" type="datetime-local" />
+      </div>
+      <button class="btn primary" id="addRoutine">创建日常</button>
+      <div class="section-title">进行中的日常 ${active.length} 条</div>
+      <div>${
+        active.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : active
+              .map(
+                (item) => `<div class="reminder-row"><div class="reminder-time">${escapeHtml(
+                  routineScheduleLabel(item.schedule),
+                )}${item.nextRunAt ? ` · 下次 ${escapeHtml(formatRelative(item.nextRunAt))}` : ""}</div><div class="reminder-text">${escapeHtml(
+                  item.title,
+                )}</div><div class="reminder-meta"><span>${escapeHtml(item.prompt.slice(0, 100))}</span></div><button class="row-x" data-cancel-routine="${escapeHtml(
+                  item.id,
+                )}" title="取消">${iconSvg("close")}</button></div>`,
+              )
+              .join("")
+      }</div>
+      <div class="section-title">最近</div>
+      <div>${
+        others.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : others
+              .map(
+                (item) => `<div class="reminder-row ${item.status}"><div class="reminder-time">${escapeHtml(
+                  item.status === "cancelled" ? "已取消" : "已完成",
+                )}${item.lastRunAt ? ` · ${escapeHtml(formatRelative(item.lastRunAt))}` : ""}</div><div class="reminder-text">${escapeHtml(
+                  item.title,
+                )}</div></div>`,
+              )
+              .join("")
+      }</div>`;
+    const frequency = $("#routineFrequency", els.drawerBody);
+    const syncFields = () => {
+      $("#routineDaily", els.drawerBody).hidden = frequency.value !== "daily";
+      $("#routineInterval", els.drawerBody).hidden = frequency.value !== "interval";
+      $("#routineOnce", els.drawerBody).hidden = frequency.value !== "once";
+    };
+    frequency.addEventListener("change", syncFields);
+    syncFields();
+    $("#addRoutine", els.drawerBody)?.addEventListener("click", async () => {
+      const title = $("#routineTitle", els.drawerBody).value.trim();
+      const prompt = $("#routinePrompt", els.drawerBody).value.trim();
+      if (!title || !prompt) return;
+      let schedule;
+      if (frequency.value === "daily") {
+        schedule = { kind: "daily", time: $("#routineTime", els.drawerBody).value || "08:00" };
+      } else if (frequency.value === "interval") {
+        schedule = { kind: "interval", minutes: Number($("#routineMinutes", els.drawerBody).value) };
+      } else {
+        const at = new Date($("#routineAt", els.drawerBody).value).getTime();
+        if (!Number.isFinite(at)) {
+          toast("时间无效", "请选择执行时间", "error");
+          return;
+        }
+        schedule = { kind: "once", at };
+      }
+      try {
+        const data = await api("/api/routines", {
+          method: "POST",
+          body: JSON.stringify({ conversationId: state.activeId, title, prompt, schedule }),
+        });
+        state.routines.items.push(data.routine);
+        renderRoutineDrawer();
+        renderCounts();
+        toast("日常已创建", data.routine.nextRunAt ? formatRelative(data.routine.nextRunAt) : title);
+      } catch (error) {
+        toast("创建失败", error.message, "error");
+      }
+    });
+    $$("[data-cancel-routine]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-cancel-routine");
+        try {
+          await api(`/api/routines/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+          const item = state.routines.items.find((entry) => entry.id === id);
+          if (item) item.status = "cancelled";
+          renderRoutineDrawer();
+          renderCounts();
+        } catch (error) {
+          toast("取消失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  async function renderNotificationsDrawer() {
+    const items = state.notifications.items || [];
+    els.drawerBody.innerHTML = `
+      <div class="field-row"><button class="btn" id="enableNotifications">开启桌面通知</button><button class="btn" id="markRead">全部标为已读</button></div>
+      <div class="section-title">最近通知</div>
+      <div id="notificationList">${
+        items.length === 0
+          ? '<div class="empty-note">暂无</div>'
+          : items
+              .map(
+                (item) => `<div class="notification-row ${item.read ? "" : "unread"}"><div class="notification-text">${escapeHtml(item.text)}</div><div class="notification-meta"><span>${escapeHtml(
+                  formatRelative(item.dueAt),
+                )}</span><span>${item.read ? "已读" : "未读"}</span></div></div>`,
+              )
+              .join("")
+      }</div>`;
+    $("#enableNotifications", els.drawerBody)?.addEventListener("click", async () => {
+      if (typeof Notification === "undefined") {
+        toast("不支持通知", "这个浏览器没有桌面通知 API", "error");
+        return;
+      }
+      const permission = await Notification.requestPermission();
+      toast(permission === "granted" ? "桌面通知已开启" : "未开启", permission);
+    });
+    $("#markRead", els.drawerBody)?.addEventListener("click", async () => {
+      try {
+        await api("/api/notifications/read", { method: "POST" });
+        state.notifications.items.forEach((item) => {
+          item.read = true;
+        });
+        renderNotificationsDrawer();
+        renderCounts();
+      } catch (error) {
+        toast("操作失败", error.message, "error");
+      }
+    });
+    if (items.some((item) => !item.read)) {
+      try {
+        await api("/api/notifications/read", { method: "POST" });
+        items.forEach((item) => {
+          item.read = true;
+        });
+        renderCounts();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function renderSettingsDrawer() {
+    const usage = state.usage || {};
+    const models = usage.models || {};
+    const totals = Object.values(models).reduce(
+      (sum, entry) => {
+        sum.input += entry.input || 0;
+        sum.output += entry.output || 0;
+        sum.cost += entry.cost?.total || 0;
+        return sum;
+      },
+      { input: 0, output: 0, cost: 0 },
+    );
+    const health = state.health || {};
+    const sandbox = state.sandbox || health.sandbox || {};
+    const mcp = state.mcp || [];
+    els.drawerBody.innerHTML = `
+      <div class="section-title">当前对话</div>
+      <div class="field">
+        <label for="drawerModel">模型</label>
+        <select id="drawerModel"></select>
+      </div>
+      <div class="field">
+        <label for="drawerThinking">思考强度</label>
+        <select id="drawerThinking">
+          <option value="off">off</option><option value="minimal">minimal</option><option value="low">low</option>
+          <option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option>
+        </select>
+      </div>
+      <div class="section-title">服务</div>
+      <div class="kv"><span>模型来源</span><span>${escapeHtml(health.source || "")}</span></div>
+      <div class="kv"><span>Provider</span><span>${escapeHtml(health.provider || "")}</span></div>
+      <div class="kv"><span>默认模型</span><span>${escapeHtml(health.modelName || "")}</span></div>
+      <div class="kv"><span>数据目录</span><span title="${escapeHtml(health.storage || "")}">${escapeHtml(health.storage || "")}</span></div>
+      <div class="kv"><span>工作区</span><span title="${escapeHtml(health.workspace || "")}">${escapeHtml(health.workspace || "")}</span></div>
+      <div class="kv"><span>命令执行</span><span><span class="sandbox-badge${
+        sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn"
+      }">${escapeHtml(sandboxSummary(sandbox))}</span></span></div>
+      ${
+        sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
+          ? `<div class="kv"><span>沙箱镜像</span><span>${escapeHtml(sandbox.image || "")}</span></div>
+             <div class="kv"><span>沙箱网络</span><span>${sandbox.network === "allow" ? "放行" : "拒绝（默认）"}</span></div>
+             <div class="sandbox-actions"><button class="btn" id="sandboxProbe">检查沙箱</button><span class="sandbox-probe-result" id="sandboxProbeResult"></span></div>`
+          : ""
+      }
+      ${
+        sandbox.mode !== "none" && sandbox.available === false
+          ? `<div class="notice warn small">${escapeHtml(sandbox.detail || "沙箱不可用")}</div>`
+          : ""
+      }
+      <div class="section-title">MCP 服务器</div>
+      ${
+        mcp.length === 0
+          ? '<div class="empty-note">暂无配置。编辑 data/mcp/servers.json 后重启。</div>'
+          : mcp
+              .map(
+                (server) => `<div class="kv"><span>${escapeHtml(server.name)}</span><span>${server.connected ? "已连接" : server.enabled ? "未连接" : "未启用"}${server.error ? ` · ${escapeHtml(server.error)}` : ""}</span></div>`,
+              )
+              .join("")
+      }
+      <div class="section-title">用量（整个会话）</div>
+      <div class="usage-grid">
+        <div class="usage-cell"><strong>${totals.input.toLocaleString()}</strong><span>输入 tokens</span></div>
+        <div class="usage-cell"><strong>${totals.output.toLocaleString()}</strong><span>输出 tokens</span></div>
+        <div class="usage-cell"><strong>$${totals.cost.toFixed(4)}</strong><span>估算成本</span></div>
+        <div class="usage-cell"><strong>${Object.keys(models).length}</strong><span>使用过的模型</span></div>
+      </div>`;
+    const modelSelect = $("#drawerModel", els.drawerBody);
+    for (const model of state.models) {
+      const option = document.createElement("option");
+      option.value = `${model.provider}|${model.id}`;
+      option.textContent = model.name;
+      modelSelect.append(option);
+    }
+    const conversation = activeConversation();
+    if (conversation) {
+      modelSelect.value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
+      $("#drawerThinking", els.drawerBody).value = conversation.agent.thinkingLevel;
+    }
+    modelSelect.addEventListener("change", () => {
+      const [provider, ...rest] = modelSelect.value.split("|");
+      void changeAgent({ provider, modelId: rest.join("|") });
+    });
+    $("#drawerThinking", els.drawerBody).addEventListener("change", (event) => {
+      void changeAgent({ thinkingLevel: event.target.value });
+    });
+    const probeButton = $("#sandboxProbe", els.drawerBody);
+    if (probeButton) {
+      probeButton.addEventListener("click", async () => {
+        const result = $("#sandboxProbeResult", els.drawerBody);
+        probeButton.disabled = true;
+        result.textContent = "检查中…";
+        try {
+          const response = await fetch("/api/sandbox/probe", {
+            method: "POST",
+            headers: token ? { authorization: `Bearer ${token}` } : {},
+          });
+          const payload = await response.json().catch(() => ({}));
+          result.textContent = payload.ok ? "可用" : payload.detail || `不可用（HTTP ${response.status}）`;
+        } catch (error) {
+          result.textContent = error instanceof Error ? error.message : String(error);
+        } finally {
+          probeButton.disabled = false;
+        }
+      });
+    }
+  }
+
+  // ---- events ----
+
+  $("#newChat").addEventListener("click", () => void createConversation());
+  $("#menuBtn").addEventListener("click", openSidebar);
+  $("#sidebarClose").addEventListener("click", closeSidebar);
+  $("#sidebarScrim").addEventListener("click", closeSidebar);
+  $("#settingsBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  $("#statusBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
+  $$("[data-drawer]").forEach((button) => {
+    button.addEventListener("click", () => openDrawer(button.dataset.drawer, button));
+  });
+  $("#drawerClose").addEventListener("click", closeDrawer);
+  els.overlay.addEventListener("click", closeDrawer);
+  $("#compactBtn").addEventListener("click", () => void compactConversation());
+  els.stopBtn.addEventListener("click", () => void stopRun());
+  els.sendBtn.addEventListener("click", () => void sendMessage(els.input.value));
+  els.input.addEventListener("input", resizeInput);
+  els.input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      void sendMessage(els.input.value);
+    }
+  });
+  els.modelSelect.addEventListener("change", () => {
+    const [provider, ...rest] = els.modelSelect.value.split("|");
+    void changeAgent({ provider, modelId: rest.join("|") });
+  });
+  els.messages.addEventListener("scroll", () => {
+    els.topbar.classList.toggle("scrolled", els.messages.scrollTop > 8);
+  }, { passive: true });
+  els.messageList.addEventListener("click", (event) => {
+    const copy = event.target.closest?.(".copy-code");
+    if (copy) {
+      const code = copy.closest(".code-wrap")?.querySelector("code")?.textContent ?? "";
+      void navigator.clipboard.writeText(code).then(() => {
+        copy.textContent = "已复制";
+        setTimeout(() => {
+          copy.textContent = "复制";
+        }, 1200);
+      });
+      return;
+    }
+    if (event.target.closest?.("#loadEarlier")) void loadEarlier();
+    const prompt = event.target.closest?.("[data-prompt]");
+    if (prompt) {
+      els.input.value = prompt.dataset.prompt || "";
+      resizeInput();
+      els.input.focus();
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      if (!els.drawer.hidden) closeDrawer();
+      else closeSidebar();
+    }
+  });
+  window.addEventListener("beforeunload", () => {
+    closeStream();
+    state.globalStream?.close();
+  });
+
+  resizeInput();
+  void bootstrap();
+})();

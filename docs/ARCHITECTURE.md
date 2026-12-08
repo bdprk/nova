@@ -1,0 +1,265 @@
+# aedot Architecture Decisions
+
+This document explains why aedot is built the way it is. It is the design
+rationale behind the code, not an installation guide.
+
+## Product boundary
+
+aedot is a single-user, local-first agent host. One process owns one SQLite
+database, one workspace, and one identity. The web client, the CLI, and every IM
+channel are clients of that host.
+
+This boundary is deliberate:
+
+- The host can be restarted without losing a run, an approval, or a schedule.
+- There is no tenant column in the schema and no per-user ACL to get wrong.
+- A single SQLite file can be copied, backed up, and inspected by its owner.
+- IM channels stay simple: one channel maps to one conversation and one owner.
+
+Multi-user accounts, billing, and smart-home control are out of scope. They
+would require a different persistence, authorization, and deployment model.
+
+## Runtime: pi-durable is the only orchestrator
+
+All agent execution goes through `@earendil-works/pi-durable`. It provides the
+generation loop, conversation entries, durable tasks, sleeps, signals, tool
+parking, compaction, subagents, and a task graph.
+
+aedot does not add a second queue, a second session store, or a second agent
+framework. Adding one would create two sources of truth for a run and make
+recovery ambiguous. OpenDot uses `pi-coding-agent` as its primary runtime;
+aedot stays closer to the durable substrate because its distinctive value is
+recoverability, not breadth.
+
+## Memory: start with structured local memory, keep providers optional
+
+aedot's memory is a session-scoped `MemoryDoc` with structured items:
+
+- `kind`: fact, preference, person, project, decision, procedure, event
+- `scope`: global or conversation
+- `confidence`, `revision`, `tags`, `validUntil`, `supersedes`
+- ranking that blends keyword overlap, kind weight, recency, and confidence
+
+Why not make Mem0, MemOS, Graphiti, or another memory project the core?
+
+1. **Dependency and operations cost.** Mem0 and Graphiti are Python services;
+   Graphiti also needs a graph database. aedot is a Node process with one SQLite
+   file. A default that requires a second runtime is not local-first.
+2. **Privacy and ownership.** The canonical memory should be readable and
+   exportable without a vendor SDK. A JSON document plus SQLite satisfies that;
+   an opaque vector store does not.
+3. **Failure semantics.** Memory writes should participate in the same durable
+   commit as the conversation. A remote memory service introduces a partial
+   failure between "the answer was produced" and "the fact was stored".
+4. **Single user, small corpus.** For one person, a few thousand memories, and
+   mostly explicit facts, careful keyword ranking is competitive with semantic
+   search and far easier to debug.
+
+OpenDot itself follows the same logic: its default is Workspace Memory v2, and
+Mem0 is an optional, default-off adapter. Reusing that architecture is not the
+same as reusing Mem0.
+
+The upgrade is additive, not a replacement. Memory ranking now has three modes:
+
+- `off` — keyword ranking only, no vector index.
+- `lexical` (default) — an offline feature-hashing provider turns each item into
+  a 256-dimension unit vector over word terms, ASCII trigrams, and individual
+  CJK characters. It needs no model, no network, and no key, and it survives
+  typos and word-form drift that pure keyword matching misses.
+- `remote` — an OpenAI-compatible `/embeddings` endpoint (1536 dimensions by
+  default). A provider error degrades to keyword ranking for that query rather
+  than failing recall.
+
+Vectors live in `data/memory-vectors.sqlite`, a separate database from the
+pi-durable conversation file. Keeping it separate matters: the conversation
+database is the durable source of truth and is committed transactionally, while
+the vector index is derived state that can be rebuilt, purged on a provider
+change, or deleted without losing a memory. The index stores `id`, `provider`,
+`hash`, `dim`, the vector blob, and `updatedAt`; deletions prune it, and a
+provider or dimension mismatch purges and re-indexes.
+
+Scoring stays keyword-first: the lexical score is authoritative, and cosine
+similarity above 0.35 adds at most 12 points. That ordering is deliberate. For a
+personal corpus of a few thousand items, an exact term hit is a stronger signal
+than a fuzzy neighbour, and the rule is easy to explain when a user asks why a
+memory was recalled.
+
+`sqlite-vec` was evaluated and rejected for now. It is pre-1.0 and not
+installed; brute-force cosine over a capped 5,000-item in-memory map is a few
+milliseconds and has no extension-loading risk on Windows. A `MemoryProvider`
+adapter for Mem0, MemOS, or Graphiti remains possible behind the same interface,
+but the built-in store stays the default.
+
+## Sandbox: one interface, three tiers of trust
+
+Command execution is a capability with a sharp trust boundary. aedot models it
+as a `SandboxProvider`:
+
+- `none` (default): no command tool execution
+- `local`: a host runner confined to the workspace, with secret stripping,
+  output caps, timeout, and tree kill
+- `microsandbox`: a hardware-isolated Linux microVM (libkrun-based) started from
+  the Node process. The host workspace is bind-mounted at `/workspace`; nothing
+  else on the host is visible. This is the desktop path and is verified on
+  Windows.
+- `opensandbox`: a container created on a remote OpenSandbox control plane. This
+  is the VPS path: the aedot process stays small and the untrusted command runs
+  on a separate host.
+
+The `local` provider is explicitly not a VM or a container. It reduces accidental
+damage; it does not resist a malicious command. Keeping the interface stable
+means adding real isolation does not change the tool surface or the policy
+engine.
+
+Two invariants hold across all four modes:
+
+1. **No silent fallback.** If a provider is configured but unavailable (runtime
+   missing, control plane unreachable, bad credentials), `run()` throws. The
+   agent never degrades to host execution on its own.
+2. **Deny by default.** The VM/container gets no network unless
+   `AEDOT_SANDBOX_NETWORK=allow`. Egress should be opened per task, not globally.
+
+The provider is created once per host and reused: `microsandbox` keeps one VM
+alive across commands (bounded by an idle timeout, not a wall-clock cap), and
+`opensandbox` creates and tears down a sandbox per command. `POST
+/api/sandbox/probe` reports reachability without running agent work.
+
+## Skills and MCP: file-based, inspectable, revocable
+
+Skills are directories with a `SKILL.md` manifest. The model sees names and
+descriptions first, then loads a body on demand. This keeps the prompt small and
+lets a person review exactly what instructions enter the context.
+
+MCP servers are declared in `data/mcp/servers.json` and connected lazily. The
+manager prefers `@earendil-works/pi-mcp` over a bespoke protocol client so that
+transport behavior and schema validation stay aligned with the runtime.
+
+Both are files rather than database rows because they are configuration and
+content a person edits, diffs, and backs up. Durable documents are for runtime
+state, not for authored assets.
+
+### Skill Forge: the agent proposes, the person enables
+
+A finished conversation often contains a procedure worth repeating. Skill Forge
+turns that transcript into a draft `SKILL.md` and stops there. Drafts live in
+`data/skills-drafts` with `status: pending` and are invisible to the agent until
+someone approves them; approval copies the manifest into the real registry.
+
+This split is the whole point. A system that lets the model write directly into
+its own instruction set has handed the model a permission-escalation path: the
+transcript it learns from may itself contain injected text. Forging a draft is
+cheap and useful; enabling it is a deliberate human act.
+
+## Goals: a contract the model cannot mark done by itself
+
+A goal is a durable delegation that spans turns: an objective, a list of
+completion criteria, an optional turn/minute budget, and an evidence log. The
+model gets tools to report progress and attach evidence; it does not get a tool
+that says "finished".
+
+Two rules keep that honest:
+
+- `done` requires every criterion to be checked. The UI disables the button
+  until then, and the service rejects the transition.
+- Terminal goals are immutable. Reopening is an explicit transition, not a
+  silent edit, so the history of what was claimed stays readable.
+
+Budgets are advisory in the sense that exceeding one marks the goal exhausted
+rather than killing the process; the point is to make an overrunning delegation
+visible, not to add a second scheduler.
+
+Every goal write also appends an `app.goal` entry to the owning conversation in
+the same commit as the goal document, so the chat transcript, the Flight
+Recorder, and the goal list can never disagree about when a goal started or
+changed status. The entry carries only a marker (`id`, `title`, `at`, and a
+status when the state changed); the authoritative record stays in
+`aedot.goals`.
+
+## Flight Recorder: free because the substrate already commits
+
+Most agent products bolt on tracing as a second write path: the run happens,
+then an exporter ships spans somewhere else, and the two views drift. aedot does
+not need that. pi-durable already commits every user message, assistant turn,
+tool call, and checkpoint as an entry with a monotonic id.
+
+`buildTimeline` is a pure function over those entries. It sorts, classifies,
+counts, and extracts titles and tool names; it writes nothing. The drawer calls
+`GET /api/conversations/:id/timeline`, and forking calls `conv.fork(at)`, which
+is also a substrate primitive. There is no separate trace store to keep in sync,
+and a fork is a real branch of the same durable history rather than a copy of a
+log.
+
+That is why the feature is cheap here and expensive elsewhere: it is a
+projection of state aedot already owns, not a new subsystem.
+
+## Policy: decide before acting, log after
+
+The policy engine is a first-match rule list. It answers one question for a tool
+call: allow, ask, or deny. It is intentionally small:
+
+- predictable ordering, so a rule change has an obvious effect
+- no hidden model judgment in the security path
+- `ask` returns a clear "approval is not available" error rather than silently
+  executing
+
+This is the seam where a future durable approval flow, per-task budgets, and
+per-channel restrictions plug in without touching every tool.
+
+## Channels: adapters, not a second agent
+
+Each IM adapter translates platform events into an `InboundMessage` and platform
+calls into text chunks. The manager owns deduplication, serialization per chat,
+owner binding, and conversation mapping. The agent never knows which platform a
+message came from.
+
+Owner binding is per channel. Telegram and Feishu use unrelated sender ids, so a
+single global owner would lock the second platform out. A configured `ownerId`
+overrides automatic binding; clearing it rebinds on the next message.
+
+WeChat and WhatsApp are the two integrations with real operational caveats:
+WeChat iLink sessions expire, and WhatsApp uses an unofficial Web client that can
+get a number banned. Both are disabled by default and carry that warning in the
+UI.
+
+## Observability: local first, export later
+
+The default event log is JSONL under `data/logs`. It is append-only, rotated, and
+readable without a service. This matches the product: a person should be able to
+answer "what did my agent do?" with a text editor.
+
+OpenTelemetry or Langfuse can be added as exporters. They are not required for
+the core to work, and the absence of an exporter never drops an event silently.
+
+## What was borrowed from OpenDot, and what was not
+
+Borrowed as ideas:
+
+- channels as first-class adapters with per-platform delivery rules
+- structured memory with revisions, provenance, and forget semantics
+- a capability manifest and a policy layer before tool execution
+- host versus isolated execution as a explicit choice
+- a desktop shell that is only a client of the server
+
+Not borrowed:
+
+- multi-user authentication, workspaces, ACLs, billing, team groups
+- smart-home providers
+- `pi-coding-agent` as a second runtime
+- the large React/Vite front end
+- Docker as the only isolation story
+
+Copying OpenDot's source would import its product assumptions and its dependency
+weight. aedot's advantage is that every one of those assumptions is visible and
+reversible.
+
+## Failure modes we design for
+
+| Failure | Expected behaviour |
+| --- | --- |
+| Process crash during a run | Committed entries survive; the task resumes or is reported as interrupted |
+| Model provider error | Retry policy runs; the conversation shows the failure without losing earlier entries |
+| Channel credential expired | That channel reports `error`; other channels keep working |
+| Channel owner mismatch | The message is rejected; no agent run is created |
+| Policy denies a command | The tool returns a reason; nothing executes |
+| Workspace path escape | The file tool rejects the path before touching disk |
+| Memory document corrupted | The host reports the error; it does not silently truncate memory |

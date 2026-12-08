@@ -1,0 +1,101 @@
+# Delivery Status
+
+Last verified: 2026-12-08 (Asia/Singapore)
+
+## What this build is
+
+aedot 2.0 is a single-user personal agent built on `pi-durable`. It keeps the
+original local-first product shape and adds the modules needed to run as a small
+real product: structured memory, skills and skill drafting, MCP, a policy engine,
+a sandbox provider seam, seven IM channels, goals, a flight recorder, and event
+logging.
+
+## Verified in this environment
+
+| Check | Result |
+| --- | --- |
+| `npm run typecheck` | passes |
+| `npm test` | 79 tests pass |
+| `node --check web/app.js` | passes |
+| Server boot with `AEDOT_SANDBOX=none` and channels disabled | passes |
+| Cold boot on a fresh data dir | `/api/bootstrap` exposes `memoryVectors` and `memory.stats`; all seven channels report `disabled`; `/api/sandbox` reports `none` with `isolated: false`; policy has 15 rules |
+| `/api/health`, `/api/bootstrap`, `/api/channels`, `/api/memory`, `/api/policy`, `/api/events/log` | return expected payloads |
+| One real model round-trip | answered `收到` |
+| Memory `confidence: 95` | stored as `0.95` |
+| Channel owner isolation | 3 tests: per-channel binding, configured owner wins, legacy owner ignored |
+| Sandbox `local` | stripped `OPENAI_API_KEY`, blocked `../..`, killed on timeout |
+| Conversation index reconciliation | removed stale ids after the underlying conversations were deleted |
+| Invalid policy update | rejected with HTTP 400; existing 15 rules unchanged |
+| SQLite integrity check | `ok` |
+| Goal lifecycle over HTTP | create → check criterion → add evidence → pause → delete, each returning serializable JSON |
+| Goal update response after commit | fixed: the returned value is deep-copied inside the transaction so a released overlay is never serialized |
+| Goal markers in the transcript | `app.goal` entries are written in the same commit as the goal document on create and on status change, from both the tool path and the HTTP path; verified over HTTP (2 markers) and by a real model tool call (1 marker) |
+| Goal card rendering | headless Chrome (158) loaded the web client against a seeded goal and found two `.goal-entry` cards: `Rendered goal / 进行中` and `Rendered goal / 已完成 · Card check` |
+| Flight Recorder timeline | real round-trip produced `user: 1, assistant: 1`; both items report `forkable: true` |
+| Fork at an entry | `POST /api/conversations/1/fork` created conversation `20` titled `分叉测试` |
+| Skill Forge round-trip | `forge-skill` → draft `pending` → `approve` → appears in `/api/skills` with a written `SKILL.md` |
+| Sandbox providers | `microsandbox` verified live (Linux 6.12 microVM, bind mount, timeout kill, network deny); `opensandbox` typechecked only |
+| Memory vector index | 4 seeded items indexed into `data/memory-vectors.sqlite`; typo query `deploymnt pipelin` rescued by vector similarity; direct CJK keyword still ranks first; unrelated query returns nothing |
+| Memory supersede | `supersedes` expires the old item (`validUntil`, revision bumped) without deleting it; the old item drops out of ranking and the replacement ranks |
+| Memory drawer | headless Chrome verified the summary line (mode + counts), expired card with strikethrough and `已过期`, `v2` revision badge, and no focus outline on the drawer heading |
+| Agent memory round-trip | real model called `remember` (procedure, tags) then `recall` on the next turn and returned the three stored steps; both tool calls appear in the timeline |
+| Channel hardening | DingTalk token moved to `api.dingtalk.com/v1.0/oauth2/accessToken` with legacy fallback; QQ passive-reply context persisted with a 5-minute window; WhatsApp history-sync replay guarded and backoff jittered; `sendTest` starts stopped adapters and enforces `enabled` |
+| Channel test-send guard | unit test: a disabled channel is rejected before an adapter is created |
+
+## Not verified here
+
+- A live inbound and outbound message on any IM platform. Credentials and
+  external accounts were not available. The adapters are implemented against
+  the documented protocols and typecheck, but each platform needs one live test.
+- WeChat iLink session behavior over several days.
+- WhatsApp ban behavior. Use a dedicated number.
+- `opensandbox` against a real control plane. It compiles and fails closed, but
+  no VPS endpoint was available to run it end to end.
+- Desktop installer rebuild with the new web drawers.
+
+## Data state
+
+The database has been returned to a clean single-owner state:
+
+- one conversation (`Home`)
+- no entries or tasks
+- no memory items
+- no skills
+- policy file with the 15 default rules
+- all channels disabled and unconfigured
+
+Test artifacts were removed. `data/policy.json` is the only authored runtime
+file that remains, because it is the default policy.
+
+## How to run
+
+```powershell
+cd "D:\用户\trevv\桌面\aedot"
+npm run typecheck
+npm test
+npm start
+```
+
+Then open `http://127.0.0.1:4317`.
+
+For a first channel:
+
+1. Open the channels drawer.
+2. Configure Telegram or Discord first; they are the simplest credential flows.
+3. Send one message from your account. That sender becomes the owner of that
+   channel only.
+4. Use the test-send field to confirm outbound delivery.
+
+## What to do next
+
+1. Live-test each channel you actually intend to use, one at a time.
+2. Add an embedding provider and `sqlite-vec` behind the existing memory ranking
+   before adding Mem0 or another external memory service.
+3. Add a real isolation provider only when a concrete task needs it. Do not
+   describe `local` as a sandbox in the product UI.
+4. Record a short demo: memory write, restart, recall, channel message,
+   approval, event log.
+5. Run one real `opensandbox` command against a VPS control plane.
+6. Record a demo of the three differentiators: a goal that refuses to finish
+   with an unchecked criterion, a fork from the recorder, and a skill draft that
+   stays inert until approved.
