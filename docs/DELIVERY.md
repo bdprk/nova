@@ -62,7 +62,7 @@ policy and channel bindings. The account model is specified in
 | Channel hardening | DingTalk token moved to `api.dingtalk.com/v1.0/oauth2/accessToken` with legacy fallback; QQ passive-reply context persisted with a 5-minute window; WhatsApp history-sync replay guarded and backoff jittered; `sendTest` starts stopped adapters and enforces `enabled` |
 | Channel test-send guard | unit test: a disabled channel is rejected before an adapter is created |
 | Channel attachments | file in/out on Telegram, Discord, Feishu, DingTalk, QQ and WhatsApp; sanitized names, 20 MB cap, five files per message, outbox archived after send |
-| Desktop installer | rebuilt with `go tool mygo build` against the current web client and backend; `nova.exe` launches, `/api/health` answers `ok`, and a `PrintWindow` capture of the live window (`desktop-live.png`) shows the current bot rail, topbar switcher and empty state |
+| Desktop installer | rebuilt with `go tool mygo build` against the current web client and backend; `nova.exe` launches, `/api/health` answers `ok`, and a `PrintWindow` capture of the live window (`desktop-live.png`) shows the bot rail, the conversation list above the nav, and the per-chat speaker marker |
 
 ## Not verified here
 
