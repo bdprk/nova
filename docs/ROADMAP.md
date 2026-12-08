@@ -142,11 +142,15 @@ runner is never silently used as a fallback.
 - **Done**: per-account persona. Each account names its agent and writes its
   own standing instructions in the settings drawer; the values live in the
   shard's `persona.json` and apply on the next message.
-- Remaining onboarding: one channel, chosen during setup.
+- **Done**: onboarding. An empty workspace shows a "connect a chat channel"
+  button that opens the channels drawer; it disappears once a channel is
+  enabled or the user dismisses it.
 - **Done**: installable PWA (manifest plus app-shell service worker; API and
   SSE responses are never cached).
-- Desktop build with the new drawers.
-- Demo script and screenshots for the README.
+- **Done**: desktop build refreshed from the current web client and backend
+  (`desktop/sync-app.ps1` + `go tool mygo build`).
+- **Done**: `npm run demo` walks eleven product surfaces on a throwaway
+  instance without a model key. Screenshots are still pending.
 
 Exit criteria: a new user can install, configure one channel, and chat without
 reading source code.
