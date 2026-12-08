@@ -1703,6 +1703,29 @@ summary:focus-visible {
   color: var(--danger);
 }
 
+.audit-list {
+  margin: 8px 0 14px;
+  border-top: 1px solid var(--line);
+}
+
+.audit-row {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.audit-action {
+  font-weight: 600;
+}
+
+.audit-meta {
+  color: var(--muted-dim);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
 .policy-rules {
   margin: 8px 0 14px;
   border-top: 1px solid var(--line);

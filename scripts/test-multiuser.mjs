@@ -365,6 +365,19 @@ try {
   const afterClose = await call(alice, "/api/admin/hosts");
   check("closed shard leaves the open set", afterClose.body?.open?.includes(bobId), false);
 
+  // --------------------------------------------------------------- audit trail
+  const audit = await call(alice, "/api/admin/audit?limit=50");
+  check("admin reads the audit trail", audit.status, 200);
+  check(
+    "audit records the shard close",
+    (audit.body?.entries ?? []).some((entry) => String(entry.action).includes("host")),
+    true,
+  );
+  const bobAudit = await call(bob, "/api/admin/audit");
+  // Bob's session may already be gone by this point, so accept either "not
+  // signed in" or "signed in but not an admin"; what matters is never 200.
+  check("a member cannot read the audit trail", [401, 403].includes(bobAudit.status), true);
+
   // ------------------------------------------------------------------- logout
   const logout = await call(alice, "/api/auth/logout", { method: "POST", csrf: aliceCsrf });
   check("alice logs out", logout.status, 200);
