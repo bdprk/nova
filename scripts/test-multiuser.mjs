@@ -221,7 +221,21 @@ try {
     body: JSON.stringify({ text: "alice prefers short answers" }),
   });
   check("alice creates a memory", aliceMemory.status, 201);
+  check("the created memory has plain tags", Array.isArray(aliceMemory.body?.item?.tags), true);
   const aliceMemoryId = aliceMemory.body?.item?.id ?? aliceMemory.body?.memory?.id;
+
+  const aliceRoutine = await call(alice, "/api/routines", {
+    method: "POST",
+    csrf: aliceCsrf,
+    body: JSON.stringify({
+      conversationId: aliceChatId,
+      title: "weekly review",
+      prompt: "summarise the week",
+      schedule: { kind: "daily", time: "09:00" },
+    }),
+  });
+  check("alice creates a routine", aliceRoutine.status, 201);
+  check("the created routine keeps its schedule", aliceRoutine.body?.routine?.schedule?.time, "09:00");
 
   const aliceGoal = await call(alice, "/api/goals", {
     method: "POST",
