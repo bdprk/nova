@@ -87,7 +87,7 @@ file that remains, because it is the default policy.
 ## How to run
 
 ```powershell
-cd "D:\用户\trevv\桌面\aedot"
+cd path\to\nova
 npm run typecheck
 npm test
 npm start

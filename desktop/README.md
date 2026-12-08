@@ -33,6 +33,20 @@ desktop/build/windows-amd64/nova.exe
 
 The dev executable next to the repository uses the source tree's `node_modules`, `src`, and `web` directly.
 
+### Coming from the old desktop build
+
+An older installer kept its state under a directory named after the retired
+product name. nova reads `%LOCALAPPDATA%\nova\data`, so run the copy once before
+the first launch:
+
+```powershell
+npm run migrate:desktop -- --dry-run
+npm run migrate:desktop
+```
+
+It copies rather than moves, and then rewrites the old document kinds in the
+copied database, so the previous install stays untouched.
+
 ## Build from source
 
 Go 1.27+ is required. A local install is at `D:/DevTools/Go127`.
