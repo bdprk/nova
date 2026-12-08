@@ -26,6 +26,7 @@
     "test:sandbox": "node --import tsx scripts/test-sandbox.mjs",
     "test:channels": "node --import tsx scripts/test-channels-live.mjs",
     "test:telegram": "node scripts/test-telegram-loop.mjs",
+    "test:backup": "node scripts/test-backup.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:docs": "node scripts/check-docs.mjs",
     "check:brand": "node scripts/check-brand.mjs",
