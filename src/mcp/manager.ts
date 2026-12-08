@@ -10,7 +10,23 @@ import {
   type McpServerConfig,
   type McpStdioServerConfig,
 } from "@earendil-works/pi-mcp";
+import {
+  completeMcpSignIn,
+  createMcpAuthProvider,
+  listenForLoopbackSignIn,
+  McpOAuthAuthorizationRequiredError,
+  responseFromRedirectUrl,
+  startMcpSignIn,
+  type McpLoopbackCallback,
+  type McpOAuthSettings,
+  type OAuthChallenge,
+  type OAuthTokens,
+  type McpAuthorizationResponse,
+  type McpSignInRedirect,
+} from "@earendil-works/pi-mcp/oauth";
+import { McpAuthRequiredError } from "@earendil-works/pi-mcp";
 import { NotFoundError } from "../errors.ts";
+import { FileOAuthStore } from "./oauth-store.ts";
 
 export type McpServerStatus = {
   name: string;
@@ -21,6 +37,8 @@ export type McpServerStatus = {
   error?: string;
   description?: string;
   lastConnectedAt?: number;
+  /** True when the server rejected the request and a browser sign-in is needed. */
+  needsSignIn?: boolean;
 };
 
 export type McpToolInfo = {
@@ -48,7 +66,40 @@ type ServerState = {
   tools?: McpToolInfo[];
   error?: string;
   lastConnectedAt?: number;
+  needsSignIn?: boolean;
+  challenge?: OAuthChallenge;
+  oauth?: FileOAuthStore;
 };
+
+type PendingSignIn = {
+  callback: McpLoopbackCallback;
+  abort: AbortController;
+  done: Promise<void>;
+  options: SignInOptions;
+  authorization: SignInAuthorization;
+  finishing: boolean;
+};
+
+type SignInAuthorization = {
+  kind: "redirect";
+  authorizationUrl: string;
+  redirectUrl: string;
+  state: string;
+  scope?: string;
+};
+
+type SignInOptions = {
+  serverUrl: string;
+  store: FileOAuthStore;
+  settings: McpOAuthSettings;
+  clientName: string;
+  redirectUrl: string;
+  challenge?: OAuthChallenge;
+};
+
+export type McpSignInStart =
+  | { authorized: true }
+  | { authorized: false; authorizationUrl: string; redirectUrl: string; state: string };
 
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MIN_TIMEOUT_MS = 1;
@@ -109,11 +160,14 @@ function timeoutMsFrom(entry: Record<string, unknown>): number {
 
 export class McpManager {
   private readonly configPath: string;
+  private readonly oauthDir: string;
   private readonly servers = new Map<string, ServerState>();
+  private readonly pendingSignIns = new Map<string, PendingSignIn>();
   private loadError: string | undefined;
 
-  constructor(configPath: string) {
+  constructor(configPath: string, oauthDir?: string) {
     this.configPath = configPath;
+    this.oauthDir = oauthDir ?? `${configPath}.oauth`;
   }
 
   async load(): Promise<void> {
@@ -210,8 +264,93 @@ export class McpManager {
           ...(state.error !== undefined ? { error: state.error } : {}),
           ...(state.description !== undefined ? { description: state.description } : {}),
           ...(state.lastConnectedAt !== undefined ? { lastConnectedAt: state.lastConnectedAt } : {}),
+          ...(state.needsSignIn === true ? { needsSignIn: true } : {}),
         };
       });
+  }
+
+  /** Start (or resume) the browser sign-in of an OAuth-protected HTTP server. */
+  async startSignIn(name: string): Promise<McpSignInStart> {
+    const state = this.requireServer(name);
+    if (!state.enabled) throw new Error(`MCP server "${name}" is disabled.`);
+    if (state.configError !== undefined) throw new Error(state.configError);
+    if (!state.config || !("url" in state.config)) throw new Error(`MCP server "${name}" is not an HTTP server.`);
+
+    const existing = this.pendingSignIns.get(name);
+    if (existing && !existing.finishing) {
+      const { authorizationUrl, redirectUrl, state: oauthState } = existing.authorization;
+      return { authorized: false, authorizationUrl, redirectUrl, state: oauthState };
+    }
+
+    const options = this.signInOptions(state);
+    const callback = await listenForLoopbackSignIn({
+      serverUrl: options.serverUrl,
+      store: options.store,
+      settings: options.settings,
+    });
+    const abort = new AbortController();
+    const withRedirect = { ...options, redirectUrl: callback.redirectUrl, signal: abort.signal };
+    let start;
+    try {
+      start = await startMcpSignIn(withRedirect);
+    } catch (error) {
+      await callback.callback.close().catch(() => undefined);
+      throw error;
+    }
+    if (start.kind === "authorized") {
+      await callback.callback.close().catch(() => undefined);
+      await this.reconnectAfterSignIn(state);
+      return { authorized: true };
+    }
+
+    const pending: PendingSignIn = {
+      callback,
+      abort,
+      done: Promise.resolve(),
+      options: { ...options, redirectUrl: callback.redirectUrl },
+      authorization: start,
+      finishing: false,
+    };
+    this.pendingSignIns.set(name, pending);
+    pending.done = this.finishWhenCallbackArrives(state, pending);
+    return {
+      authorized: false,
+      authorizationUrl: start.authorizationUrl,
+      redirectUrl: start.redirectUrl,
+      state: start.state,
+    };
+  }
+
+  /** Finish a sign-in with the redirect URL the user pasted from the browser. */
+  async completeSignIn(name: string, redirectUrl: string): Promise<void> {
+    const state = this.requireServer(name);
+    const pending = this.pendingSignIns.get(name);
+    if (!pending) {
+      // The loopback callback may have finished the same sign-in a moment ago.
+      const stored = await this.oauthStoreOf(state).load();
+      if (stored?.tokens?.access_token !== undefined) return;
+      throw new Error(`No sign-in is pending for MCP server "${name}".`);
+    }
+    const response = responseFromRedirectUrl(redirectUrl, pending.authorization);
+    await this.finishSignIn(state, pending, response);
+  }
+
+  /** Forget the stored OAuth credentials of an HTTP server. */
+  async signOut(name: string): Promise<void> {
+    const state = this.requireServer(name);
+    if (!state.config || !("url" in state.config)) throw new Error(`MCP server "${name}" is not an HTTP server.`);
+    const pending = this.pendingSignIns.get(name);
+    if (pending) {
+      pending.finishing = true;
+      pending.abort.abort();
+      await pending.callback.callback.close().catch(() => undefined);
+      this.pendingSignIns.delete(name);
+    }
+    await this.dropClient(state);
+    const store = this.oauthStoreOf(state);
+    await store.save({ serverUrl: this.signInOptions(state).serverUrl });
+    state.needsSignIn = true;
+    state.error = "Needs sign-in.";
   }
 
   async listTools(server: string): Promise<McpToolInfo[]> {
@@ -256,6 +395,12 @@ export class McpManager {
   }
 
   async close(): Promise<void> {
+    for (const pending of this.pendingSignIns.values()) {
+      pending.finishing = true;
+      pending.abort.abort();
+      await pending.callback.callback.close().catch(() => undefined);
+    }
+    this.pendingSignIns.clear();
     for (const state of this.servers.values()) await this.dropClient(state);
   }
 
@@ -263,6 +408,87 @@ export class McpManager {
     const state = this.servers.get(name);
     if (!state) throw new NotFoundError(`Unknown MCP server "${name}".`);
     return state;
+  }
+
+  private httpConfigOf(state: ServerState): McpHttpServerConfig {
+    const config = state.config;
+    if (!config || !("url" in config)) throw new Error(`MCP server "${state.name}" is not an HTTP server.`);
+    return config;
+  }
+
+  private oauthStoreOf(state: ServerState): FileOAuthStore {
+    state.oauth ??= new FileOAuthStore(this.oauthDir, state.name);
+    return state.oauth;
+  }
+
+  private signInOptions(state: ServerState): SignInOptions {
+    const config = this.httpConfigOf(state);
+    const oauth = config.oauth ?? {};
+    const settings: McpOAuthSettings = {
+      ...(oauth.clientId !== undefined ? { clientId: expandEnv(oauth.clientId) } : {}),
+      ...(oauth.clientSecret !== undefined ? { clientSecret: expandEnv(oauth.clientSecret) } : {}),
+      ...(oauth.callbackPort !== undefined ? { callbackPort: oauth.callbackPort } : {}),
+      ...(oauth.callbackUrl !== undefined ? { callbackUrl: expandEnv(oauth.callbackUrl) } : {}),
+      ...(oauth.scope !== undefined ? { scope: oauth.scope } : {}),
+      ...(oauth.clientName !== undefined ? { clientName: oauth.clientName } : {}),
+      ...(oauth.clientRegistration !== undefined ? { clientRegistration: oauth.clientRegistration } : {}),
+      ...(oauth.authServerMetadataUrl !== undefined
+        ? { authServerMetadataUrl: new URL(expandEnv(oauth.authServerMetadataUrl)) }
+        : {}),
+    };
+    return {
+      serverUrl: expandEnv(config.url),
+      store: this.oauthStoreOf(state),
+      settings,
+      clientName: "nova",
+      redirectUrl:
+        settings.callbackUrl ??
+        (settings.callbackPort !== undefined
+          ? `http://127.0.0.1:${settings.callbackPort}/callback`
+          : "http://127.0.0.1/callback"),
+      ...(state.challenge !== undefined ? { challenge: state.challenge } : {}),
+    };
+  }
+
+  private async finishWhenCallbackArrives(state: ServerState, pending: PendingSignIn): Promise<void> {
+    try {
+      const response = await pending.callback.callback.waitForCallback(
+        pending.authorization.state,
+        new URL(pending.authorization.redirectUrl).pathname,
+      );
+      await this.finishSignIn(state, pending, response);
+    } catch (error) {
+      if (!pending.finishing && !(error instanceof Error && error.name === "McpSignInCancelledError")) {
+        state.error = this.describeError(state, error);
+      }
+    }
+  }
+
+  private async finishSignIn(
+    state: ServerState,
+    pending: PendingSignIn,
+    response: McpAuthorizationResponse,
+  ): Promise<void> {
+    if (pending.finishing) return;
+    pending.finishing = true;
+    try {
+      await completeMcpSignIn({ ...pending.options, authorization: pending.authorization, response });
+    } finally {
+      this.pendingSignIns.delete(state.name);
+      await pending.callback.callback.close().catch(() => undefined);
+    }
+    await this.reconnectAfterSignIn(state);
+  }
+
+  private async reconnectAfterSignIn(state: ServerState): Promise<void> {
+    state.needsSignIn = false;
+    state.challenge = undefined;
+    state.error = undefined;
+    try {
+      await this.connectState(state);
+    } catch (error) {
+      state.error = this.describeError(state, error);
+    }
   }
 
   private async connectState(state: ServerState): Promise<void> {
@@ -276,7 +502,7 @@ export class McpManager {
     state.error = undefined;
     let client: McpClient | undefined;
     try {
-      const transport = this.createTransport(config);
+      const transport = this.createTransport(state, config);
       client = new McpClient({
         name: "nova",
         version: "0.1.0",
@@ -295,6 +521,13 @@ export class McpManager {
       state.error = undefined;
     } catch (error) {
       if (client) await client.close().catch(() => undefined);
+      if (this.needsSignIn(error)) {
+        state.needsSignIn = true;
+        state.tools = undefined;
+        const message = `MCP server "${state.name}": needs sign-in.`;
+        state.error = message;
+        throw new Error(message);
+      }
       const message = this.describeError(state, error);
       state.error = message;
       state.tools = undefined;
@@ -302,12 +535,36 @@ export class McpManager {
     }
   }
 
-  private createTransport(config: McpServerConfig): StdioTransport | StreamableHttpTransport {
+  private needsSignIn(error: unknown): boolean {
+    if (error instanceof McpOAuthAuthorizationRequiredError) return true;
+    if (error instanceof McpAuthRequiredError) return true;
+    const message = error instanceof Error ? error.message : String(error);
+    return /needs sign-in|authorization required|401 unauthorized|invalid_token/i.test(message);
+  }
+
+  private createTransport(state: ServerState, config: McpServerConfig): StdioTransport | StreamableHttpTransport {
     if ("url" in config) {
       const http = config as McpHttpServerConfig;
       const headers: Record<string, string> = {};
       for (const [name, value] of Object.entries(http.headers ?? {})) headers[expandEnv(name)] = expandEnv(value);
-      return new StreamableHttpTransport({ url: expandEnv(http.url), headers });
+      const url = expandEnv(http.url);
+      // Static-header servers skip OAuth entirely; a server that answered 401 gets the
+      // provider after its first sign-in even when the config names no `oauth` block.
+      if (http.oauth === undefined && state.needsSignIn !== true) {
+        return new StreamableHttpTransport({ url, headers });
+      }
+      const settings = this.signInOptions(state);
+      const authProvider = createMcpAuthProvider({
+        serverUrl: url,
+        store: settings.store,
+        settings: () => settings.settings,
+        clientName: "nova",
+        onChallenge: (challenge) => {
+          state.challenge = challenge;
+        },
+        redirectUrl: settings.redirectUrl,
+      });
+      return new StreamableHttpTransport({ url, headers, authProvider });
     }
     const stdio = config as McpStdioServerConfig;
     const env: Record<string, string> = {};
