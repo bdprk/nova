@@ -2437,6 +2437,7 @@
         ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
       </div>
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
+      ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
       <div id="personaPanel"></div>
       <div id="policyPanel"></div>
@@ -2526,8 +2527,14 @@
       });
     }
     $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
-    $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => void loadAdminPanel());
-    if (user?.role === "admin") void loadAdminPanel();
+    $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => {
+      void loadAdminPanel();
+      void loadAuditPanel();
+    });
+    if (user?.role === "admin") {
+      void loadAdminPanel();
+      void loadAuditPanel();
+    }
     if (user?.role === "admin") void loadModelPanel();
     void loadPersonaPanel();
     void loadPolicyPanel();
@@ -2872,6 +2879,43 @@
         }
       });
     });
+  }
+
+  /**
+   * The audit table answers "who did that" for account and model changes. It is
+   * admin-only on the server, so this panel is only rendered for admins.
+   */
+  async function loadAuditPanel() {
+    const panel = $("#auditPanel", els.drawerBody);
+    if (!panel) return;
+    panel.innerHTML = '<div class="section-title">审计</div><div class="empty-note">正在读取…</div>';
+    let data;
+    try {
+      data = await api("/api/admin/audit?limit=25");
+    } catch (error) {
+      panel.innerHTML = `<div class="section-title">审计</div><div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const entries = data.entries || [];
+    if (entries.length === 0) {
+      panel.innerHTML = '<div class="section-title">审计</div><div class="empty-note">暂无记录</div>';
+      return;
+    }
+    panel.innerHTML = `
+      <div class="section-title">审计 ${entries.length}</div>
+      <div class="audit-list">
+        ${entries
+          .map((entry) => {
+            const when = new Date(entry.at).toLocaleString();
+            const who = entry.actorUserId ? entry.actorUserId.slice(0, 8) : "系统";
+            const detail = entry.detail ? ` · ${escapeHtml(entry.detail)}` : "";
+            return `<div class="audit-row">
+              <span class="audit-action">${escapeHtml(entry.action)}</span>
+              <span class="audit-meta">${escapeHtml(who)} · ${escapeHtml(when)}${detail}</span>
+            </div>`;
+          })
+          .join("")}
+      </div>`;
   }
 
   // ---- events ----
