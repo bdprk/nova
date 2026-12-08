@@ -88,20 +88,33 @@ EOF
 systemctl --user daemon-reload
 systemctl --user enable "${SERVICE_NAME}"
 systemctl --user restart "${SERVICE_NAME}"
-sleep 2
 
 if command -v loginctl >/dev/null; then
   loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
 fi
 
 log "Health"
-if ! curl -fsS --max-time 8 "http://127.0.0.1:${NOVA_PORT}/api/health"; then
+# The first start after an install compiles the TypeScript entry points through
+# tsx, which takes several seconds; a single short probe reports a false outage.
+health_ok=""
+for _ in $(seq 1 40); do
+  if health_ok=$(curl -fsS --max-time 3 "http://127.0.0.1:${NOVA_PORT}/api/health" 2>/dev/null); then
+    break
+  fi
+  if ! systemctl --user is-active --quiet "${SERVICE_NAME}"; then
+    break
+  fi
+  sleep 1
+done
+
+if [ -z "$health_ok" ]; then
   echo
   echo "Health failed; last lines of ${LOG_DIR}/${SERVICE_NAME}.log:"
   tail -n 40 "${LOG_DIR}/${SERVICE_NAME}.log" || true
+  systemctl --user status "${SERVICE_NAME}" --no-pager | head -n 20 || true
   exit 1
 fi
-echo
+echo "$health_ok"
 log "Done"
 echo "App:    ${APP_DIR}"
 echo "Data:   ${NOVA_DATA_DIR}"
