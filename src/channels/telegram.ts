@@ -1,11 +1,30 @@
-import { Bot } from "grammy";
+import { Bot, InputFile } from "grammy";
 import { HttpsProxyAgent } from "https-proxy-agent";
-import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler, InboundMessage } from "./types.ts";
+import type {
+  ChannelAdapter,
+  ChannelRuntimeStatus,
+  ChannelTarget,
+  InboundHandler,
+  InboundMessage,
+} from "./types.ts";
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+import { downloadFile } from "./attachments.ts";
 import { errorMessage, requiredString } from "./util.ts";
 
 type TelegramAdapterState = {
   status: ChannelRuntimeStatus;
   error?: string;
+};
+
+type TelegramMessage = {
+  message_id: number;
+  document?: { file_id: string; file_name?: string; mime_type?: string };
+  photo?: { file_id: string }[];
+  audio?: { file_id: string; file_name?: string; mime_type?: string };
+  video?: { file_id: string; file_name?: string; mime_type?: string };
+  voice?: { file_id: string; mime_type?: string };
+  video_note?: { file_id: string };
+  sticker?: { file_id: string; is_animated: boolean };
 };
 
 export function createTelegramAdapter(config: Record<string, unknown>, _dataDir: string): ChannelAdapter {
@@ -34,6 +53,51 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
     await handler(message);
   }
 
+  /**
+   * Telegram sends a file as its own message, often with a caption instead of
+   * text. The largest photo size is the only one worth downloading.
+   */
+  async function inboundAttachments(ctx: {
+    message: TelegramMessage;
+    api: Bot["api"];
+  }): Promise<InboundAttachment[]> {
+    const message = ctx.message;
+    const files: InboundAttachment[] = [];
+    const take = async (fileId: string, name: string, mimeType?: string) => {
+      const link = await ctx.api.getFile(fileId);
+      if (!link.file_path) return;
+      const data = await downloadFile(`https://api.telegram.org/file/bot${botToken}/${link.file_path}`, proxyUrl || undefined);
+      files.push({ name, mimeType, data });
+    };
+    try {
+      if (message.document) {
+        await take(message.document.file_id, message.document.file_name ?? `document-${message.message_id}`, message.document.mime_type);
+      }
+      if (message.photo?.length) {
+        const largest = message.photo[message.photo.length - 1];
+        await take(largest.file_id, `photo-${message.message_id}.jpg`, "image/jpeg");
+      }
+      if (message.audio) {
+        await take(message.audio.file_id, message.audio.file_name ?? `audio-${message.message_id}.mp3`, message.audio.mime_type);
+      }
+      if (message.video) {
+        await take(message.video.file_id, message.video.file_name ?? `video-${message.message_id}.mp4`, message.video.mime_type);
+      }
+      if (message.voice) {
+        await take(message.voice.file_id, `voice-${message.message_id}.ogg`, message.voice.mime_type);
+      }
+      if (message.video_note) {
+        await take(message.video_note.file_id, `video-note-${message.message_id}.mp4`, "video/mp4");
+      }
+      if (message.sticker && !message.sticker.is_animated) {
+        await take(message.sticker.file_id, `sticker-${message.message_id}.webp`, "image/webp");
+      }
+    } catch {
+      // A failed download must not drop the text; the turn runs without it.
+    }
+    return files;
+  }
+
   return {
     id: "telegram",
     label: "Telegram",
@@ -46,20 +110,29 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
       bot.catch((error) => {
         state = { status: "error", error: errorMessage(error) };
       });
-      bot.on("message:text", (ctx) => {
+      bot.on("message", (ctx) => {
         const message = ctx.message;
+        const text = "text" in message && typeof message.text === "string" ? message.text : (message.caption ?? "");
+        const hasFile = Boolean(
+          message.document ?? message.photo ?? message.audio ?? message.video ?? message.voice ?? message.video_note ?? message.sticker,
+        );
+        if (!text.trim() && !hasFile) return;
         const chatType = ctx.chat.type === "private" ? "direct" : "group";
-        void handleMessage({
-          channel: "telegram",
-          messageId: String(message.message_id),
-          chatId: String(ctx.chat.id),
-          chatType,
-          senderId: String(ctx.from.id),
-          senderName: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ") || ctx.from.username,
-          text: message.text,
-          timestamp: message.date * 1_000,
-          ...(message.message_thread_id !== undefined ? { threadId: String(message.message_thread_id) } : {}),
-        }).catch(() => undefined);
+        void (async () => {
+          const attachments = await inboundAttachments(ctx as never);
+          await handleMessage({
+            channel: "telegram",
+            messageId: String(message.message_id),
+            chatId: String(ctx.chat.id),
+            chatType,
+            senderId: String(ctx.from.id),
+            senderName: [ctx.from.first_name, ctx.from.last_name].filter(Boolean).join(" ") || ctx.from.username,
+            text,
+            timestamp: message.date * 1_000,
+            ...(message.message_thread_id !== undefined ? { threadId: String(message.message_thread_id) } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
+          });
+        })().catch(() => undefined);
       });
 
       try {
@@ -90,6 +163,22 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
           ? { reply_parameters: { message_id: Number(target.replyToMessageId), allow_sending_without_reply: true } }
           : {}),
       });
+    },
+
+    async sendFiles(target: ChannelTarget, files: OutboundAttachment[]): Promise<void> {
+      if (!bot) throw new Error("Telegram is not started");
+      for (const file of files) {
+        await bot.api.sendDocument(
+          target.chatId,
+          new InputFile(file.data, file.name),
+          {
+            ...(target.threadId ? { message_thread_id: Number(target.threadId) } : {}),
+            ...(target.replyToMessageId
+              ? { reply_parameters: { message_id: Number(target.replyToMessageId), allow_sending_without_reply: true } }
+              : {}),
+          },
+        );
+      }
     },
 
     async setTyping(target: ChannelTarget, typing: boolean): Promise<void> {

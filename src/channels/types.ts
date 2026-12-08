@@ -1,3 +1,5 @@
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
+
 export type ChannelId = "feishu" | "telegram" | "discord" | "dingtalk" | "qq" | "wechat" | "whatsapp";
 
 export type ChannelRuntimeStatus = "disabled" | "stopped" | "starting" | "connected" | "error" | "qr_required";
@@ -16,6 +18,8 @@ export type InboundMessage = {
   text: string;
   timestamp: number;
   threadId?: string;
+  /** Files the sender attached; the manager saves them before asking the agent. */
+  attachments?: InboundAttachment[];
 };
 
 export type InboundHandler = (message: InboundMessage) => Promise<void>;
@@ -59,6 +63,7 @@ export interface ChannelAdapter {
   start(): Promise<void>;
   stop(): Promise<void>;
   sendText(target: ChannelTarget, text: string): Promise<void>;
+  sendFiles?(target: ChannelTarget, files: OutboundAttachment[]): Promise<void>;
   setTyping?(target: ChannelTarget, typing: boolean): Promise<void>;
   onMessage(handler: InboundHandler): void;
   status(): { status: ChannelRuntimeStatus; error?: string; qrDataUrl?: string };
@@ -76,6 +81,8 @@ export interface ChannelHostBridge {
 export type ChannelManagerOptions = {
   dataDir: string;
   host: ChannelHostBridge;
+  /** Base for inbound and outbound files; normally the account workspace. */
+  workspaceDir?: string;
   logger?: (level: "info" | "warn" | "error", message: string, detail?: unknown) => void;
 };
 

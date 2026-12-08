@@ -276,6 +276,7 @@ export class AgentHost {
 
     const channels = new ChannelManager({
       dataDir: config.dataDir,
+      workspaceDir: config.workspaceDir,
       host: {
         ensureConversation: async (channelId, title) => host.ensureChannelConversation(channelId, title),
         ask: async (conversationId, text) => {

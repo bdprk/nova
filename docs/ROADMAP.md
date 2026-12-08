@@ -31,7 +31,7 @@ Non-goals for v1.0:
 | MCP | `@earendil-works/pi-mcp` client for stdio and Streamable HTTP servers, manifest at `data/mcp/servers.json`, status and tools API |
 | Policy | First-match rule engine at `data/policy.json`, evaluated by sandbox command execution and exposed through the API |
 | Sandbox | `none` by default; `microsandbox` microVM (Windows/desktop), `opensandbox` remote container (VPS), or `local` host runner; deny-by-default network, durable approval before `run_command`, no host fallback |
-| Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
+| Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, file in/out on Telegram and Discord, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
 | UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
 | Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage, per-account persona and name |

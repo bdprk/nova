@@ -1,5 +1,6 @@
 import { Client, Events, GatewayIntentBits, Partials } from "discord.js";
 import type { ChannelAdapter, ChannelRuntimeStatus, ChannelTarget, InboundHandler } from "./types.ts";
+import type { InboundAttachment, OutboundAttachment } from "./attachments.ts";
 import { parseCsv, configBoolean, errorMessage, requiredString } from "./util.ts";
 
 type DiscordAdapterState = {
@@ -8,7 +9,7 @@ type DiscordAdapterState = {
 };
 
 type SendableChannel = {
-  send(content: string): Promise<unknown>;
+  send(content: string | { files: { attachment: Uint8Array; name: string }[] }): Promise<unknown>;
   sendTyping?(): Promise<unknown>;
 };
 
@@ -38,6 +39,27 @@ export function createDiscordAdapter(config: Record<string, unknown>, _dataDir: 
     return client?.user !== null && client?.user !== undefined ? message.mentions.has(client.user) : false;
   }
 
+  async function inboundAttachments(
+    message: import("discord.js").Message,
+  ): Promise<InboundAttachment[]> {
+    const files: InboundAttachment[] = [];
+    for (const attachment of message.attachments.values()) {
+      if (attachment.size > 20 * 1024 * 1024) continue;
+      try {
+        const response = await fetch(attachment.url);
+        if (!response.ok) continue;
+        files.push({
+          name: attachment.name,
+          mimeType: attachment.contentType ?? undefined,
+          data: new Uint8Array(await response.arrayBuffer()),
+        });
+      } catch {
+        // One bad CDN response should not drop the rest of the message.
+      }
+    }
+    return files;
+  }
+
   return {
     id: "discord",
     label: "Discord",
@@ -58,18 +80,22 @@ export function createDiscordAdapter(config: Record<string, unknown>, _dataDir: 
       instance.on(Events.MessageCreate, (message) => {
         if (!shouldHandleMessage(message)) return;
         const content = message.content.trim();
-        if (!content) return;
-        void handler?.({
-          channel: "discord",
-          messageId: message.id,
-          chatId: message.channelId,
-          chatType: message.channel.isDMBased() ? "direct" : "group",
-          senderId: message.author.id,
-          senderName: message.author.globalName ?? message.author.username,
-          text: content,
-          timestamp: message.createdTimestamp,
-          ...(message.channel.isThread() ? { threadId: message.channelId } : {}),
-        }).catch(() => undefined);
+        if (!content && message.attachments.size === 0) return;
+        void (async () => {
+          const attachments = await inboundAttachments(message);
+          await handler?.({
+            channel: "discord",
+            messageId: message.id,
+            chatId: message.channelId,
+            chatType: message.channel.isDMBased() ? "direct" : "group",
+            senderId: message.author.id,
+            senderName: message.author.globalName ?? message.author.username,
+            text: content,
+            timestamp: message.createdTimestamp,
+            ...(message.channel.isThread() ? { threadId: message.channelId } : {}),
+            ...(attachments.length > 0 ? { attachments } : {}),
+          });
+        })().catch(() => undefined);
       });
       instance.on(Events.Error, (error) => {
         state = { status: "error", error: errorMessage(error) };
@@ -112,6 +138,14 @@ export function createDiscordAdapter(config: Record<string, unknown>, _dataDir: 
       const channel = await client.channels.fetch(channelId);
       if (!isSendable(channel)) throw new Error("Discord channel cannot receive messages");
       await channel.send(text);
+    },
+
+    async sendFiles(target: ChannelTarget, files: OutboundAttachment[]): Promise<void> {
+      if (!client) throw new Error("Discord is not started");
+      const channelId = target.threadId ?? target.chatId;
+      const channel = await client.channels.fetch(channelId);
+      if (!isSendable(channel)) throw new Error("Discord channel cannot receive files");
+      await channel.send({ files: files.map((file) => ({ attachment: file.data, name: file.name })) });
     },
 
     async setTyping(target: ChannelTarget, typing: boolean): Promise<void> {
