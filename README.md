@@ -422,6 +422,10 @@ Two checks only mean something on a real box:
   written inside the container appears in the host workspace. It skips unless
   `NOVA_SANDBOX_SERVER` is set, and needs `NOVA_SANDBOX_WORKSPACE` when the
   control plane only allows a specific host path.
+- `npm run test:backup` builds a fixture shaped like one account shard, runs
+  `deploy/backup.sh`, and checks the archive holds the database, workspace,
+  skills, MCP servers, channel bindings and the root channel tokens. POSIX only;
+  it skips on Windows.
 
 `npm run dev` and `npm start` run TypeScript directly with `tsx`. There is no build output to manage.
 

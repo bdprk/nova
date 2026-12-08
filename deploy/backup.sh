@@ -69,8 +69,12 @@ fi
 rm -rf "$DEST/shards-$STAMP"
 
 # Keep the newest 14 identity snapshots and 14 shard archives.
-ls -1t "$DEST"/auth-*.sqlite 2>/dev/null | tail -n +15 | xargs -r rm -f
-ls -1t "$DEST"/shards-*.tar.gz 2>/dev/null | tail -n +15 | xargs -r rm -f
+#
+# With fewer than 15 files the glob does not match, `ls` exits non-zero, and
+# under `pipefail` that would fail a backup that actually succeeded. The
+# cleanup is best-effort, so its status must not decide the script's.
+ls -1t "$DEST"/auth-*.sqlite 2>/dev/null | tail -n +15 | xargs -r rm -f || true
+ls -1t "$DEST"/shards-*.tar.gz 2>/dev/null | tail -n +15 | xargs -r rm -f || true
 
 echo "Backup written to $DEST"
 ls -lh "$DEST" | tail -n 5
