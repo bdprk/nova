@@ -10,6 +10,7 @@ import {
   type McpServerConfig,
   type McpStdioServerConfig,
 } from "@earendil-works/pi-mcp";
+import { NotFoundError } from "../errors.ts";
 
 export type McpServerStatus = {
   name: string;
@@ -260,7 +261,7 @@ export class McpManager {
 
   private requireServer(name: string): ServerState {
     const state = this.servers.get(name);
-    if (!state) throw new Error(`Unknown MCP server "${name}".`);
+    if (!state) throw new NotFoundError(`Unknown MCP server "${name}".`);
     return state;
   }
 

@@ -10,7 +10,6 @@ export type MemoryVectorMode = "off" | "lexical" | "remote";
 export type NovaConfig = {
   readonly host: string;
   readonly port: number;
-  readonly token?: string;
   readonly dataDir: string;
   readonly workspaceDir: string;
   readonly providerId?: string;
@@ -35,12 +34,14 @@ export type NovaConfig = {
   readonly embeddingDim: number;
   readonly channelAutoStart: boolean;
   readonly logEvents: boolean;
+  readonly trustProxy: boolean;
+  /** How often the shard scheduler looks for due reminders and routines. */
+  readonly schedulerIntervalMs: number;
 };
 
 type FileConfig = {
   host?: string;
   port?: number;
-  token?: string;
   dataDir?: string;
   workspaceDir?: string;
   provider?: string;
@@ -64,6 +65,8 @@ type FileConfig = {
   embeddingDim?: number;
   channelAutoStart?: boolean;
   logEvents?: boolean;
+  trustProxy?: boolean;
+  schedulerIntervalMs?: number;
 };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -136,6 +139,11 @@ function positiveSeconds(value: string | number | undefined, fallback: number): 
   return Number.isFinite(parsed) && parsed >= 1 && parsed <= 3_600 ? Math.floor(parsed) : fallback;
 }
 
+function positiveMilliseconds(value: string | number | undefined, fallback: number): number {
+  const parsed = Number(value ?? fallback);
+  return Number.isFinite(parsed) && parsed >= 1_000 && parsed <= 3_600_000 ? Math.floor(parsed) : fallback;
+}
+
 function resolvePath(input: string | undefined, fallback: string, cwd: string): string {
   const value = input ?? fallback;
   return isAbsolute(value) ? value : resolve(cwd, value);
@@ -163,7 +171,6 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
   const config: NovaConfig = {
     host,
     port,
-    token: process.env.NOVA_TOKEN ?? file.token,
     dataDir,
     workspaceDir,
     providerId: process.env.NOVA_PROVIDER ?? file.provider,
@@ -195,6 +202,11 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     embeddingDim: embeddingDim(process.env.NOVA_EMBEDDING_DIM ?? file.embeddingDim, 1_536),
     channelAutoStart: (process.env.NOVA_CHANNELS_AUTOSTART ?? String(file.channelAutoStart ?? true)) !== "false",
     logEvents: (process.env.NOVA_LOG_EVENTS ?? String(file.logEvents ?? true)) !== "false",
+    trustProxy: (process.env.NOVA_TRUST_PROXY ?? String(file.trustProxy ?? false)) === "true",
+    schedulerIntervalMs: positiveMilliseconds(
+      process.env.NOVA_SCHEDULER_INTERVAL_MS ?? file.schedulerIntervalMs,
+      30_000,
+    ),
   };
 
   mkdirSync(config.dataDir, { recursive: true });

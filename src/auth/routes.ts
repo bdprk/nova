@@ -1,0 +1,237 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import { sendJson, readJson, textField, boolField, HttpError } from "../http.ts";
+import { clientIp, serializeCookie, parseCookies, SESSION_COOKIE } from "./session.ts";
+import { SESSION_SLIDING_MS } from "./policy.ts";
+import { CSRF_COOKIE } from "./csrf.ts";
+import { AuthError, publicUser, type AuthService, type Principal } from "./service.ts";
+import { validatePassword } from "./policy.ts";
+import type { UserRow } from "./store.ts";
+
+export type AuthContext = {
+  service: AuthService;
+  /** Whether to trust X-Forwarded-For; only set behind a known proxy. */
+  trustProxy: boolean;
+};
+
+function ipOf(req: IncomingMessage, trustProxy: boolean): string {
+  return clientIp(req.headers, req.socket.remoteAddress, trustProxy);
+}
+
+function secure(req: IncomingMessage): boolean {
+  const proto = req.headers["x-forwarded-proto"];
+  const value = Array.isArray(proto) ? proto[0] : proto;
+  if (value === "https") return true;
+  return Boolean((req.socket as { encrypted?: boolean }).encrypted);
+}
+
+function setSessionCookies(
+  res: ServerResponse,
+  req: IncomingMessage,
+  token: string,
+  csrf: string,
+): void {
+  const isSecure = secure(req);
+  const maxAge = Math.floor(SESSION_SLIDING_MS / 1_000);
+  res.setHeader("set-cookie", [
+    serializeCookie(SESSION_COOKIE, token, { maxAgeSeconds: maxAge, secure: isSecure }),
+    // Not HttpOnly: the page must echo it back in the CSRF header.
+    serializeCookie(CSRF_COOKIE, csrf, { maxAgeSeconds: maxAge, secure: isSecure }),
+  ]);
+}
+
+function clearSessionCookies(res: ServerResponse, req: IncomingMessage): void {
+  const isSecure = secure(req);
+  res.setHeader("set-cookie", [
+    serializeCookie(SESSION_COOKIE, "", { maxAgeSeconds: 0, secure: isSecure }),
+    serializeCookie(CSRF_COOKIE, "", { maxAgeSeconds: 0, secure: isSecure }),
+  ]);
+}
+
+function requireAdmin(principal: Principal): void {
+  if (principal.user.role !== "admin") throw new HttpError(403, "admin only");
+}
+
+function adminView(user: UserRow, sessions: number) {
+  return { ...publicUser(user), sessions };
+}
+
+/**
+ * Routes under `/api/auth`. Returns true when the request was handled.
+ *
+ * `principal` is the caller resolved from the session cookie, or undefined
+ * when the request is unauthenticated. Mutating routes require a valid CSRF
+ * pair, which is checked by the caller before dispatch.
+ */
+export async function handleAuthRoutes(
+  context: AuthContext,
+  principal: Principal | undefined,
+  req: IncomingMessage,
+  res: ServerResponse,
+  url: URL,
+): Promise<boolean> {
+  const path = url.pathname;
+  const method = req.method ?? "GET";
+  const { service } = context;
+
+  if (path === "/api/auth/register" && method === "POST") {
+    const body = await readJson(req);
+    const result = await service.register({
+      username: body.username,
+      displayName: body.displayName,
+      password: body.password,
+      ip: ipOf(req, context.trustProxy),
+    });
+    setSessionCookies(res, req, result.token, result.csrf);
+    sendJson(res, 201, { user: publicUser(result.user), csrf: result.csrf });
+    return true;
+  }
+
+  if (path === "/api/auth/login" && method === "POST") {
+    const body = await readJson(req);
+    const result = await service.login({
+      username: body.username,
+      password: body.password,
+      ip: ipOf(req, context.trustProxy),
+      userAgent: req.headers["user-agent"],
+    });
+    setSessionCookies(res, req, result.token, result.csrf);
+    sendJson(res, 200, { user: publicUser(result.user), csrf: result.csrf });
+    return true;
+  }
+
+  if (path === "/api/auth/logout" && method === "POST") {
+    const cookies = parseCookies(req.headers.cookie);
+    service.logout(cookies.get(SESSION_COOKIE));
+    clearSessionCookies(res, req);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  if (path === "/api/auth/me" && method === "GET") {
+    if (!principal) {
+      sendJson(res, 401, { error: "not signed in" });
+      return true;
+    }
+    const cookies = parseCookies(req.headers.cookie);
+    let csrf = cookies.get(CSRF_COOKIE);
+    if (!csrf) {
+      csrf = service.csrfFor(principal.sessionId);
+      res.setHeader(
+        "set-cookie",
+        serializeCookie(CSRF_COOKIE, csrf, {
+          maxAgeSeconds: Math.floor(SESSION_SLIDING_MS / 1_000),
+          secure: secure(req),
+        }),
+      );
+    }
+    sendJson(res, 200, {
+      user: publicUser(principal.user),
+      csrf,
+      registrationOpen: service.store.registrationOpen(),
+    });
+    return true;
+  }
+
+  if (path === "/api/auth/password" && method === "POST") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    const body = await readJson(req);
+    const next = validatePassword(body.newPassword);
+    if (!next.ok) throw new HttpError(400, next.error);
+    // Re-authenticate before changing a password.
+    await service.login({
+      username: principal.user.username,
+      password: body.currentPassword,
+      ip: ipOf(req, context.trustProxy),
+      userAgent: req.headers["user-agent"],
+    });
+    await service.store.setPassword(principal.user.id, next.value, principal.user.id);
+    clearSessionCookies(res, req);
+    sendJson(res, 200, { ok: true });
+    return true;
+  }
+
+  // ------------------------------------------------------------ admin routes
+
+  if (path === "/api/admin/users" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const users = service.store.listUsers().map((user) => adminView(user, service.store.countSessions(user.id)));
+    sendJson(res, 200, { users, registrationOpen: service.store.registrationOpen() });
+    return true;
+  }
+
+  const adminUserMatch = path.match(/^\/api\/admin\/users\/([^/]+)$/);
+  if (adminUserMatch) {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const id = decodeURIComponent(adminUserMatch[1] ?? "");
+    const target = service.store.findUserById(id);
+    if (!target) throw new HttpError(404, "unknown user");
+
+    if (method === "PATCH") {
+      const body = await readJson(req);
+      const disabled = boolField(body, "disabled");
+      if (disabled !== undefined) {
+        if (target.id === principal.user.id && disabled) {
+          throw new HttpError(400, "you cannot disable your own account");
+        }
+        service.store.setStatus(target.id, disabled ? "disabled" : "active", principal.user.id);
+        if (disabled) await service.dropSessions(target.id);
+      }
+      const password = textField(body, "password");
+      if (password !== undefined) {
+        const checked = validatePassword(password);
+        if (!checked.ok) throw new HttpError(400, checked.error);
+        await service.store.setPassword(target.id, checked.value, principal.user.id);
+        await service.dropSessions(target.id);
+      }
+      const fresh = service.store.findUserById(target.id);
+      if (!fresh) throw new HttpError(404, "unknown user");
+      sendJson(res, 200, { user: adminView(fresh, service.store.countSessions(fresh.id)) });
+      return true;
+    }
+    if (method === "DELETE") {
+      throw new HttpError(409, "account deletion is not enabled; disable the account instead");
+    }
+  }
+
+  if (path === "/api/admin/settings" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    sendJson(res, 200, { registrationOpen: service.store.registrationOpen() });
+    return true;
+  }
+
+  if (path === "/api/admin/settings" && method === "PATCH") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const body = await readJson(req);
+    const open = boolField(body, "registrationOpen");
+    if (open === undefined) throw new HttpError(400, "registrationOpen is required");
+    service.store.setSetting("openRegistration", open ? "true" : "false");
+    service.store.audit(principal.user.id, "registration_toggle", null, open ? "open" : "closed");
+    sendJson(res, 200, { registrationOpen: service.store.registrationOpen() });
+    return true;
+  }
+
+  if (path === "/api/admin/audit" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const limit = Number(url.searchParams.get("limit") ?? "100");
+    sendJson(res, 200, { entries: service.store.recentAudit(Number.isFinite(limit) ? limit : 100) });
+    return true;
+  }
+
+  if (path === "/api/admin/hosts" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    sendJson(res, 200, { open: service.registry.openIds(), count: service.registry.size() });
+    return true;
+  }
+
+  return false;
+}
+
+export function authErrorToHttp(error: AuthError): HttpError {
+  return new HttpError(error.status, error.message);
+}

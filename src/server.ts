@@ -2,111 +2,39 @@ import { createReadStream, existsSync, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { extname, join, resolve } from "node:path";
 import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
-import { AgentHost, NotFoundError } from "./host.ts";
+import type { AgentHost } from "./host.ts";
+import { NotFoundError } from "./errors.ts";
+import {
+  HttpError,
+  boolField,
+  numberField,
+  objectField,
+  readJson,
+  sendEvent,
+  sendJson,
+  sseStart,
+  stringArrayField,
+  textField,
+} from "./http.ts";
+import { AuthService, AuthError } from "./auth/service.ts";
+import { HostRegistry } from "./host-registry.ts";
+import { handleAuthRoutes, authErrorToHttp, type AuthContext } from "./auth/routes.ts";
+import { parseCookies, SESSION_COOKIE, CSRF_HEADER } from "./auth/session.ts";
+import { AuthStore } from "./auth/store.ts";
+import { CSRF_COOKIE } from "./auth/csrf.ts";
 import { ChatsDoc, GoalsDoc, MemoryDoc, NotificationsDoc, RemindersDoc, RoutinesDoc, ApprovalsDoc, type ApprovalsState, type ChatsState, type GoalsState, type MemoryState, type NotificationsState, type RemindersState, type RoutinesState } from "./docs.ts";
+import { ShardScheduler } from "./scheduler.ts";
 import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durable";
 import { loadConfig, type NovaConfig } from "./config.ts";
 import type { ChannelId } from "./channels/types.ts";
 import type { MemoryKind, MemoryScope } from "./memory/types.ts";
 
-const MAX_JSON_BYTES = 1_000_000;
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
 
 type SseClient = {
   readonly res: ServerResponse;
   cleanup(): void;
 };
-
-function sendJson(res: ServerResponse, status: number, value: unknown): void {
-  const body = JSON.stringify(value);
-  res.writeHead(status, {
-    "content-type": "application/json; charset=utf-8",
-    "cache-control": "no-store",
-    "content-length": Buffer.byteLength(body),
-  });
-  res.end(body);
-}
-
-async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  for await (const chunk of req) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    total += buffer.length;
-    if (total > MAX_JSON_BYTES) throw new HttpError(413, "Request body is too large");
-    chunks.push(buffer);
-  }
-  if (total === 0) return {};
-  try {
-    const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new HttpError(400, "Body must be a JSON object");
-    }
-    return parsed as Record<string, unknown>;
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(400, "Invalid JSON body");
-  }
-}
-
-class HttpError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function textField(body: Record<string, unknown>, key: string): string | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string") throw new HttpError(400, `${key} must be a string`);
-  return value;
-}
-
-function boolField(body: Record<string, unknown>, key: string): boolean | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "boolean") throw new HttpError(400, `${key} must be a boolean`);
-  return value;
-}
-
-function numberField(body: Record<string, unknown>, key: string): number | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value)) throw new HttpError(400, `${key} must be a number`);
-  return value;
-}
-
-function stringArrayField(body: Record<string, unknown>, key: string): string[] | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (!Array.isArray(value)) throw new HttpError(400, `${key} must be an array`);
-  return value.filter((entry): entry is string => typeof entry === "string");
-}
-
-function objectField(body: Record<string, unknown>, key: string): Record<string, unknown> | undefined {
-  const value = body[key];
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, `${key} must be an object`);
-  return value as Record<string, unknown>;
-}
-
-function sendEvent(res: ServerResponse, event: string, data: unknown): void {
-  if (res.writableEnded || res.destroyed) return;
-  res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-}
-
-function sseStart(res: ServerResponse): void {
-  res.writeHead(200, {
-    "content-type": "text/event-stream; charset=utf-8",
-    "cache-control": "no-cache, no-transform",
-    connection: "keep-alive",
-    "x-accel-buffering": "no",
-  });
-  res.write(": connected\n\n");
-}
 
 function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
   const files: Record<string, string> = {
@@ -146,13 +74,6 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
   });
   createReadStream(target).pipe(res);
   return true;
-}
-
-function authorized(config: NovaConfig, req: IncomingMessage, url: URL): boolean {
-  if (!config.token) return true;
-  const header = req.headers.authorization;
-  if (header === `Bearer ${config.token}`) return true;
-  return url.searchParams.get("token") === config.token;
 }
 
 async function handleApi(
@@ -835,27 +756,72 @@ async function handleApi(
   throw new HttpError(404, "Unknown API route");
 }
 
-export async function startServer(config: NovaConfig): Promise<{ host: AgentHost; server: import("node:http").Server }> {
-  const host = await AgentHost.open(config);
+export type NovaServer = {
+  registry: HostRegistry;
+  scheduler: ShardScheduler;
+  auth: AuthService;
+  server: import("node:http").Server;
+};
+
+/**
+ * Boots the multi-account server.
+ *
+ * There is no global host any more: every request resolves a session to an
+ * account, and that account's `AgentHost` is opened from its own shard. The
+ * only shared state is `auth.sqlite`, which holds identity and nothing else.
+ */
+export async function startServer(config: NovaConfig): Promise<NovaServer> {
+  const store = AuthStore.open(config.dataDir);
+  const registry = new HostRegistry(config);
+  const auth = new AuthService({ store, registry, config });
+  const authContext: AuthContext = { service: auth, trustProxy: config.trustProxy };
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
     try {
-      if (url.pathname.startsWith("/api/") && !authorized(config, req, url)) {
-        sendJson(res, 401, { error: "Unauthorized" });
-        return;
-      }
+      if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveStatic(req, res, url.pathname)) return;
+
       if (url.pathname.startsWith("/api/")) {
-        await handleApi(host, config, req, res, url);
+        const cookies = parseCookies(req.headers.cookie);
+        const principal = auth.authenticate(cookies.get(SESSION_COOKIE));
+
+        if (await handleAuthRoutes(authContext, principal, req, res, url)) return;
+
+        if (url.pathname === "/api/health" && req.method === "GET") {
+          sendJson(res, 200, { ok: true, name: "nova", accounts: store.countUsers(), openHosts: registry.size() });
+          return;
+        }
+
+        if (!principal) {
+          sendJson(res, 401, { error: "not signed in" });
+          return;
+        }
+
+        const mutating = req.method !== undefined && !["GET", "HEAD", "OPTIONS"].includes(req.method);
+        if (mutating) {
+          const csrfHeader = req.headers[CSRF_HEADER];
+          const headerValue = Array.isArray(csrfHeader) ? csrfHeader[0] : csrfHeader;
+          if (!auth.checkCsrf(principal, cookies.get(CSRF_COOKIE), headerValue)) {
+            sendJson(res, 403, { error: "missing or invalid CSRF token" });
+            return;
+          }
+        }
+
+        const host = await registry.acquire(principal.user.id);
+        await handleApi(host, registry.configFor(principal.user.id), req, res, url);
         return;
       }
-      if (req.method === "GET" && serveStatic(req, res, url.pathname)) return;
+
       sendJson(res, 404, { error: "Not found" });
     } catch (error) {
       if (res.headersSent) {
         res.end();
         return;
       }
-      if (error instanceof NotFoundError) {
+      if (error instanceof AuthError) {
+        const mapped = authErrorToHttp(error);
+        sendJson(res, mapped.status, { error: mapped.message });
+      } else if (error instanceof NotFoundError) {
         sendJson(res, 404, { error: error.message });
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
@@ -877,24 +843,31 @@ export async function startServer(config: NovaConfig): Promise<{ host: AgentHost
   });
 
   console.log(`[nova] listening on http://${config.host}:${config.port}`);
-  console.log(`[nova] model ${config.providerId ?? host.setup.providerId}/${host.setup.modelId} via ${host.setup.source}`);
-  console.log(`[nova] storage ${host.storagePath}`);
-  console.log(`[nova] workspace ${config.workspaceDir}`);
+  console.log(`[nova] accounts ${store.countUsers()} · open shards ${registry.size()}`);
+  console.log(`[nova] identity ${store.path}`);
+  console.log(`[nova] shards ${join(config.dataDir, "users")}`);
 
-  return { host, server };
+  // Reminders and routines live in shards that are usually closed. The
+  // scheduler wakes a shard when its persisted sleep comes due.
+  const scheduler = new ShardScheduler(config, registry, { intervalMs: config.schedulerIntervalMs });
+  scheduler.start();
+
+  return { registry, scheduler, auth, server };
 }
 
 if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || process.argv[1]?.endsWith("server.ts")) {
   const config = loadConfig();
-  const { host, server } = await startServer(config);
+  const { registry, scheduler, auth, server } = await startServer(config);
   let closing = false;
   const shutdown = async (signal: string) => {
     if (closing) return;
     closing = true;
     console.log(`[nova] ${signal}, shutting down`);
+    await scheduler.stop();
     server.closeAllConnections?.();
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
-    await host.close();
+    await registry.closeAll();
+    auth.store.close();
     process.exit(0);
   };
   process.on("SIGINT", () => void shutdown("SIGINT"));

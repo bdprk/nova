@@ -99,7 +99,10 @@ npm start
 # open http://127.0.0.1:4317
 ```
 
-The first start creates `data/nova.sqlite` and `data/workspace`. Use the model picker in the header to switch models for the current conversation.
+The first start creates `data/auth.sqlite` for identities. Open the web client
+and register the first account, which becomes the admin; its shard is created
+under `data/users/<id>/` on first use. Use the model picker in the header to
+switch models for the current conversation.
 
 ### Model configuration
 
@@ -118,6 +121,10 @@ npm run ask -- "帮我看看工作区里有哪些文件"
 npm run ask -- --new "开始一个新对话"
 ```
 
+The CLI signs in with `NOVA_USERNAME` / `NOVA_PASSWORD` when both are set, or
+prompts for them once. It then reuses the same cookie session and CSRF header
+the browser uses.
+
 With no message, the CLI opens a small REPL (`/new`, `/stop`, `/compact`, `/status`, `/exit`). It talks to the running server, so only one process ever writes the database.
 
 ## Configuration
@@ -126,11 +133,10 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `NOVA_HOST` | `127.0.0.1` | Bind address. Keep it loopback unless you add a token. |
+| `NOVA_HOST` | `127.0.0.1` | Bind address. Keep it loopback unless it sits behind a TLS proxy. |
 | `NOVA_PORT` | `4317` | HTTP port. |
-| `NOVA_TOKEN` | unset | Require `Authorization: Bearer <token>` or `?token=` for `/api/*`. |
-| `NOVA_DATA_DIR` | `./data` | SQLite, workspace, runtime files. |
-| `NOVA_WORKSPACE` | `<data>/workspace` | Root for the file tools. |
+| `NOVA_DATA_DIR` | `./data` | `auth.sqlite`, account shards, runtime files. |
+| `NOVA_WORKSPACE` | `<data>/workspace` | Base for the file tools; each shard gets its own. |
 | `NOVA_PROVIDER` | pi default | Provider id to use. |
 | `NOVA_MODEL` | pi default | Model id within that provider. Model ids may contain `/`. |
 | `NOVA_THINKING` | `medium` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
@@ -146,6 +152,9 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_CHANNELS_AUTOSTART` | `true` | Start enabled IM channels at boot. |
 | `NOVA_LOG_EVENTS` | `true` | Write JSONL event logs. |
 | `NOVA_SERVER` | `http://<host>:<port>` | CLI only: where the server lives. |
+| `NOVA_USERNAME` / `NOVA_PASSWORD` | unset | CLI only: sign in without the prompt. |
+| `NOVA_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto`; only behind a known proxy. |
+| `NOVA_SCHEDULER_INTERVAL_MS` | `30000` | How often closed shards are checked for due reminders and routines. |
 | `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
 | `NOVA_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
 | `NOVA_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
@@ -248,7 +257,7 @@ Request and response bodies are JSON. `/stream` and `/events` are `text/event-st
 
 ## Safety
 
-- The server binds to `127.0.0.1` by default and has no login screen. Do not expose it to the internet without setting `NOVA_TOKEN` and putting it behind a proper proxy.
+- The server binds to `127.0.0.1` by default and requires an account login. Put it behind a TLS proxy before exposing it; set `NOVA_TRUST_PROXY=true` only when that proxy overwrites the forwarding headers.
 - File tools reject absolute paths, `..`, and symlink escapes; they only operate under the workspace directory.
 - `fetch_url` blocks loopback, link-local, private, and multicast addresses unless `NOVA_ALLOW_PRIVATE_FETCH=true`.
 - Overwriting or editing an existing workspace file requires an explicit Allow from the UI. Creating a new file does not. The approval is a durable signal, so a restart does not lose the pending question.

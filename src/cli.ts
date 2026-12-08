@@ -1,23 +1,62 @@
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { loadConfig } from "./config.ts";
+import { parseCookies, SESSION_COOKIE } from "./auth/session.ts";
+import { CSRF_COOKIE } from "./auth/csrf.ts";
 
 const config = loadConfig();
 const server = process.env.NOVA_SERVER ?? `http://${config.host}:${config.port}`;
-const token = process.env.NOVA_TOKEN ?? config.token;
+const username = process.env.NOVA_USERNAME;
+const password = process.env.NOVA_PASSWORD;
 
 type Conversation = { id: string; title: string; archived: boolean };
 
-function url(path: string): string {
-  const separator = path.includes("?") ? "&" : "?";
-  return `${server}${path}${token ? `${separator}token=${encodeURIComponent(token)}` : ""}`;
+/**
+ * Minimal terminal client for the multi-account server.
+ *
+ * The server has no instance token any more, so the CLI signs in like a
+ * browser would: a cookie session plus the CSRF header on every write.
+ */
+let sessionCookie: string | undefined;
+let csrf: string | undefined;
+
+async function login(name: string, secret: string): Promise<void> {
+  const response = await fetch(`${server}/api/auth/login`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ username: name, password: secret }),
+  });
+  const text = await response.text();
+  const payload = text ? (JSON.parse(text) as { error?: string; csrf?: string }) : {};
+  if (!response.ok) throw new Error(payload.error ?? `login failed (${response.status})`);
+  const cookie = parseCookies(
+    (response.headers.getSetCookie?.() ?? []).map((line) => line.split(";")[0]).join("; "),
+  ).get(SESSION_COOKIE);
+  if (!cookie) throw new Error("login response did not set a session cookie");
+  sessionCookie = `${SESSION_COOKIE}=${cookie}`;
+  csrf = payload.csrf;
+}
+
+async function signIn(): Promise<void> {
+  if (username && password) return login(username, password);
+  const readline = createInterface({ input: stdin, output: stdout });
+  try {
+    const name = (await readline.question("username › ")).trim();
+    const secret = await readline.question("password › ");
+    await login(name, secret);
+  } finally {
+    readline.close();
+  }
 }
 
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = { ...(init.headers as Record<string, string> | undefined) };
   if (init.body !== undefined) headers["content-type"] = "application/json";
-  if (token) headers.authorization = `Bearer ${token}`;
-  const response = await fetch(url(path), { ...init, headers });
+  if (sessionCookie) headers.cookie = sessionCookie;
+  if (csrf && init.method !== undefined && !["GET", "HEAD"].includes(init.method)) {
+    headers["x-nova-csrf"] = csrf;
+  }
+  const response = await fetch(`${server}${path}`, { ...init, headers });
   const text = await response.text();
   let payload: unknown = null;
   try {
@@ -71,6 +110,7 @@ async function ask(conversation: Conversation, text: string): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  await signIn();
   const args = process.argv.slice(2);
   const forceNew = args.includes("--new");
   const text = args.filter((arg) => arg !== "--new").join(" ").trim();

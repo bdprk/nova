@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { SkillRegistry } from "./registry.ts";
+import { NotFoundError } from "../errors.ts";
 
 export type SkillDraftStatus = "pending" | "approved" | "discarded";
 
@@ -299,7 +300,7 @@ export class SkillForge {
   async approve(id: string, now: number = Date.now()): Promise<SkillDraft> {
     const draftId = validateId(id);
     const draft = await this.get(draftId);
-    if (draft === undefined) throw new Error(`Draft ${draftId} was not found.`);
+    if (draft === undefined) throw new NotFoundError(`Draft ${draftId} was not found.`);
     if (draft.status !== "pending") throw new Error(`Draft ${draftId} is already ${draft.status}.`);
 
     const approvedSkillId = await this.createApprovedSkill(draft);
@@ -316,7 +317,7 @@ export class SkillForge {
   async discard(id: string, now: number = Date.now()): Promise<SkillDraft> {
     const draftId = validateId(id);
     const draft = await this.get(draftId);
-    if (draft === undefined) throw new Error(`Draft ${draftId} was not found.`);
+    if (draft === undefined) throw new NotFoundError(`Draft ${draftId} was not found.`);
     if (draft.status !== "pending") throw new Error(`Draft ${draftId} is already ${draft.status}.`);
     const updated: SkillDraft = { ...draft, status: "discarded", updatedAt: now };
     await this.writeDraft(updated);
