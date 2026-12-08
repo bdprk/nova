@@ -11,7 +11,7 @@
 //
 // dataDir defaults to ./data. The script handles both the legacy single-file
 // layout (aedot.sqlite) and an already-renamed nova.sqlite.
-import { existsSync, renameSync } from "node:fs";
+import { existsSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -38,6 +38,19 @@ function databasePath() {
     if (dryRun) {
       console.log(`[dry-run] would rename ${legacy} -> ${current}`);
       return legacy;
+    }
+    // A live SQLite database keeps recent commits in the -wal sidecar. Renaming
+    // only the main file would leave that data behind, so fold the WAL back
+    // into the main file first; switching the journal mode does the checkpoint
+    // and removes the sidecars.
+    const legacyDb = new DatabaseSync(legacy);
+    try {
+      legacyDb.exec("pragma journal_mode = delete");
+    } finally {
+      legacyDb.close();
+    }
+    for (const suffix of ["-wal", "-shm"]) {
+      if (existsSync(legacy + suffix)) rmSync(legacy + suffix, { force: true });
     }
     renameSync(legacy, current);
     console.log(`renamed ${legacy} -> ${current}`);

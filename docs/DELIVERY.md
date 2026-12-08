@@ -20,6 +20,7 @@ policy and channel bindings. The account model is specified in
 | --- | --- |
 | `npm run typecheck` | passes |
 | `npm test` | 193 tests pass |
+| `node scripts/test-migrate.mjs` | 17 checks pass: a legacy database whose rows live only in the `-wal` sidecar is checkpointed before the rename, the sidecar is removed, rows and revisions survive, desktop data is copied not moved, and a second run refuses to overwrite |
 | `npm run demo` | 15 steps pass on a throwaway instance with no model key |
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
 | `node scripts/test-multiuser.mjs` | 79 checks pass, including per-shard databases, a memory edit that returns plain JSON after commit, routine creation, and admin-only audit |

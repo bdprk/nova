@@ -24,6 +24,9 @@ jobs:
       - name: Unit tests
         run: npm test
 
+      - name: Migration
+        run: node scripts/test-migrate.mjs
+
       - name: Web client syntax
         run: node --check web/app.js
 

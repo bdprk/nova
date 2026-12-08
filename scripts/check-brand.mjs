@@ -21,6 +21,7 @@ const SKIP_DIRS = new Set([
 const SKIP_FILES = new Set([
   "scripts/migrate-nova.mjs",
   "scripts/migrate-desktop-data.mjs",
+  "scripts/test-migrate.mjs",
   "scripts/check-brand.mjs",
 ]);
 const TEXT_EXT = /\.(md|ts|tsx|js|mjs|cjs|json|html|css|webmanifest|yml|yaml|go|ps1|sh|env|example)$/i;
