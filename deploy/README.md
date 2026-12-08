@@ -188,6 +188,20 @@ journalctl --user -u nova -f        # also ~/.local/log/nova.log
 journalctl --user -u opensandbox -f
 ```
 
+The installer also enables `nova-maintenance.timer`, which runs nightly
+(`Persistent=true`, so a missed run happens after boot). It writes a consistent
+`VACUUM INTO` snapshot of the identity database and every account shard to
+`~/nova-backups`, keeps the newest three, and rotates `nova.log` and
+`opensandbox.log` once they pass 10 MB. Run it by hand with:
+
+```bash
+systemctl --user start nova-maintenance.service
+tail -n 5 ~/.local/log/maintenance.log
+```
+
+`deploy/backup.sh` defaults to the root-VPS paths; the maintenance unit passes
+the shared-box paths through `APP_DIR` and `NOVA_DATA_DIR`.
+
 Verify the sandbox path on the server:
 
 ```bash

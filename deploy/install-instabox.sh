@@ -114,6 +114,34 @@ systemctl --user daemon-reload
 systemctl --user enable "${SERVICE_NAME}"
 systemctl --user restart "${SERVICE_NAME}"
 
+log "Installing the nightly maintenance timer"
+cat > "$HOME/.config/systemd/user/${SERVICE_NAME}-maintenance.service" <<EOF
+[Unit]
+Description=nova nightly backup and log rotation
+
+[Service]
+Type=oneshot
+Environment=HOME=${HOME}
+Environment=APP_DIR=${APP_DIR}
+Environment=NOVA_DATA_DIR=${NOVA_DATA_DIR}
+Environment=LOG_DIR=${LOG_DIR}
+ExecStart=/usr/bin/env bash ${APP_DIR}/deploy/maintenance-instabox.sh
+EOF
+cat > "$HOME/.config/systemd/user/${SERVICE_NAME}-maintenance.timer" <<EOF
+[Unit]
+Description=Run nova maintenance nightly
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1800
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+systemctl --user daemon-reload
+systemctl --user enable --now "${SERVICE_NAME}-maintenance.timer"
+
 if command -v loginctl >/dev/null; then
   loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || true
 fi
