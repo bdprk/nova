@@ -378,6 +378,27 @@ try {
   );
   await sleep(500);
   await shot(cdp, "bots");
+
+  // The create panel is the identity surface a new user meets first: a name,
+  // a glyph grid, a colour strip, and a live preview.
+  await evaluate(cdp, `document.querySelector("#botNew")?.click()`);
+  await sleep(500);
+  await evaluate(
+    cdp,
+    `(() => {
+      const name = document.querySelector("#botName");
+      name.value = "Mira";
+      name.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector('[data-bot-glyph="◐"]')?.click();
+      document.querySelector('[data-bot-swatch="#0e7490"]')?.click();
+      return true;
+    })()`,
+  );
+  await sleep(500);
+  await shot(cdp, "bot-create");
+  await evaluate(cdp, `document.querySelector("#botCancel")?.click()`);
+  await sleep(400);
+
   await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
   await sleep(500);
 
