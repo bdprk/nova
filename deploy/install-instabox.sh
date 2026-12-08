@@ -87,6 +87,30 @@ EOF
   echo "Wrote $ENV_FILE (no provider key yet)"
 fi
 
+# A redeploy must pick up settings added since the env file was written, without
+# touching values the operator has already set (the provider key, a tunnel URL).
+ensure_env() {
+  local key="$1" value="$2" note="${3:-}"
+  if grep -qE "^${key}=" "$ENV_FILE" 2>/dev/null; then return 0; fi
+  [ -n "$note" ] && printf '# %s\n' "$note" >> "$ENV_FILE"
+  printf '%s=%s\n' "$key" "$value" >> "$ENV_FILE"
+}
+ensure_env NOVA_HOST 127.0.0.1
+ensure_env NOVA_PORT "$NOVA_PORT"
+ensure_env NOVA_DATA_DIR "$NOVA_DATA_DIR"
+ensure_env NOVA_WORKSPACE "$NOVA_WORKSPACE"
+ensure_env NOVA_TRUST_PROXY false
+ensure_env NOVA_CHANNEL_TIMEOUT_MS 900000 "A channel turn may wait on a tool approval."
+if [ "$SANDBOX_MODE" = "opensandbox" ]; then
+  ensure_env NOVA_SANDBOX opensandbox
+  ensure_env NOVA_SANDBOX_SERVER "127.0.0.1:${OSB_PORT}"
+  ensure_env NOVA_SANDBOX_API_KEY "$OSB_API_KEY"
+  ensure_env NOVA_SANDBOX_IMAGE alpine:3.20
+  ensure_env NOVA_SANDBOX_NETWORK deny
+  ensure_env NOVA_SANDBOX_TIMEOUT_SECONDS 300
+fi
+chmod 600 "$ENV_FILE"
+
 log "Writing the user unit"
 cat > "$HOME/.config/systemd/user/${SERVICE_NAME}.service" <<EOF
 [Unit]
