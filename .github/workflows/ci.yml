@@ -29,3 +29,6 @@ jobs:
 
       - name: Docs links
         run: node scripts/check-docs.mjs
+
+      - name: Brand name
+        run: node scripts/check-brand.mjs

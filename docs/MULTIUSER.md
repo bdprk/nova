@@ -216,11 +216,11 @@ which is what makes `AgentHost.open` write into `data/users/<id>/`.
 
 Two things must not be forgotten:
 
-- `ChannelManager` already takes `dataDir` (`src/channels/types.ts:77`), so
+- `ChannelManager` already takes `dataDir` (`ChannelManagerOptions`), so
   channel config, platform sessions and reply contexts move into the shard with
   no code change.
 - `AgentHost.open` builds its storage path as `join(config.dataDir,
-  "nova.sqlite")` (`src/host.ts:177`). Passing the shard's `dataDir` is
+  "nova.sqlite")`. Passing the shard's `dataDir` is
   therefore sufficient; there is no second place that hard-codes a path.
 
 ### Routes that need an ownership check
@@ -285,7 +285,7 @@ class HostRegistry {
 - Idle hosts close after 30 minutes; a sweep runs every 5 minutes.
 - At most 20 hosts stay open. Above that, the least recently used idle host is
   closed first; a host with a running task is skipped and the sweep retries.
-- `close()` is `AgentHost.close()` (`src/host.ts:1202`), which already stops
+- `close()` is `AgentHost.close()`, which already stops
   channels, MCP, the sandbox, the vector index and the harness in order.
 
 ### The model is instance-level, not per account
@@ -371,9 +371,9 @@ sequence, not a script that guesses:
    same conversations and memory as before.
 5. Delete the now-empty `data/nova.sqlite` shell only after step 4 is verified.
 
-`scripts/migrate-nova.mjs` already handles the earlier rename from `aedot.*`
+`scripts/migrate-nova.mjs` already handles the earlier rename from the legacy
 document kinds to `nova.*`; run it before this move if the database predates
-that change.
+that change. The script keeps the old kind names only so it can rewrite them.
 
 ## Backup and restore
 
