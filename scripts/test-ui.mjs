@@ -289,14 +289,25 @@ try {
       await new Promise((resolve) => setTimeout(resolve, 900));
       const user = document.querySelector(".admin-user")?.textContent || "";
       const audit = document.querySelector(".audit-row")?.textContent || "";
+      // A member row once reused .kv, whose single-line rules clipped the meta
+      // line. Assert the second line is actually laid out inside its row.
+      const row = document.querySelector(".admin-user");
+      const meta = row?.querySelector(".admin-meta");
+      const fits =
+        !!row &&
+        !!meta &&
+        meta.getBoundingClientRect().bottom <= row.getBoundingClientRect().bottom + 1 &&
+        row.scrollWidth <= row.clientWidth + 1;
       return {
         member: /上次登录|尚未登录/.test(user) && /会话/.test(user) && /创建于/.test(user),
         audit: audit.includes("登录") || audit.includes("会话") || audit.includes("模型"),
+        fits,
       };
     })()`,
   );
   check("the member list shows presence and age", admin.member, true);
   check("the audit trail uses readable labels", admin.audit, true);
+  check("a member row does not clip its meta line", admin.fits, true);
 
   const pageErrors = cdp.events.filter(
     (event) =>

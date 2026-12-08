@@ -309,6 +309,65 @@ try {
   );
   await sleep(500);
   await shot(cdp, "workspace");
+
+  // The admin surface is the one view that needs a second account to be
+  // meaningful: the member list shows presence, and the audit trail resolves
+  // actor ids back to names, so seed one teammate before capturing it.
+  await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
+  await sleep(400);
+  const teammate = await evaluate(
+    cdp,
+    `fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ username: "teammate", password: ${JSON.stringify(password)}, displayName: "林可" }),
+    }).then((response) => response.status)`,
+  );
+  if (teammate !== 201) throw new Error(`teammate registration failed: ${teammate}`);
+  // Signing the teammate in writes a `login` audit row, which is what makes
+  // the trail show a resolved name rather than a raw id.
+  await evaluate(
+    cdp,
+    `fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ username: "teammate", password: ${JSON.stringify(password)} }),
+    }).then((response) => response.status)`,
+  );
+  await evaluate(
+    cdp,
+    `fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ username: "screenshots", password: ${JSON.stringify(password)} }),
+    }).then((response) => response.status)`,
+  );
+  await cdp.send("Page.reload", { ignoreCache: true });
+  await waitFor(() => evaluate(cdp, "document.querySelectorAll('#chatList .chat-item').length >= 1"), "the chat list");
+  // The reload above restores the admin session, but the settings button only
+  // opens the drawer after app.js has bound its listeners. Wait for the chat
+  // list again (it is rendered from bootstrap) before clicking, and retry the
+  // click until the member list actually appears.
+  await waitFor(
+    () => evaluate(cdp, `!!document.querySelector('#settingsBtn') && !!document.querySelector('#chatList .chat-item')`),
+    "the client after reload",
+  );
+  await waitFor(
+    async () => {
+      await evaluate(cdp, `document.querySelector('#settingsBtn')?.click()`);
+      return evaluate(cdp, "document.querySelectorAll('#adminPanel .admin-user').length >= 2");
+    },
+    "the member list",
+  );
+  await waitFor(
+    () => evaluate(cdp, "document.querySelectorAll('#auditPanel .audit-row').length >= 1"),
+    "the audit trail",
+  );
+  await sleep(500);
+  await shot(cdp, "admin");
 } catch (error) {
   console.error("Screenshots failed:", error.message);
   console.error(serverLog.slice(-1500));

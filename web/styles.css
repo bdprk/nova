@@ -1996,6 +1996,11 @@ summary:focus-visible {
 }
 
 .admin-user {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 8px 0;
+  font-size: 13px;
   align-items: center;
   border-bottom: 1px solid var(--line);
 }
@@ -2005,12 +2010,17 @@ summary:focus-visible {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 4px 6px;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .admin-meta {
   flex-basis: 100%;
   color: var(--muted-dim);
   font-size: 12px;
+  line-height: 1.45;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .admin-user > span:last-child {
