@@ -77,6 +77,7 @@ import {
   WorkspacePathError,
   type WorkspaceEntry,
 } from "./workspace/paths.ts";
+import { searchWorkspace, type WorkspaceSearchResult } from "./workspace/search.ts";
 import { HttpError } from "./http.ts";
 
 import { NotFoundError } from "./errors.ts";
@@ -624,6 +625,11 @@ export class AgentHost {
   /** Delete an entry. Folders must be empty unless `recursive` is set. */
   async deleteWorkspaceEntry(rawPath: string, recursive: boolean): Promise<{ path: string; type: "file" | "dir" }> {
     return removeEntry(this.config.workspaceDir, rawPath, recursive);
+  }
+
+  /** Literal text search across the workspace, shared with the agent's tool. */
+  async searchWorkspaceFiles(query: string, dir: string, maxResults: number): Promise<WorkspaceSearchResult> {
+    return searchWorkspace(this.config.workspaceDir, query, { dir, maxResults });
   }
 
   async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {

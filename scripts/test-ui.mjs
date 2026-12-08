@@ -218,6 +218,18 @@ try {
   );
   check("a file can be created and saved in the drawer", wrote, "saved");
 
+  const searched = await evaluate(
+    cdp,
+    `(async () => {
+      const input = document.querySelector("#wsSearchQuery");
+      input.value = "browser";
+      document.querySelector("#wsSearchRun").click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      return document.querySelectorAll(".ws-match").length;
+    })()`,
+  );
+  check("a workspace search lists its matches", searched, 1);
+
   const renamed = await evaluate(
     cdp,
     `(async () => {

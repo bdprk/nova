@@ -156,21 +156,24 @@ try {
   const workspace = await call("/api/workspace?path=notes");
   const file = await call("/api/workspace/file?path=notes/release.md");
   step(10, "workspace listed and read", `${workspace.entries.length} entr${workspace.entries.length === 1 ? "y" : "ies"}, ${file.text.split("\n").length} lines`);
+  const wsSearch = await call("/api/workspace/search?q=command");
+  if (wsSearch.matches?.length !== 1) throw new Error("workspace search returned an unexpected shape");
+  step(11, "workspace search found the line", `${wsSearch.matches[0].path}:${wsSearch.matches[0].line}`);
 
   const policy = await call("/api/policy");
-  step(11, "policy engine loaded", `${policy.policy.rules.length} default rules`);
+  step(12, "policy engine loaded", `${policy.policy.rules.length} default rules`);
 
   const channels = await call("/api/channels");
-  step(12, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
+  step(13, "seven channel adapters present", channels.channels.map((item) => item.id).join(", "));
 
   const events = await call("/api/events/log?limit=5");
-  step(13, "event log has entries", `${events.events.length} recent event(s)`);
+  step(14, "event log has entries", `${events.events.length} recent event(s)`);
 
   const search = await call("/api/search?q=demo");
   if (!Array.isArray(search.hits) || search.scanned < 1) throw new Error("search returned an unexpected shape");
   if (search.hits.length < 1) throw new Error("search did not find the demo message");
   step(
-    14,
+    15,
     "transcript search scanned every conversation",
     `${search.scanned} conversation(s), ${search.hits.length} hit(s) for "demo"`,
   );

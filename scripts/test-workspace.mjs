@@ -241,6 +241,23 @@ try {
     "# Plan\nship it\n",
   );
 
+  const search = await call(alice, "/api/workspace/search?q=SHIP");
+  check("a file search finds a line", search.status, 200);
+  check("the match reports its file", search.body?.matches?.[0]?.path, "notes/plan.md");
+  check("the match reports its line", search.body?.matches?.[0]?.line, 2);
+
+  const scopedSearch = await call(alice, "/api/workspace/search?q=ship&path=notes");
+  check("a search can be scoped to a folder", scopedSearch.body?.matches?.length, 1);
+
+  const emptySearch = await call(alice, "/api/workspace/search?q=");
+  check("an empty search is a 400", emptySearch.status, 400);
+
+  const searchTraversal = await call(alice, "/api/workspace/search?q=secret&path=..");
+  check("a search cannot leave the workspace", searchTraversal.status, 400);
+
+  const bobSearch = await call(bob, "/api/workspace/search?q=ship");
+  check("bob's search cannot see alice's files", bobSearch.body?.matches?.length, 0);
+
   // Archiving must be reversible: the PATCH route already supported
   // `archived: false`, but the sidebar had no way back.
   const chat = await call(alice, "/api/conversations", {
