@@ -306,6 +306,20 @@ identity database and is covered by the backup and file-permission rules; a
 deployment that cannot accept this should set `NOVA_API_KEY` in the
 environment instead, which takes precedence over the stored value.
 
+### The persona is per account
+
+The opposite of the model: `persona.json` lives in each shard, so two accounts
+on one server can call their agent different names and give it different
+standing instructions. `GET/PUT /api/persona` reads and writes that file;
+`displayName` is capped at 48 characters and `instructions` at 4,000, and a
+blank value falls back to the instance config (`NOVA_DISPLAY_NAME`,
+`NOVA_PERSONA`) rather than erasing the field.
+
+The persona section renders from a live reference on every run, so a save
+applies to the next message without reopening the shard or interrupting a turn.
+The extension always registers the `user_instructions` section even when it
+renders nothing, so the first save on a fresh account still takes effect.
+
 ## Scheduled work must survive a closed shard
 
 pi-durable sleeps are stored in the task row, so a reminder or routine does not

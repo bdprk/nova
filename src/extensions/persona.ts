@@ -1,6 +1,6 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import type { NovaConfig } from "../config.ts";
+import type { PersonaRef } from "../persona/store.ts";
 
 function localParts(timeZone: string | undefined): {
   iso: string;
@@ -39,8 +39,7 @@ function localParts(timeZone: string | undefined): {
   };
 }
 
-export function createPersonaExtension(config: NovaConfig) {
-  const persona = config.persona?.trim();
+export function createPersonaExtension(profile: PersonaRef) {
   const channelPersona =
     "When a conversation arrives through a messaging channel, keep replies short and plain; avoid long Markdown tables and deep headers that render poorly in chat apps.";
   return defineExtension({
@@ -50,7 +49,7 @@ export function createPersonaExtension(config: NovaConfig) {
         "identity",
         () =>
           [
-            `You are nova, ${config.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
+            `You are nova, ${profile.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
             "Be warm, direct, and practical. Prefer doing the small useful thing over describing it.",
             "Use Markdown when it helps. Answer in the user's language.",
             "Never claim you did something you did not do. If a tool fails, say what failed and what you tried.",
@@ -64,15 +63,17 @@ export function createPersonaExtension(config: NovaConfig) {
         const parts = localParts(undefined);
         return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
       }),
-      ...(persona
-        ? [
-            section(
-              "user_instructions",
-              () => persona,
-              { tag: false },
-            ),
-          ]
-        : []),
+      // Always registered, and read on every run: a profile save applies to the
+      // next message without reopening the shard, including the first save on
+      // an account that had no instructions before.
+      section(
+        "user_instructions",
+        () => {
+          const instructions = profile.instructions?.trim();
+          return instructions ? instructions : undefined;
+        },
+        { tag: false },
+      ),
     ],
     tools: [
       defineTool({

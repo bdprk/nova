@@ -95,29 +95,31 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 36 | POST | `/api/mcp/:name/connect` | 588 | yes | `host.mcp.connect` | mcp server name | no | account |
 | 37 | GET | `/api/mcp/:name/tools` | 595 | no | `host.mcp.listTools` | mcp server name | no | account |
 | 38 | GET | `/api/policy` | 601 | no | `host.policy.getConfig` | no | no | account |
-| 39 | PUT | `/api/policy` | 605 | yes | `host.policy.save` | no | no | account |
-| 40 | GET | `/api/sandbox` | 620 | no | `host.sandbox.status` | no | no | account |
-| 41 | POST | `/api/sandbox/probe` | 625 | yes | `host.sandbox.probe` | no | no | account |
-| 42 | GET | `/api/goals` | 631 | no | `host.goals` | no | no | account |
-| 43 | POST | `/api/goals` | 635 | yes | `host.createGoal` | no | no | account |
-| 44 | DELETE | `/api/goals/:id` | 662 | yes | `host.deleteGoal` | goal id | no | account |
-| 45 | POST | `/api/goals/:id/criterion` | 668 | yes | `host.toggleGoalCriterion` | goal id | no | account |
-| 46 | POST | `/api/goals/:id/evidence` | 676 | yes | `host.addGoalEvidence` | goal id | no | account |
-| 47 | POST | `/api/goals/:id/status` | 687 | yes | `host.setGoalStatus` | goal id | no | account |
-| 48 | GET | `/api/skill-drafts` | 703 | no | `host.skillDrafts` | no | no | account |
-| 49 | POST | `/api/skill-drafts/:id/approve` | 711 | yes | `host.approveSkillDraft` | draft id | no | account |
-| 50 | POST | `/api/skill-drafts/:id/discard` | 715 | yes | `host.discardSkillDraft` | draft id | no | account |
-| 51 | DELETE | `/api/skill-drafts/:id` | 719 | yes | `host.forge.remove` | draft id | no | account |
-| 52 | GET | `/api/events/log` | 727 | no | `host.events.readRecent` | no | no | account |
-| 53 | GET | `/api/channels` | 733 | no | `host.channels.getStatuses`, `host.channelLinks` | no | no | account |
-| 54 | PUT | `/api/channels/:id` | 738 | yes | `host.channels.updateChannel` | channel id | no | account |
-| 55 | POST | `/api/channels/:id/start` | 750 | yes | `host.channels.startChannel` | channel id | no | account |
-| 56 | POST | `/api/channels/:id/stop` | 754 | yes | `host.channels.stopChannel` | channel id | no | account |
-| 57 | GET | `/api/channels/:id/qr` | 758 | no | `host.channels.getQr` | channel id | no | account |
-| 58 | POST | `/api/channels/:id/test` | 762 | yes | `host.channels.sendTest` | channel id | no | account |
-| 59 | GET | `/api/events` | 773 | no | `host.harness.observeDoc` for `ChatsDoc`, `RemindersDoc`, `NotificationsDoc`, `RoutinesDoc`, `ApprovalsDoc`, `MemoryDoc`, `GoalsDoc` | no | yes | account |
+| 39 | PUT | `/api/policy` | 544 | yes | `host.policy.save` | no | no | account |
+| 40 | GET | `/api/persona` | 530 | no | `host.persona` | no | no | account |
+| 41 | PUT | `/api/persona` | 538 | yes | `host.updatePersona` | no | no | account |
+| 42 | GET | `/api/sandbox` | 620 | no | `host.sandbox.status` | no | no | account |
+| 43 | POST | `/api/sandbox/probe` | 625 | yes | `host.sandbox.probe` | no | no | account |
+| 44 | GET | `/api/goals` | 631 | no | `host.goals` | no | no | account |
+| 45 | POST | `/api/goals` | 635 | yes | `host.createGoal` | no | no | account |
+| 46 | DELETE | `/api/goals/:id` | 662 | yes | `host.deleteGoal` | goal id | no | account |
+| 47 | POST | `/api/goals/:id/criterion` | 668 | yes | `host.toggleGoalCriterion` | goal id | no | account |
+| 48 | POST | `/api/goals/:id/evidence` | 676 | yes | `host.addGoalEvidence` | goal id | no | account |
+| 49 | POST | `/api/goals/:id/status` | 687 | yes | `host.setGoalStatus` | goal id | no | account |
+| 50 | GET | `/api/skill-drafts` | 703 | no | `host.skillDrafts` | no | no | account |
+| 51 | POST | `/api/skill-drafts/:id/approve` | 711 | yes | `host.approveSkillDraft` | draft id | no | account |
+| 52 | POST | `/api/skill-drafts/:id/discard` | 715 | yes | `host.discardSkillDraft` | draft id | no | account |
+| 53 | DELETE | `/api/skill-drafts/:id` | 719 | yes | `host.forge.remove` | draft id | no | account |
+| 54 | GET | `/api/events/log` | 727 | no | `host.events.readRecent` | no | no | account |
+| 55 | GET | `/api/channels` | 733 | no | `host.channels.getStatuses`, `host.channelLinks` | no | no | account |
+| 56 | PUT | `/api/channels/:id` | 738 | yes | `host.channels.updateChannel` | channel id | no | account |
+| 57 | POST | `/api/channels/:id/start` | 750 | yes | `host.channels.startChannel` | channel id | no | account |
+| 58 | POST | `/api/channels/:id/stop` | 754 | yes | `host.channels.stopChannel` | channel id | no | account |
+| 59 | GET | `/api/channels/:id/qr` | 758 | no | `host.channels.getQr` | channel id | no | account |
+| 60 | POST | `/api/channels/:id/test` | 762 | yes | `host.channels.sendTest` | channel id | no | account |
+| 61 | GET | `/api/events` | 773 | no | `host.harness.observeDoc` for `ChatsDoc`, `RemindersDoc`, `NotificationsDoc`, `RoutinesDoc`, `ApprovalsDoc`, `MemoryDoc`, `GoalsDoc` | no | yes | account |
 
-Totals: 59 shard-scoped API routes, of which 34 are mutating and 2 are SSE
+Totals: 61 shard-scoped API routes, of which 35 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -159,7 +161,7 @@ The service worker is served from the same origin with `no-cache`, so a new
 build is picked up on the next load; it caches only the app shell and skips
 every `/api/` request.
 
-Including static assets the server exposes 71 route patterns in total.
+Including static assets the server exposes 73 route patterns in total.
 
 ## Auth and admin routes
 

@@ -157,6 +157,23 @@ try {
   const afterSetup = await call(alice, "/api/bootstrap");
   check("bootstrap recovers after model setup", afterSetup.status, 200);
 
+  // -------------------------------------------------------- per-account persona
+  const alicePersonaSave = await call(alice, "/api/persona", {
+    method: "PUT",
+    csrf: aliceCsrf,
+    body: JSON.stringify({ displayName: "Avery", instructions: "Answer in short bullets." }),
+  });
+  check("alice saves her persona", alicePersonaSave.status, 200);
+  check("alice's persona is applied", alicePersonaSave.body?.persona?.displayName, "Avery");
+
+  const bobPersona = await call(bob, "/api/persona");
+  check("bob reads his own persona", bobPersona.status, 200);
+  check("bob does not inherit alice's name", bobPersona.body?.persona?.displayName, "there");
+  check("bob has no instructions from alice", bobPersona.body?.persona?.instructions ?? null, null);
+
+  const alicePersona = await call(alice, "/api/persona");
+  check("alice's persona survives a fresh read", alicePersona.body?.persona?.instructions, "Answer in short bullets.");
+
   // --------------------------------------------------------------- csrf gate
   const noCsrf = await call(alice, "/api/conversations", {
     method: "POST",
