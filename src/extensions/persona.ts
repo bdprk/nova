@@ -1,6 +1,6 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import type { AedotConfig } from "../config.ts";
+import type { NovaConfig } from "../config.ts";
 
 function localParts(timeZone: string | undefined): {
   iso: string;
@@ -39,18 +39,18 @@ function localParts(timeZone: string | undefined): {
   };
 }
 
-export function createPersonaExtension(config: AedotConfig) {
+export function createPersonaExtension(config: NovaConfig) {
   const persona = config.persona?.trim();
   const channelPersona =
     "When a conversation arrives through a messaging channel, keep replies short and plain; avoid long Markdown tables and deep headers that render poorly in chat apps.";
   return defineExtension({
-    name: "aedot-persona",
+    name: "nova-persona",
     sections: [
       section(
         "identity",
         () =>
           [
-            `You are aedot, ${config.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
+            `You are nova, ${config.displayName}'s personal agent. You work across chats, files, memory, and time, and you may also be reached through connected messaging channels.`,
             "Be warm, direct, and practical. Prefer doing the small useful thing over describing it.",
             "Use Markdown when it helps. Answer in the user's language.",
             "Never claim you did something you did not do. If a tool fails, say what failed and what you tried.",

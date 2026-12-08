@@ -18,7 +18,7 @@ export const GUEST_WORKSPACE = "/workspace";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
-const SANDBOX_NAME = "aedot";
+const SANDBOX_NAME = "nova";
 /**
  * The VM is reused across commands, so it must not be capped by wall-clock time
  * (that would kill it mid-session). It is stopped after being idle instead.
@@ -108,7 +108,7 @@ export class MicrosandboxProvider implements SandboxProvider {
       await sandbox.fs().write(target, file.data);
     }
 
-    const script = `cd ${shellQuote(cwd)} 2>/dev/null || { echo "aedot: no such working directory: ${cwd}" >&2; exit 127; }\n${command}`;
+    const script = `cd ${shellQuote(cwd)} 2>/dev/null || { echo "nova: no such working directory: ${cwd}" >&2; exit 127; }\n${command}`;
     let handle: ExecHandle | undefined;
     let timedOut = false;
     try {

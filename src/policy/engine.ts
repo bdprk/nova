@@ -225,7 +225,7 @@ export class PolicyEngine {
       return regex;
     } catch (error) {
       console.warn(
-        `[aedot] Denying policy rule "${ruleId}" because commandPattern is invalid: ${error instanceof Error ? error.message : String(error)}`,
+        `[nova] Denying policy rule "${ruleId}" because commandPattern is invalid: ${error instanceof Error ? error.message : String(error)}`,
       );
       this.regexCache.set(pattern, null);
       return null;

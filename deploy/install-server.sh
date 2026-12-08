@@ -1,34 +1,34 @@
 #!/usr/bin/env bash
-# Install or upgrade aedot on a Debian 12 VPS.
-# Run as root after the release has been uploaded to /opt/aedot.
+# Install or upgrade nova on a Debian 12 VPS.
+# Run as root after the release has been uploaded to /opt/nova.
 #
 # Required:
-#   DOMAIN        public hostname, e.g. aedot.bdprk.com
+#   DOMAIN        public hostname, e.g. nova.example.com
 #   EMAIL         Let's Encrypt account email
 # Optional:
-#   BASIC_USER    nginx basic-auth user (default: aedot)
+#   BASIC_USER    nginx basic-auth user (default: nova)
 #   BASIC_PASS    basic-auth password; generated if omitted
-#   PUBLIC_IP     expected A record (default: 188.239.19.15)
+#   PUBLIC_IP     expected A record (default: 203.0.113.10)
 #   SKIP_DNS_CHECK=1
 #   SKIP_CERTBOT=1
 set -euo pipefail
 
-APP_DIR=/opt/aedot
-DATA_DIR=/var/lib/aedot
+APP_DIR=/opt/nova
+DATA_DIR=/var/lib/nova
 NODE_DIR=/opt/node24
 NODE_VERSION="${NODE_VERSION:-24.19.0}"
 DOMAIN="${DOMAIN:-}"
 EMAIL="${EMAIL:-}"
-BASIC_USER="${BASIC_USER:-aedot}"
+BASIC_USER="${BASIC_USER:-nova}"
 BASIC_PASS="${BASIC_PASS:-}"
-PUBLIC_IP="${PUBLIC_IP:-188.239.19.15}"
+PUBLIC_IP="${PUBLIC_IP:-203.0.113.10}"
 
 log() { printf '\n==> %s\n' "$*"; }
 die() { printf '\nERROR: %s\n' "$*" >&2; exit 1; }
 
 [ "$(id -u)" -eq 0 ] || die "run as root"
 [ -f "$APP_DIR/package.json" ] || die "release missing at $APP_DIR (upload it first)"
-[ -n "$DOMAIN" ] || die "set DOMAIN, for example: DOMAIN=aedot.bdprk.com EMAIL=you@example.com bash install-server.sh"
+[ -n "$DOMAIN" ] || die "set DOMAIN, for example: DOMAIN=nova.example.com EMAIL=you@example.com bash install-server.sh"
 [ -n "$EMAIL" ] || die "set EMAIL for Let's Encrypt"
 
 log "Installing base packages"
@@ -48,11 +48,11 @@ fi
 "$NODE_DIR/bin/node" --version
 
 log "Creating service account and data directories"
-if ! id aedot >/dev/null 2>&1; then
-  useradd --system --create-home --home-dir /opt/aedot --shell /usr/sbin/nologin aedot
+if ! id nova >/dev/null 2>&1; then
+  useradd --system --create-home --home-dir /opt/nova --shell /usr/sbin/nologin nova
 fi
-mkdir -p "$DATA_DIR/data" "$DATA_DIR/workspace" /etc/aedot /var/www/certbot
-chown -R aedot:aedot "$DATA_DIR"
+mkdir -p "$DATA_DIR/data" "$DATA_DIR/workspace" /etc/nova /var/www/certbot
+chown -R nova:nova "$DATA_DIR"
 chmod 700 "$DATA_DIR"
 
 log "Installing runtime dependencies (this is the slow step on 1 GB RAM)"
@@ -66,33 +66,33 @@ chown -R root:root "$APP_DIR"
 chmod -R a+rX "$APP_DIR"
 
 log "Installing environment file"
-if [ ! -f /etc/aedot/aedot.env ]; then
-  cp "$APP_DIR/deploy/aedot.env.example" /etc/aedot/aedot.env
-  chmod 600 /etc/aedot/aedot.env
-  echo "Created /etc/aedot/aedot.env — add a provider API key before the service will work."
+if [ ! -f /etc/nova/nova.env ]; then
+  cp "$APP_DIR/deploy/nova.env.example" /etc/nova/nova.env
+  chmod 600 /etc/nova/nova.env
+  echo "Created /etc/nova/nova.env — add a provider API key before the service will work."
 fi
 
 log "Installing systemd unit"
-install -m 0644 "$APP_DIR/deploy/aedot.service" /etc/systemd/system/aedot.service
+install -m 0644 "$APP_DIR/deploy/nova.service" /etc/systemd/system/nova.service
 systemctl daemon-reload
-systemctl enable aedot
+systemctl enable nova
 
 log "Configuring nginx for ${DOMAIN}"
-sed "s/__DOMAIN__/${DOMAIN}/g" "$APP_DIR/deploy/nginx-aedot-http.conf" > "/etc/nginx/sites-available/aedot"
-ln -sfn /etc/nginx/sites-available/aedot /etc/nginx/sites-enabled/aedot
+sed "s/__DOMAIN__/${DOMAIN}/g" "$APP_DIR/deploy/nginx-nova-http.conf" > "/etc/nginx/sites-available/nova"
+ln -sfn /etc/nginx/sites-available/nova /etc/nginx/sites-enabled/nova
 nginx -t
 systemctl reload nginx
 
 log "Basic auth"
-if [ ! -s /etc/nginx/.aedot.htpasswd ]; then
+if [ ! -s /etc/nginx/.nova.htpasswd ]; then
   if [ -z "$BASIC_PASS" ]; then
     BASIC_PASS=$(openssl rand -base64 18)
     echo "Generated basic-auth password for ${BASIC_USER}: ${BASIC_PASS}"
     echo "Store it now; it will not be shown again."
   fi
-  htpasswd -bc /etc/nginx/.aedot.htpasswd "$BASIC_USER" "$BASIC_PASS"
-  chmod 640 /etc/nginx/.aedot.htpasswd
-  chown root:www-data /etc/nginx/.aedot.htpasswd
+  htpasswd -bc /etc/nginx/.nova.htpasswd "$BASIC_USER" "$BASIC_PASS"
+  chmod 640 /etc/nginx/.nova.htpasswd
+  chown root:www-data /etc/nginx/.nova.htpasswd
 fi
 
 if [ "${SKIP_CERTBOT:-0}" != "1" ]; then
@@ -111,26 +111,26 @@ fi
 
 if [ "${SKIP_CERTBOT:-0}" != "1" ]; then
   log "Installing the HTTPS reverse proxy"
-  sed "s/__DOMAIN__/${DOMAIN}/g" "$APP_DIR/deploy/nginx-aedot.conf" > "/etc/nginx/sites-available/aedot"
+  sed "s/__DOMAIN__/${DOMAIN}/g" "$APP_DIR/deploy/nginx-nova.conf" > "/etc/nginx/sites-available/nova"
   nginx -t
   systemctl reload nginx
 fi
 
-if grep -qE '^[A-Z_]*API_KEY=replace-me' /etc/aedot/aedot.env || ! grep -qE '^([A-Z_]*API_KEY=|PI_AGENT_DIR=)' /etc/aedot/aedot.env; then
+if grep -qE '^[A-Z_]*API_KEY=replace-me' /etc/nova/nova.env || ! grep -qE '^([A-Z_]*API_KEY=|PI_AGENT_DIR=)' /etc/nova/nova.env; then
   log "Provider key missing"
-  echo "Edit /etc/aedot/aedot.env, set OPENROUTER_API_KEY (or another provider), then run:"
-  echo "  systemctl restart aedot"
+  echo "Edit /etc/nova/nova.env, set OPENROUTER_API_KEY (or another provider), then run:"
+  echo "  systemctl restart nova"
 else
-  log "Starting aedot"
-  systemctl restart aedot
+  log "Starting nova"
+  systemctl restart nova
   sleep 2
   curl -fsS --max-time 5 http://127.0.0.1:4317/api/health || {
-    echo "Health check failed; inspect: journalctl -u aedot -n 80 --no-pager"
+    echo "Health check failed; inspect: journalctl -u nova -n 80 --no-pager"
   }
 fi
 
 log "Done"
 echo "Site: https://${DOMAIN}/ (basic auth user: ${BASIC_USER})"
-echo "Logs: journalctl -u aedot -f"
+echo "Logs: journalctl -u nova -f"
 echo "Data: ${DATA_DIR}"
 echo "Health: curl -u ${BASIC_USER} http://127.0.0.1:4317/api/health"

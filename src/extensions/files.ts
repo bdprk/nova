@@ -83,7 +83,7 @@ async function listTree(root: string, base: string, depth: number): Promise<{ te
 
 export function createFilesExtension(workspaceDir: string) {
   return defineExtension({
-    name: "aedot-files",
+    name: "nova-files",
     sections: [
       section("workspace", () => {
         return [
@@ -273,7 +273,7 @@ export function createFilesExtension(workspaceDir: string) {
               if (!info || info.size > MAX_SEARCH_FILE_BYTES) continue;
               scanned++;
               const text = await readFile(full, "utf8").catch(() => undefined);
-              if (text?.includes(" ")) continue;
+              if (text?.includes("\u0000")) continue;
               if (!text) continue;
               const lines = text.split(/\r?\n/);
               for (let index = 0; index < lines.length && results.length < max; index++) {

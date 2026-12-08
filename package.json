@@ -1,5 +1,5 @@
 {
-  "name": "aedot",
+  "name": "nova",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -16,7 +16,8 @@
     "check:docs": "node scripts/check-docs.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "test": "tsx --test src/**/*.test.ts"
+    "test": "tsx --test src/**/*.test.ts",
+    "migrate:nova": "node scripts/migrate-nova.mjs"
   },
   "dependencies": {
     "@alibaba-group/opensandbox": "^1.3.0",

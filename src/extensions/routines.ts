@@ -77,7 +77,7 @@ function assistantText(entry: { model?: readonly { role: string; content: unknow
  * crash between submission and answer never runs the prompt twice.
  */
 export const RoutineTask = defineTask<RoutineInput, RoutineCheckpoint, { id: string; lastStatus: string }>({
-  name: "aedot.routine",
+  name: "nova.routine",
   version: 1,
   initial: (input) => ({ phase: "wait", nextRunAt: input.firstRunAt }),
   phases: {
@@ -123,7 +123,7 @@ export const RoutineTask = defineTask<RoutineInput, RoutineCheckpoint, { id: str
         {
           type: "input",
           content: task.input.prompt,
-          requestId: `aedot.routine:${task.input.id}:${runAt}`,
+          requestId: `nova.routine:${task.input.id}:${runAt}`,
           entry: {
             kind: RoutineEntry.kind,
             data: { id: task.input.id, title: task.input.title, prompt: task.input.prompt, runAt },
@@ -193,7 +193,7 @@ function activeSummary(items: readonly RoutineItem[], now: number): string {
 }
 
 export const RoutineExtension = defineExtension({
-  name: "aedot-routines",
+  name: "nova-routines",
   tasks: [RoutineTask],
   sections: [
     section("routines", async (input, context) => {

@@ -197,7 +197,7 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
                       token: `QQBot ${token}`,
                       intents: 1 << 25,
                       shard: [0, 1],
-                      properties: { $os: "windows", $browser: "aedot", $device: "aedot" },
+                      properties: { $os: "windows", $browser: "nova", $device: "nova" },
                     },
                   },
             ),
@@ -252,7 +252,7 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
       const ws = new WebSocket(url, {
         headers: {
           authorization: `QQBot ${token}`,
-          "user-agent": "aedot/1.0.0",
+          "user-agent": "nova/1.0.0",
         },
       });
       socket = ws;

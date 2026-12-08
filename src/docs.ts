@@ -88,7 +88,7 @@ export type ReminderEntryData = {
 
 /** Long-term facts and preferences that survive every conversation. */
 export const MemoryDoc = defineDoc<MemoryState>({
-  kind: "aedot.memory",
+  kind: "nova.memory",
   version: 1,
   scope: "session",
   initial: () => ({ facts: [] }),
@@ -97,7 +97,7 @@ export const MemoryDoc = defineDoc<MemoryState>({
 
 /** Display metadata for the conversations this host created. */
 export const ChatsDoc = defineDoc<ChatsState>({
-  kind: "aedot.chats",
+  kind: "nova.chats",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -106,7 +106,7 @@ export const ChatsDoc = defineDoc<ChatsState>({
 
 /** Reminders the user scheduled, mirroring durable reminder tasks. */
 export const RemindersDoc = defineDoc<RemindersState>({
-  kind: "aedot.reminders",
+  kind: "nova.reminders",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -115,7 +115,7 @@ export const RemindersDoc = defineDoc<RemindersState>({
 
 /** A small inbox of delivered reminders, so every open client can notify. */
 export const NotificationsDoc = defineDoc<NotificationsState>({
-  kind: "aedot.notifications",
+  kind: "nova.notifications",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -159,7 +159,7 @@ export type ChannelLinksState = {
 
 /** Durable routines: prompts the agent runs on a schedule, posting into a conversation. */
 export const RoutinesDoc = defineDoc<RoutinesState>({
-  kind: "aedot.routines",
+  kind: "nova.routines",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -168,16 +168,16 @@ export const RoutinesDoc = defineDoc<RoutinesState>({
 
 /** Durable approvals for tools that change files the user already has. */
 export const ApprovalsDoc = defineDoc<ApprovalsState>({
-  kind: "aedot.approvals",
+  kind: "nova.approvals",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
   checkpointWhen: () => false,
 });
 
-/** One durable aedot conversation per IM channel for single-user mode. */
+/** One durable nova conversation per IM channel for single-user mode. */
 export const ChannelLinksDoc = defineDoc<ChannelLinksState>({
-  kind: "aedot.channel-links",
+  kind: "nova.channel-links",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),
@@ -208,7 +208,7 @@ export type GoalsState = {
  * normal conversation and the goal only tracks the contract.
  */
 export const GoalsDoc = defineDoc<GoalsState>({
-  kind: "aedot.goals",
+  kind: "nova.goals",
   version: 1,
   scope: "session",
   initial: () => ({ items: [] }),

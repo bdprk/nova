@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT, withCancel } from "@earendil-works/chord/context";
 import { AgentHost, NotFoundError } from "./host.ts";
 import { ChatsDoc, GoalsDoc, MemoryDoc, NotificationsDoc, RemindersDoc, RoutinesDoc, ApprovalsDoc, type ApprovalsState, type ChatsState, type GoalsState, type MemoryState, type NotificationsState, type RemindersState, type RoutinesState } from "./docs.ts";
 import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durable";
-import { loadConfig, type AedotConfig } from "./config.ts";
+import { loadConfig, type NovaConfig } from "./config.ts";
 import type { ChannelId } from "./channels/types.ts";
 import type { MemoryKind, MemoryScope } from "./memory/types.ts";
 
@@ -148,7 +148,7 @@ function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string
   return true;
 }
 
-function authorized(config: AedotConfig, req: IncomingMessage, url: URL): boolean {
+function authorized(config: NovaConfig, req: IncomingMessage, url: URL): boolean {
   if (!config.token) return true;
   const header = req.headers.authorization;
   if (header === `Bearer ${config.token}`) return true;
@@ -157,7 +157,7 @@ function authorized(config: AedotConfig, req: IncomingMessage, url: URL): boolea
 
 async function handleApi(
   host: AgentHost,
-  config: AedotConfig,
+  config: NovaConfig,
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
@@ -169,7 +169,7 @@ async function handleApi(
     const sandbox = host.sandbox.status();
     sendJson(res, 200, {
       ok: true,
-      name: "aedot",
+      name: "nova",
       provider: host.setup.providerId,
       model: host.setup.modelId,
       modelName: host.setup.modelName,
@@ -762,7 +762,7 @@ async function handleApi(
     if (action === "test" && method === "POST") {
       const body = await readJson(req);
       const chatId = textField(body, "chatId");
-      const text = textField(body, "text") ?? "aedot channel test";
+      const text = textField(body, "text") ?? "nova channel test";
       if (!chatId) throw new HttpError(400, "chatId is required");
       await host.channels.sendTest(id, { chatId }, text);
       sendJson(res, 200, { ok: true });
@@ -835,7 +835,7 @@ async function handleApi(
   throw new HttpError(404, "Unknown API route");
 }
 
-export async function startServer(config: AedotConfig): Promise<{ host: AgentHost; server: import("node:http").Server }> {
+export async function startServer(config: NovaConfig): Promise<{ host: AgentHost; server: import("node:http").Server }> {
   const host = await AgentHost.open(config);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
@@ -860,7 +860,7 @@ export async function startServer(config: AedotConfig): Promise<{ host: AgentHos
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
       } else {
-        console.error("[aedot] request failed", error);
+        console.error("[nova] request failed", error);
         sendJson(res, 500, { error: error instanceof Error ? error.message : String(error) });
       }
     }
@@ -876,10 +876,10 @@ export async function startServer(config: AedotConfig): Promise<{ host: AgentHos
     });
   });
 
-  console.log(`[aedot] listening on http://${config.host}:${config.port}`);
-  console.log(`[aedot] model ${config.providerId ?? host.setup.providerId}/${host.setup.modelId} via ${host.setup.source}`);
-  console.log(`[aedot] storage ${host.storagePath}`);
-  console.log(`[aedot] workspace ${config.workspaceDir}`);
+  console.log(`[nova] listening on http://${config.host}:${config.port}`);
+  console.log(`[nova] model ${config.providerId ?? host.setup.providerId}/${host.setup.modelId} via ${host.setup.source}`);
+  console.log(`[nova] storage ${host.storagePath}`);
+  console.log(`[nova] workspace ${config.workspaceDir}`);
 
   return { host, server };
 }
@@ -891,7 +891,7 @@ if (import.meta.url === `file://${process.argv[1]?.replace(/\\/g, "/")}` || proc
   const shutdown = async (signal: string) => {
     if (closing) return;
     closing = true;
-    console.log(`[aedot] ${signal}, shutting down`);
+    console.log(`[nova] ${signal}, shutting down`);
     server.closeAllConnections?.();
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
     await host.close();

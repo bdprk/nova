@@ -12,19 +12,19 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const dataDir = mkdtempSync(join(tmpdir(), "aedot-memory-smoke-"));
-const port = Number(process.env.AEDOT_SMOKE_PORT ?? 4391);
+const dataDir = mkdtempSync(join(tmpdir(), "nova-memory-smoke-"));
+const port = Number(process.env.NOVA_SMOKE_PORT ?? 4391);
 const base = `http://127.0.0.1:${port}`;
 
 const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
   cwd: root,
   env: {
     ...process.env,
-    AEDOT_PORT: String(port),
-    AEDOT_DATA_DIR: dataDir,
-    AEDOT_CHANNELS_AUTOSTART: "false",
-    AEDOT_SANDBOX: "none",
-    AEDOT_MEMORY_VECTORS: "lexical",
+    NOVA_PORT: String(port),
+    NOVA_DATA_DIR: dataDir,
+    NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_SANDBOX: "none",
+    NOVA_MEMORY_VECTORS: "lexical",
   },
   stdio: ["ignore", "pipe", "pipe"],
 });

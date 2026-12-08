@@ -109,26 +109,26 @@ export function createRemoteEmbeddingProvider(options: RemoteEmbeddingOptions): 
           signal: controller.signal,
         });
         if (!response.ok) {
-          console.warn(`[aedot] embedding request failed: HTTP ${response.status}`);
+          console.warn(`[nova] embedding request failed: HTTP ${response.status}`);
           return undefined;
         }
         const payload = (await response.json()) as { data?: Array<{ embedding?: number[] }> };
         const rows = payload.data ?? [];
         if (rows.length !== texts.length) {
-          console.warn("[aedot] embedding response length mismatch");
+          console.warn("[nova] embedding response length mismatch");
           return undefined;
         }
         const vectors: number[][] = [];
         for (const row of rows) {
           if (!Array.isArray(row.embedding) || row.embedding.length !== options.dim) {
-            console.warn("[aedot] embedding response has unexpected dimensions");
+            console.warn("[nova] embedding response has unexpected dimensions");
             return undefined;
           }
           vectors.push(row.embedding);
         }
         return vectors;
       } catch (error) {
-        console.warn("[aedot] embedding request error", error instanceof Error ? error.message : error);
+        console.warn("[nova] embedding request error", error instanceof Error ? error.message : error);
         return undefined;
       } finally {
         clearTimeout(timer);

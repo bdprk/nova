@@ -17,7 +17,7 @@ type PersistedChannels = {
   version: 1;
   channels: Record<string, Record<string, unknown>>;
   owners?: Record<string, string>;
-  /** Legacy global owner from aedot 1.x. Ignored on load because owners are per channel. */
+  /** Legacy global owner from nova 1.x. Ignored on load because owners are per channel. */
   ownerId?: string;
 };
 

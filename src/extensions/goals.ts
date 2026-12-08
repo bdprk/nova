@@ -47,7 +47,7 @@ function sectionText(items: readonly GoalItem[], now: number): string {
 }
 
 export const GoalsExtension = defineExtension({
-  name: "aedot-goals",
+  name: "nova-goals",
   sections: [
     section("goals", async (input, context) => {
       const state = await input.read.snapshot(GoalsDoc, context);

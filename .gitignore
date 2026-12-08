@@ -2,14 +2,14 @@ node_modules/
 dist/
 data/
 .env
-aedot.config.json
+nova.config.json
 *.sqlite
 *.sqlite-*
 agent-failure-log/
 work/
 *.exe
 *.exe~
-desktop/aedot.exe
+desktop/nova.exe
 desktop/build/
 desktop/resources/app/
 data/channels/whatsapp-auth/

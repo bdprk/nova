@@ -9,7 +9,7 @@ import type { Context } from "@earendil-works/chord/context";
 import { ApprovalsDoc } from "../docs.ts";
 
 export const ApprovalDecision = defineSignal({
-  name: "aedot.approval",
+  name: "nova.approval",
   version: 1,
   schema: obj({ allow: bool() }),
 });

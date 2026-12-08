@@ -1,6 +1,6 @@
-# aedot desktop (MyGo)
+# nova desktop (MyGo)
 
-A native Windows desktop app that wraps the aedot web UI and manages its local backend, tray, startup, and the optional Magpie tunnel. Built with [MyGo](https://github.com/egoist/mygo) v0.11.1: one small Go binary, WebView2 window, no Electron/webview bundling.
+A native Windows desktop app that wraps the nova web UI and manages its local backend, tray, startup, and the optional Magpie tunnel. Built with [MyGo](https://github.com/egoist/mygo) v0.11.1: one small Go binary, WebView2 window, no Electron/webview bundling.
 
 ## What the desktop app does
 
@@ -10,7 +10,7 @@ A native Windows desktop app that wraps the aedot web UI and manages its local b
 - System tray: left-click shows/hides the window; right-click opens a menu with a quit item.
 - Closing the window hides it to the tray; "Quit" in the tray menu really exits.
 - Sets itself to start when you log in (`mygo.App.SetOpenAtLogin(true)`).
-- Optional remote tunnel: when `AEDOT_REMOTE=1`, a Go-managed `ssh -R 127.0.0.1:13425:127.0.0.1:3425` keeps the Huawei VPS connection alive (replaces the old PowerShell/Startup script).
+- Optional remote tunnel: when `NOVA_REMOTE=1`, a Go-managed `ssh -R 127.0.0.1:13425:127.0.0.1:3425` keeps the Huawei VPS connection alive (replaces the old PowerShell/Startup script).
 - Exposes MyGo bindings `Control.Status`, `Control.RestartBackend`, `Control.Quit`, `Control.TunnelStatus`, `Control.StartTunnel`, `Control.StopTunnel` to the trusted page, plus a `status` event.
 
 The webview trusts `http://127.0.0.1:4317` explicitly so bindings work in production builds.
@@ -20,15 +20,15 @@ The webview trusts `http://127.0.0.1:4317` explicitly so bindings work in produc
 The packaged installer is:
 
 ```
-desktop/build/windows-amd64/aedot-setup-0.1.0-amd64.exe
+desktop/build/windows-amd64/nova-setup-0.1.0-amd64.exe
 ```
 
-It installs `aedot.exe`, the icon, and an `app/` resource directory containing the Node backend and its runtime dependencies. After install the app starts from the Start menu and is registered for login startup.
+It installs `nova.exe`, the icon, and an `app/` resource directory containing the Node backend and its runtime dependencies. After install the app starts from the Start menu and is registered for login startup.
 
 For development without installing:
 
 ```
-desktop/build/windows-amd64/aedot.exe
+desktop/build/windows-amd64/nova.exe
 ```
 
 The dev executable next to the repository uses the source tree's `node_modules`, `src`, and `web` directly.
@@ -51,13 +51,13 @@ The build bundles `resources/app/` next to the exe. To refresh that bundled back
 bash desktop/sync-app.sh   # described below; also run manually if needed
 ```
 
-Currently `resources/app` contains: `package.json`, `package-lock.json`, `tsconfig.json`, `src/`, `scripts/`, `web/`, and `node_modules/{@earendil-works,tsx,esbuild,@esbuild}`. Packaged installs keep user data in `%LOCALAPPDATA%edot\data` so updates do not replace the SQLite database or workspace.
+Currently `resources/app` contains: `package.json`, `package-lock.json`, `tsconfig.json`, `src/`, `scripts/`, `web/`, `node_modules/{@earendil-works,tsx,esbuild,@esbuild}`. Packaged installs keep user data in `%LOCALAPPDATA%\nova\data` so updates do not replace the SQLite database or workspace.
 
 ## Model access
 
-The desktop app uses the real local pi/Magpie config at `%USERPROFILE%\.pi\agent\models.json` by default, so every model you see in Magpie's picker is available in aedot's model dropdown. No tunnel is needed for local use.
+The desktop app uses the real local pi/Magpie config at `%USERPROFILE%\.pi\agent\models.json` by default, so every model you see in Magpie's picker is available in nova's model dropdown. No tunnel is needed for local use.
 
-When you enable `AEDOT_REMOTE=1`, the Go tunnel manager forwards the VPS port `13425` to the local Magpie `3425`, and the VPS keeps its own snapshot of the model catalog at `/etc/aedot/pi/models.json`.
+When you enable `NOVA_REMOTE=1`, the Go tunnel manager forwards the VPS port `13425` to the local Magpie `3425`, and the VPS keeps its own snapshot of the model catalog at `/etc/nova/pi/models.json`.
 
 ## Development
 
@@ -75,4 +75,4 @@ The username/password for the HTTPS site are the same as before and are stored o
 - `mygo.json` — app identity/icon/packaging
 - `resources/app/` — bundled Node backend
 - `resources/icon.png` — app/installer icon (dark tile, Geist "a", single blue accent)
-- `../integrations/magpie-agent` — Magpie agent plugin (aedot row + model picker)
+- `../integrations/magpie-agent` — Magpie agent plugin (nova row + model picker)

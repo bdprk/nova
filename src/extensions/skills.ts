@@ -14,7 +14,7 @@ function messageOf(error: unknown): string {
 
 export function createSkillsExtension(registry: SkillRegistry) {
   return defineExtension({
-    name: "aedot-skills",
+    name: "nova-skills",
     sections: [
       section("skills", async () => {
         const skills = (await registry.list()).filter((skill) => skill.enabled !== false);

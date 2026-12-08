@@ -15,7 +15,7 @@ const (
 	vpsHost       = "188.239.19.15"
 	vpsPort       = "13425"
 	localPort     = "3425"
-	vpsRemotePath = "/etc/aedot/pi/models.json"
+	vpsRemotePath = "/etc/nova/pi/models.json"
 )
 
 // TunnelManager keeps the reverse SSH tunnel to the VPS alive. It is a no-op
@@ -32,7 +32,7 @@ type TunnelManager struct {
 var tunnel = &TunnelManager{enabled: remoteEnabled()}
 
 func remoteEnabled() bool {
-	switch os.Getenv("AEDOT_REMOTE") {
+	switch os.Getenv("NOVA_REMOTE") {
 	case "1", "true", "yes":
 		return true
 	default:
@@ -41,7 +41,7 @@ func remoteEnabled() bool {
 }
 
 func findSSH() string {
-	if explicit := os.Getenv("AEDOT_SSH"); explicit != "" {
+	if explicit := os.Getenv("NOVA_SSH"); explicit != "" {
 		return explicit
 	}
 	if runtime.GOOS != "windows" {
@@ -62,7 +62,7 @@ func findSSH() string {
 }
 
 func resolveKey() string {
-	if explicit := os.Getenv("AEDOT_SSH_KEY"); explicit != "" {
+	if explicit := os.Getenv("NOVA_SSH_KEY"); explicit != "" {
 		return explicit
 	}
 	home, _ := os.UserHomeDir()
@@ -162,5 +162,5 @@ func RemoteStatus() string {
 	if tunnel.enabled {
 		return fmt.Sprintf("remote: %s:%s -> local:%s", vpsHost, vpsPort, localPort)
 	}
-	return "remote: disabled (set AEDOT_REMOTE=1 to enable)"
+	return "remote: disabled (set NOVA_REMOTE=1 to enable)"
 }

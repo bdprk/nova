@@ -26,7 +26,7 @@ function item(overrides: Partial<MemoryItem> = {}): MemoryItem {
 }
 
 function tempPath(): { path: string; cleanup: () => void } {
-  const dir = mkdtempSync(join(tmpdir(), "aedot-vec-"));
+  const dir = mkdtempSync(join(tmpdir(), "nova-vec-"));
   return {
     path: join(dir, "vectors.sqlite"),
     cleanup: () => rmSync(dir, { recursive: true, force: true }),

@@ -19,7 +19,7 @@ export function createEmbeddingProvider(config: MemorySearchConfig): EmbeddingPr
   if (config.mode === "off") return undefined;
   if (config.mode === "remote") {
     if (!config.embeddingBaseUrl || !config.embeddingApiKey || !config.embeddingModel) {
-      console.warn("[aedot] memory vectors set to remote but embedding config is incomplete; using lexical vectors");
+      console.warn("[nova] memory vectors set to remote but embedding config is incomplete; using lexical vectors");
       return createHashEmbeddingProvider();
     }
     return createRemoteEmbeddingProvider({

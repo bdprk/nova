@@ -69,7 +69,7 @@ models.setProvider(
   }),
 );
 
-const modelId = process.env.AEDOT_MODEL ?? settings.defaultModel;
+const modelId = process.env.NOVA_MODEL ?? settings.defaultModel;
 const model = models.getModel(providerId, modelId ?? "");
 if (!model) throw new Error(`Model ${modelId} not found; available: ${models.getModels(providerId).map((m) => m.id).join(", ")}`);
 

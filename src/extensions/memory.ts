@@ -26,7 +26,7 @@ function recentItems(items: readonly MemoryItem[]): MemoryItem[] {
 
 export function createMemoryExtension(search: MemorySearch) {
   return defineExtension({
-    name: "aedot-memory",
+    name: "nova-memory",
   sections: [
     section("memory", async (input, context) => {
       const state = await input.read.snapshot(MemoryDoc, context);

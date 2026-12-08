@@ -1,21 +1,22 @@
-# aedot 2.0 Roadmap
+# nova 2.0 Roadmap
 
-This document defines what "product-ready" means for aedot and the order in which
+This document defines what "product-ready" means for nova and the order in which
 the remaining work lands. It is the reference for scope decisions: anything not
 listed here is out of scope until it earns a place.
 
 ## Product statement
 
-aedot is a single-user, local-first personal agent. It owns its SQLite state,
-runs on the user's machine or a small VPS, and reaches the user through a web
-client and seven chat platforms. It is not a multi-tenant SaaS and does not try
-to be one.
+nova is a local-first personal agent that serves several accounts from one
+process. It owns its SQLite state, runs on the operator's machine or a small VPS,
+and reaches each account through a web client and seven chat platforms. Accounts
+are isolated by shard, not by a tenant column: see
+[`MULTIUSER.md`](MULTIUSER.md).
 
 Non-goals for v1.0:
 
-- Multi-user accounts, tenants, ACLs, billing.
+- Shared workspaces between accounts, role-based sharing, billing.
 - Smart-home integrations.
-- A hosted model gateway. aedot reuses pi config or provider environment keys.
+- A hosted model gateway. nova reuses pi config or provider environment keys.
 - A second agent runtime. pi-durable stays the only orchestrator.
 
 ## What ships in v1.0
@@ -33,6 +34,7 @@ Non-goals for v1.0:
 | Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
 | UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, MCP status in settings |
+| Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage |
 
 ## Milestones
 
@@ -83,8 +85,8 @@ supersede, expiry) and the agent can `remember` then `recall` across turns with
 a real model. Remaining: a 30-query recall fixture on a real corpus.
 
 Note on full-text search: FTS5 was evaluated and deliberately not adopted. A
-`trigram` tokenizer cannot match two-character CJK terms, and the `unicode61`
-path needs pre-segmentation maintained in a side table inside the same
+`trigram` tokenizer cannot match two-character CJK terms, and a `LIKE`-based
+fallback needs pre-segmentation maintained in a side table inside the same
 transaction as every memory write. The existing ranker answers 2,000 items in
 about 2 ms and orders the adversarial CJK fixtures correctly, so the added
 write-path complexity buys nothing yet. Revisit only if recall is measured to be
@@ -161,7 +163,7 @@ Invariants:
 | QQ/DingTalk credential complexity | Clear field help, test-send endpoint, status errors surfaced in UI |
 | Memory growth | Per-kind caps, expiry, UI deletion, backup before schema changes |
 | MCP supply chain | Manifest review, per-server enable flag, policy `ask` for calls |
-| Over-scoping into multi-user | Roadmap non-goals; single owner per channel enforced |
+| Isolation regressions | Shard-per-account layout, cross-account ID tests returning 404, no shared agent tables |
 
 ## Verification
 

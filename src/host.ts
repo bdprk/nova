@@ -14,7 +14,7 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
-import type { AedotConfig } from "./config.ts";
+import type { NovaConfig } from "./config.ts";
 import {
   ChatsDoc,
   ChannelLinksDoc,
@@ -124,7 +124,7 @@ function textOfContent(content: unknown): string {
 }
 
 export class AgentHost {
-  readonly config: AedotConfig;
+  readonly config: NovaConfig;
   readonly setup: AgentModelSetup;
   readonly harness: Harness;
   readonly root: Conversation;
@@ -141,7 +141,7 @@ export class AgentHost {
   readonly memorySearch: MemorySearch;
 
   private constructor(
-    config: AedotConfig,
+    config: NovaConfig,
     setup: AgentModelSetup,
     harness: Harness,
     root: Conversation,
@@ -172,9 +172,9 @@ export class AgentHost {
     this.memorySearch = services.memorySearch;
   }
 
-  static async open(config: AedotConfig): Promise<AgentHost> {
+  static async open(config: NovaConfig): Promise<AgentHost> {
     const setup = createAgentModelSetup(config);
-    const storagePath = join(config.dataDir, "aedot.sqlite");
+    const storagePath = join(config.dataDir, "nova.sqlite");
     const storage = await openNodeSqliteStorage(storagePath);
     const context = BACKGROUND_CONTEXT;
 
@@ -237,7 +237,7 @@ export class AgentHost {
           hostRef?.reports.push(report);
           if (hostRef && hostRef.reports.length > 50) hostRef.reports.shift();
           const detail = report.error instanceof Error ? report.error.message : String(report.error);
-          console.warn(`[aedot] report ${report.kind}: ${detail}`);
+          console.warn(`[nova] report ${report.kind}: ${detail}`);
         },
       },
       context,
@@ -274,8 +274,8 @@ export class AgentHost {
         },
       },
       logger: (level, message, detail) => {
-        if (level === "error") console.error(`[aedot] ${message}`, detail ?? "");
-        else if (level === "warn") console.warn(`[aedot] ${message}`, detail ?? "");
+        if (level === "error") console.error(`[nova] ${message}`, detail ?? "");
+        else if (level === "warn") console.warn(`[nova] ${message}`, detail ?? "");
       },
     });
 
@@ -296,7 +296,7 @@ export class AgentHost {
     harness.resume();
     if (config.channelAutoStart) {
       await channels.start().catch((error) => {
-        console.warn("[aedot] channel startup failed", error);
+        console.warn("[nova] channel startup failed", error);
       });
     }
     events.log("host.started", {
@@ -1201,8 +1201,8 @@ export class AgentHost {
 
   async close(): Promise<void> {
     this.events.log("host.stopping");
-    await this.channels.stop().catch((error: unknown) => console.warn("[aedot] channel shutdown failed", error));
-    await this.mcp.close().catch((error: unknown) => console.warn("[aedot] MCP shutdown failed", error));
+    await this.channels.stop().catch((error: unknown) => console.warn("[nova] channel shutdown failed", error));
+    await this.mcp.close().catch((error: unknown) => console.warn("[nova] MCP shutdown failed", error));
     await this.sandbox.dispose().catch(() => undefined);
     this.memorySearch.index?.close();
     await this.harness.close(this.context);

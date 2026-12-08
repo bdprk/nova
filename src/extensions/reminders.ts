@@ -30,7 +30,7 @@ function formatTime(timestamp: number): string {
  * run by itself.
  */
 export const ReminderTask = defineTask<ReminderInput, ReminderCheckpoint, ReminderResult>({
-  name: "aedot.reminder",
+  name: "nova.reminder",
   version: 1,
   initial: () => ({ phase: "wait" }),
   phases: {
@@ -100,7 +100,7 @@ function scheduledSummary(items: readonly ReminderItem[], now: number): string {
 }
 
 export const ReminderExtension = defineExtension({
-  name: "aedot-reminders",
+  name: "nova-reminders",
   tasks: [ReminderTask],
   sections: [
     section("reminders", async (input, context) => {

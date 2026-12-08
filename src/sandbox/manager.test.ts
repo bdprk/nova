@@ -7,7 +7,7 @@ import { SandboxManager } from "./manager.ts";
 import type { SandboxMode, SandboxSettings } from "./types.ts";
 
 async function manager(mode: SandboxMode, overrides: Partial<SandboxSettings> = {}): Promise<SandboxManager> {
-  const dir = await mkdtemp(join(tmpdir(), "aedot-sandbox-"));
+  const dir = await mkdtemp(join(tmpdir(), "nova-sandbox-"));
   return new SandboxManager({
     dataDir: dir,
     workspaceDir: join(dir, "workspace"),
@@ -46,7 +46,7 @@ test("opensandbox without a control plane is unavailable and does not fall back"
   assert.equal(status.mode, "opensandbox");
   assert.equal(status.available, false);
   assert.equal(status.isolated, true);
-  assert.match(status.detail ?? "", /server|control plane|AEDOT_SANDBOX_SERVER/i);
+  assert.match(status.detail ?? "", /server|control plane|NOVA_SANDBOX_SERVER/i);
   await assert.rejects(() => sandbox.run({ command: "echo hi" }), /unavailable/i);
   await sandbox.dispose();
 });

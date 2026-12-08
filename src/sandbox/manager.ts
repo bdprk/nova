@@ -25,7 +25,7 @@ class NoneSandboxProvider implements SandboxProvider {
       available: false,
       label: "No sandbox",
       detail:
-        "Command execution is disabled. Set AEDOT_SANDBOX to microsandbox, opensandbox, or local to enable it.",
+        "Command execution is disabled. Set NOVA_SANDBOX to microsandbox, opensandbox, or local to enable it.",
       workspace: this.workspaceDir,
       isolated: false,
     };
@@ -33,7 +33,7 @@ class NoneSandboxProvider implements SandboxProvider {
 
   async run(_request: SandboxRunRequest): Promise<SandboxRunResult> {
     throw new Error(
-      "Command execution is disabled. Set AEDOT_SANDBOX to microsandbox, opensandbox, or local to enable it.",
+      "Command execution is disabled. Set NOVA_SANDBOX to microsandbox, opensandbox, or local to enable it.",
     );
   }
 

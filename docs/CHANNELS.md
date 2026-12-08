@@ -1,8 +1,11 @@
 # IM Channels
 
-aedot supports seven IM platforms in single-user mode. Each enabled channel is
-bound to one durable aedot conversation. The first person who messages an enabled
-channel becomes its owner; later messages from other accounts are rejected.
+nova supports seven IM platforms. Each enabled channel is bound to one durable
+nova conversation inside one account's shard. The first person who messages an
+enabled channel becomes its owner; later messages from other accounts are
+rejected. Because channel config lives under the shard's own `channels/`
+directory, two accounts can run the same platform without seeing each other's
+messages.
 
 All channel state lives under `data/channels/`:
 
@@ -22,7 +25,7 @@ Each channel has its own owner binding, stored in the `owners` map inside
 the agent from several platforms whose native sender ids are unrelated. Set a
 channel's `ownerId` field before first use to choose its owner explicitly;
 clearing it unbinds that channel and the next sender becomes the owner.
-Legacy top-level `ownerId` values from aedot 1.x are ignored.
+Legacy top-level `ownerId` values from nova 1.x are ignored.
 
 ## Operating notes
 
@@ -42,7 +45,7 @@ Legacy top-level `ownerId` values from aedot 1.x are ignored.
 ## Feishu / Lark
 
 Create a custom app in the Feishu open platform, enable the bot capability, and
-subscribe to `im.message.receive_v1`. Use the app id and app secret. aedot uses
+subscribe to `im.message.receive_v1`. Use the app id and app secret. nova uses
 the WebSocket long-connection mode, so no public callback URL is required.
 
 Fields: `appId`, `appSecret`, optional `verificationToken`, optional `encryptKey`.
@@ -65,7 +68,7 @@ Fields: `botToken`, `respondToMentionsOnly`, optional comma-separated
 
 ## DingTalk
 
-Create an enterprise internal robot and enable Stream Mode. aedot registers the
+Create an enterprise internal robot and enable Stream Mode. nova registers the
 `/v1.0/im/bot/messages/get` callback, acknowledges each event immediately, and
 replies through the session webhook or the persistent robot APIs.
 
@@ -73,12 +76,12 @@ Fields: `clientId`, `clientSecret`, optional `robotCode`.
 
 ## QQ
 
-Create a QQ bot in the QQ open platform, then use the Bot API v2 gateway. aedot
+Create a QQ bot in the QQ open platform, then use the Bot API v2 gateway. nova
 identifies with the public-message intent, handles `C2C_MESSAGE_CREATE` and
 `GROUP_AT_MESSAGE_CREATE`, and resumes its session after reconnects.
 
 QQ only accepts a passive reply within five minutes of the inbound message, and
-only a limited number of replies per `msg_id`. aedot records the last message id
+only a limited number of replies per `msg_id`. nova records the last message id
 and reply sequence per chat in `qq-reply-contexts.json`, so a restart inside that
 window does not lose the ability to answer. After the window expires the send
 fails with an explicit error instead of a silent drop.
@@ -88,7 +91,7 @@ Fields: `appId`, `clientSecret`, optional `sandbox`.
 ## WeChat (Tencent iLink)
 
 Leave `botToken` and `ilinkBotId` empty and click QR in the channel drawer. Scan
-the code with WeChat; aedot stores the resulting token and bot id and starts
+the code with WeChat; nova stores the resulting token and bot id and starts
 long polling. iLink sessions expire; when that happens the channel reports an
 error and you scan again.
 
@@ -97,7 +100,7 @@ advanced `getUpdatesBuf`.
 
 ## WhatsApp
 
-aedot uses Baileys, an unofficial WhatsApp Web client. Scanning the QR code
+nova uses Baileys, an unofficial WhatsApp Web client. Scanning the QR code
 links your number. **Your number may be banned.** Use a dedicated number.
 
 The auth state is kept in `data/channels/whatsapp-auth/`. Delete that folder to
@@ -113,7 +116,7 @@ WhatsApp, which Meta owns.
 ## Test send
 
 Every channel card has a test-send field. Paste a chat id you have already
-messaged from and aedot sends `aedot test message`. Most platforms require the
+messaged from and nova sends `nova test message`. Most platforms require the
 chat to have messaged the bot first; proactive sends fail with a clear error.
 
 Test send starts a stopped or errored adapter first and refuses to run on a

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { PolicyEngine } from "./engine.ts";
 
 async function engine(): Promise<PolicyEngine> {
-  const dir = await mkdtemp(join(tmpdir(), "aedot-policy-"));
+  const dir = await mkdtemp(join(tmpdir(), "nova-policy-"));
   const value = new PolicyEngine(join(dir, "policy.json"));
   await value.load();
   return value;

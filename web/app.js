@@ -1,4 +1,4 @@
-/* aedot web client — no framework, no build step. */
+/* nova web client — no framework, no build step. */
 (() => {
   "use strict";
 
@@ -6,9 +6,9 @@
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
   const params = new URLSearchParams(location.search);
-  const storedToken = localStorage.getItem("aedot.token") || "";
+  const storedToken = localStorage.getItem("nova.token") || "";
   const token = params.get("token") || storedToken;
-  if (token) localStorage.setItem("aedot.token", token);
+  if (token) localStorage.setItem("nova.token", token);
   if (params.has("token")) {
     params.delete("token");
     const query = params.toString();
@@ -653,7 +653,7 @@
     els.stopBtn.hidden = !state.busy;
     els.emptyState.hidden = state.entries.length > 0 || state.busy;
     els.activity.hidden = !state.busy;
-    els.srStatus.textContent = state.busy ? "aedot 正在处理" : "";
+    els.srStatus.textContent = state.busy ? "nova 正在处理" : "";
   }
 
   function renderMessages(forceFull = false) {
@@ -788,7 +788,7 @@
 
   function renderHeader() {
     const conversation = activeConversation();
-    els.chatTitle.textContent = conversation?.title || "aedot";
+    els.chatTitle.textContent = conversation?.title || "nova";
     if (conversation) {
       const value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
       if (els.modelSelect.value !== value && $$("option", els.modelSelect).some((option) => option.value === value)) {
@@ -911,7 +911,7 @@
       state.usage = data.usage;
       for (const item of state.notifications.items || []) state.knownNotifications.add(item.id);
       fillModels();
-      const requested = localStorage.getItem("aedot.active");
+      const requested = localStorage.getItem("nova.active");
       const first = state.conversations.find((conversation) => !conversation.archived && conversation.id === requested)
         || state.conversations.find((conversation) => !conversation.archived);
       if (first) await loadConversation(first.id, { animate: false });
@@ -924,7 +924,7 @@
       els.emptyState.hidden = true;
       const notice = document.createElement("div");
       notice.className = "notice warn";
-      notice.textContent = `无法加载 aedot：${error.message}`;
+      notice.textContent = `无法加载 nova：${error.message}`;
       els.messageList.append(notice);
     }
   }
@@ -956,7 +956,7 @@
         state.oldestId = null;
         state.hasMore = false;
         state.fullRender = true;
-        localStorage.setItem("aedot.active", id);
+        localStorage.setItem("nova.active", id);
         const existing = state.conversations.find((conversation) => conversation.id === id);
         if (existing) Object.assign(existing, page.conversation);
         mergeEntries(page.entries || []);
@@ -1040,7 +1040,7 @@
   }
 
   function handleDoc(kind, value) {
-    if (kind === "aedot.memory") {
+    if (kind === "nova.memory") {
       // Doc events carry the raw session document (items only). Keep the
       // derived stats and vector status that /api/bootstrap supplied, and
       // recompute stats locally so the drawer never shows stale counts.
@@ -1052,33 +1052,33 @@
         vectors: state.memory.vectors,
       };
       renderCounts();
-    } else if (kind === "aedot.reminders") {
+    } else if (kind === "nova.reminders") {
       state.reminders = value || { items: [] };
       renderCounts();
-    } else if (kind === "aedot.routines") {
+    } else if (kind === "nova.routines") {
       state.routines = value || { items: [] };
       renderCounts();
-    } else if (kind === "aedot.goals") {
+    } else if (kind === "nova.goals") {
       state.goals = value || { items: [] };
       renderCounts();
       if (state.drawer === "goals") renderGoalsDrawer();
-    } else if (kind === "aedot.approvals") {
+    } else if (kind === "nova.approvals") {
       state.approvals = value || { items: [] };
       renderApprovals();
-    } else if (kind === "aedot.notifications") {
+    } else if (kind === "nova.notifications") {
       const previous = state.notifications;
       state.notifications = value || { items: [] };
       const fresh = state.notifications.items.filter((item) => !item.read && !state.knownNotifications.has(item.id));
       for (const item of fresh) {
         state.knownNotifications.add(item.id);
         toast("提醒", item.text, "info");
-        browserNotify("aedot 提醒", item.text);
+        browserNotify("nova 提醒", item.text);
       }
       if (!previous || previous.items.length !== state.notifications.items.length) {
         for (const item of state.notifications.items) state.knownNotifications.add(item.id);
       }
       renderCounts();
-    } else if (kind === "aedot.chats") {
+    } else if (kind === "nova.chats") {
       const metas = value?.items || [];
       for (const meta of metas) {
         const existing = state.conversations.find((conversation) => conversation.id === meta.id);
@@ -1382,7 +1382,7 @@
     const name = state.drawer;
     if (!name) return;
     const titles = { memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", notifications: "通知", recorder: "飞行记录", settings: "设置" };
-    els.drawerTitle.textContent = titles[name] || "aedot";
+    els.drawerTitle.textContent = titles[name] || "nova";
     if (name === "memory") return renderMemoryDrawer();
     if (name === "reminders") return renderReminderDrawer();
     if (name === "routines") return renderRoutineDrawer();
@@ -1647,7 +1647,7 @@
         try {
           await api(`/api/channels/${encodeURIComponent(id)}/test`, {
             method: "POST",
-            body: JSON.stringify({ chatId, text: "aedot test message" }),
+            body: JSON.stringify({ chatId, text: "nova test message" }),
           });
           toast("已发送测试消息", chatId);
         } catch (error) {
