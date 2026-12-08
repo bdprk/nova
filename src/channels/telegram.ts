@@ -31,21 +31,31 @@ type TelegramMessage = {
 export function createTelegramAdapter(config: Record<string, unknown>, _dataDir: string): ChannelAdapter {
   const botToken = requiredString(config, "botToken", "Bot token");
   const proxyUrl = typeof config.proxyUrl === "string" ? config.proxyUrl.trim() : "";
+  // Telegram's hosted Bot API is the default. A self-hosted Bot API server (or
+  // a local stand-in in tests) is addressed by pointing this at its root.
+  const apiRoot =
+    typeof config.apiRoot === "string" && config.apiRoot.trim().length > 0
+      ? config.apiRoot.trim().replace(/\/+$/, "")
+      : "https://api.telegram.org";
   let handler: InboundHandler | undefined;
   let state: TelegramAdapterState = { status: "stopped" };
   let bot: Bot | undefined;
   let stopping = false;
 
+  function fileUrl(filePath: string): string {
+    // A self-hosted Bot API serving local files returns a path that already
+    // includes its own /file/ route.
+    return filePath.startsWith("/")
+      ? `${apiRoot}/file/bot${botToken}${filePath}`
+      : `${apiRoot}/file/bot${botToken}/${filePath}`;
+  }
+
   function createBot(): Bot {
-    const options = proxyUrl
-      ? {
-          client: {
-            baseFetchConfig: {
-              agent: new HttpsProxyAgent(proxyUrl),
-            },
-          },
-        }
-      : undefined;
+    const client: Record<string, unknown> = {
+      ...(apiRoot === "https://api.telegram.org" ? {} : { apiRoot }),
+    };
+    if (proxyUrl) client.baseFetchConfig = { agent: new HttpsProxyAgent(proxyUrl) };
+    const options = Object.keys(client).length > 0 ? { client } : undefined;
     return new Bot(botToken, options as never);
   }
 
@@ -67,7 +77,7 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
     const take = async (fileId: string, name: string, mimeType?: string) => {
       const link = await ctx.api.getFile(fileId);
       if (!link.file_path) return;
-      const data = await downloadFile(`https://api.telegram.org/file/bot${botToken}/${link.file_path}`, proxyUrl || undefined);
+      const data = await downloadFile(fileUrl(link.file_path), proxyUrl || undefined);
       files.push({ name, mimeType, data });
     };
     try {
@@ -199,7 +209,7 @@ export function createTelegramAdapter(config: Record<string, unknown>, _dataDir:
 
     probe: () =>
       runProbe(async () => {
-        const url = `https://api.telegram.org/bot${botToken}/getMe`;
+        const url = `${apiRoot}/bot${botToken}/getMe`;
         const response = proxyUrl
           ? await probeRequestViaAgent(url, new HttpsProxyAgent(proxyUrl) as never)
           : await probeRequest(url);

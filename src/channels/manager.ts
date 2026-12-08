@@ -76,6 +76,12 @@ const DEFINITIONS: ChannelDefinition[] = [
     fields: [
       { key: "botToken", label: "Bot Token", type: "password", required: true, placeholder: "123456:ABC..." },
       { key: "proxyUrl", label: "Proxy URL", type: "text", placeholder: "Optional, for example http://127.0.0.1:7890" },
+      {
+        key: "apiRoot",
+        label: "API root",
+        type: "text",
+        placeholder: "Optional; a self-hosted Bot API server",
+      },
       { ...ownerField },
     ],
     supportsQr: false,

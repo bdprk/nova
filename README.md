@@ -406,6 +406,13 @@ this process, streams a `remember` tool call and an answer, and asserts that the
 harness wrote the memory and recorded both turns. It is the check that covers
 the tool-call path, which the durable-state tests never reach.
 
+`npm run test:telegram` closes the loop that no other check touches: a local
+Telegram Bot API stand-in long-polls, nova's real adapter receives the update,
+claims the sender as the channel owner, runs an agent turn against a stub model,
+and sends the answer back through the adapter's `sendMessage`. The Telegram
+adapter takes an optional `apiRoot` for exactly this (and for a self-hosted Bot
+API server).
+
 Two checks only mean something on a real box:
 
 - `npm run test:channels` builds every adapter with a deliberately invalid
