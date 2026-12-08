@@ -23,10 +23,26 @@ snapshot() {
   ' "$1" "$2"
 }
 
+# Everything an account cannot be rebuilt without. The database rows are only
+# half the state: skills, MCP servers, channel bindings, the policy file and the
+# vector index all live beside it on disk. Credentials inside those files are
+# already covered by the "backups are private" note in the README.
+SHARD_PATHS=(workspace skills skills-drafts mcp channels logs policy.json memory-vectors.sqlite)
+
 mkdir -p "$DEST/shards-$STAMP"
 
 if [ -f "$DATA_DIR/auth.sqlite" ]; then
   snapshot "$DATA_DIR/auth.sqlite" "$DEST/auth-$STAMP.sqlite"
+fi
+
+# Token and app secrets for the IM adapters live here, next to the shards.
+if [ -f "$DATA_DIR/channels/channels.json" ]; then
+  mkdir -p "$DEST/root-$STAMP/channels"
+  cp -a "$DATA_DIR/channels/channels.json" "$DEST/root-$STAMP/channels/channels.json"
+fi
+if [ -f "$DATA_DIR/policy.json" ]; then
+  mkdir -p "$DEST/root-$STAMP"
+  cp -a "$DATA_DIR/policy.json" "$DEST/root-$STAMP/policy.json"
 fi
 
 for shard in "$DATA_DIR"/users/*/; do
@@ -35,12 +51,21 @@ for shard in "$DATA_DIR"/users/*/; do
   if [ -f "$shard/nova.sqlite" ]; then
     snapshot "$shard/nova.sqlite" "$DEST/shards-$STAMP/$id.sqlite"
   fi
-  if [ -d "$shard/workspace" ]; then
-    tar czf "$DEST/shards-$STAMP/$id-workspace.tar.gz" -C "$shard" workspace
+  present=()
+  for sub in "${SHARD_PATHS[@]}"; do
+    [ -e "$shard/$sub" ] && present+=("$sub")
+  done
+  if [ "${#present[@]}" -gt 0 ]; then
+    tar czf "$DEST/shards-$STAMP/$id-state.tar.gz" -C "$shard" "${present[@]}"
   fi
 done
 
-tar czf "$DEST/shards-$STAMP.tar.gz" -C "$DEST" "shards-$STAMP"
+if [ -d "$DEST/root-$STAMP" ]; then
+  tar czf "$DEST/shards-$STAMP.tar.gz" -C "$DEST" "shards-$STAMP" "root-$STAMP"
+  rm -rf "$DEST/root-$STAMP"
+else
+  tar czf "$DEST/shards-$STAMP.tar.gz" -C "$DEST" "shards-$STAMP"
+fi
 rm -rf "$DEST/shards-$STAMP"
 
 # Keep the newest 14 identity snapshots and 14 shard archives.
