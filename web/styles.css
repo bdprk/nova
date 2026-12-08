@@ -1567,6 +1567,69 @@ summary:focus-visible {
   text-decoration: line-through;
 }
 
+.search-status {
+  min-height: 18px;
+  margin: 12px 0 8px;
+  color: var(--muted-dim);
+  font-size: 11px;
+}
+
+.search-hit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  margin-bottom: 8px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-row);
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  transition: background 120ms var(--ease-standard), border-color 120ms var(--ease-standard);
+}
+
+.search-hit:hover {
+  background: var(--sunken);
+  border-color: var(--hairline-strong);
+}
+
+.search-hit-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.search-hit-chat {
+  overflow: hidden;
+  color: var(--muted-dim);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.search-hit-text {
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+.search-flash {
+  animation: search-flash 1.6s var(--ease-standard);
+}
+
+@keyframes search-flash {
+  0%,
+  100% {
+    background: transparent;
+  }
+  20% {
+    background: rgba(29, 78, 216, 0.08);
+  }
+}
+
 /* The drawer title is focused programmatically for screen readers; the
    browser's default ring reads as a stray input box. */
 .drawer-head h2:focus,

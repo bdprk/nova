@@ -68,6 +68,7 @@ import {
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
 import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
 import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
+import { rankTranscriptHits, type TranscriptHit } from "./search/transcript.ts";
 
 import { NotFoundError } from "./errors.ts";
 export { NotFoundError };
@@ -514,6 +515,31 @@ export class AgentHost {
     const value = watch.value;
     await watch.stop();
     return value;
+  }
+
+  /**
+   * Search the account's own transcripts. Scans newest conversations first and
+   * stops once `limit` hits are collected, so a query that matches nothing
+   * costs one page per conversation rather than a full table scan.
+   */
+  async searchTranscripts(query: string, limit = 40): Promise<{ query: string; hits: TranscriptHit[]; scanned: number }> {
+    const needle = query.trim();
+    if (needle.length === 0) return { query: "", hits: [], scanned: 0 };
+    const capped = Math.min(100, Math.max(1, limit));
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const metas = [...(chats?.items ?? [])].sort((a, b) => b.updatedAt - a.updatedAt);
+    const hits: TranscriptHit[] = [];
+    let scanned = 0;
+    for (const meta of metas) {
+      if (hits.length >= capped) break;
+      const conv = await this.harness.conversation(asConversationId(meta.id), this.context);
+      if (!conv) continue;
+      scanned += 1;
+      const page = await conv.entries({ order: "descending" }, 400, undefined, this.context);
+      const found = rankTranscriptHits(page.items, meta.id, needle, capped - hits.length);
+      hits.push(...found);
+    }
+    return { query: needle, hits, scanned };
   }
 
   async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {

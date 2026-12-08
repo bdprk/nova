@@ -259,6 +259,11 @@ try {
   const crossChat = await call(bob, `/api/conversations/${aliceChatId}/messages`);
   check("bob reads alice's conversation", crossChat.status, 404);
 
+  const bobSearch = await call(bob, "/api/search?q=alice");
+  check("bob searches across accounts", bobSearch.status, 200);
+  check("bob's search scans only his own shard", bobSearch.body?.scanned, bobChats.length);
+  check("bob's search finds nothing of alice's", (bobSearch.body?.hits ?? []).length, 0);
+
   const crossChatWrite = await call(bob, `/api/conversations/${aliceChatId}`, {
     method: "PATCH",
     csrf: bobCsrf,

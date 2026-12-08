@@ -161,7 +161,10 @@ runner is never silently used as a fallback.
   SSE responses are never cached).
 - **Done**: desktop build refreshed from the current web client and backend
   (`desktop/sync-app.ps1` + `go tool mygo build`).
-- **Done**: `npm run demo` walks twelve product surfaces on a throwaway
+- **Done**: transcript search. `GET /api/search?q=` scans every conversation in
+  the account newest-first, returns user and assistant hits with excerpts, and
+  the search drawer jumps to the message and highlights it.
+- **Done**: `npm run demo` walks thirteen product surfaces on a throwaway
   instance without a model key. Screenshots are still pending.
 
 Exit criteria: a new user can install, configure one channel, and chat without

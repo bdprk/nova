@@ -155,6 +155,14 @@ try {
   const events = await call("/api/events/log?limit=5");
   step(12, "event log has entries", `${events.events.length} recent event(s)`);
 
+  const search = await call("/api/search?q=demo");
+  if (!Array.isArray(search.hits) || search.scanned < 1) throw new Error("search returned an unexpected shape");
+  step(
+    13,
+    "transcript search scanned every conversation",
+    `${search.scanned} conversation(s), ${search.hits.length} hit(s) for "demo"`,
+  );
+
   console.log("\nDemo complete. The instance was temporary and has been removed.");
 } catch (error) {
   console.error("Demo failed:", error.message);

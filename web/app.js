@@ -70,6 +70,7 @@
     policy: null,
     sandbox: null,
     usage: null,
+    search: { query: "", hits: [], scanned: 0, busy: false },
     knownNotifications: new Set(),
     drawer: null,
     drawerTrigger: null,
@@ -437,7 +438,7 @@
       wrapper.className = "message assistant";
       const avatar = document.createElement("div");
       avatar.className = "avatar";
-      avatar.textContent = "a";
+      avatar.textContent = "n";
       const body = document.createElement("div");
       body.className = "body";
 
@@ -573,6 +574,7 @@
     const element = createEntryElement(entry);
     state.rendered.add(entry.id);
     if (!element) return;
+    element.dataset.entryId = String(entry.id);
     const timestamp = entryTimestamp(entry);
     const container = prependInto || els.messageList;
     if (!prependInto && state.lastDay && state.lastDay !== dayKey(timestamp)) {
@@ -589,7 +591,10 @@
       if (state.rendered.has(entry.id)) continue;
       const element = createEntryElement(entry);
       state.rendered.add(entry.id);
-      if (element) fragment.append(element);
+      if (element) {
+        element.dataset.entryId = String(entry.id);
+        fragment.append(element);
+      }
     }
     const first = els.messageList.querySelector(".message, .reminder-card, .tool-call, .notice, .date-sep");
     els.messageList.insertBefore(fragment, first || null);
@@ -618,7 +623,7 @@
       element = document.createElement("div");
       element.id = "streamingMessage";
       element.className = "message assistant streaming";
-      element.innerHTML = '<div class="avatar">a</div><div class="body"><div class="thinking" hidden></div><div class="prose"></div><div class="time"></div></div>';
+      element.innerHTML = '<div class="avatar">n</div><div class="body"><div class="thinking" hidden></div><div class="prose"></div><div class="time"></div></div>';
     }
     return element;
   }
@@ -1546,8 +1551,9 @@
   async function renderDrawer() {
     const name = state.drawer;
     if (!name) return;
-    const titles = { memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", notifications: "通知", recorder: "飞行记录", settings: "设置" };
+    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", notifications: "通知", recorder: "飞行记录", settings: "设置" };
     els.drawerTitle.textContent = titles[name] || "nova";
+    if (name === "search") return renderSearchDrawer();
     if (name === "memory") return renderMemoryDrawer();
     if (name === "reminders") return renderReminderDrawer();
     if (name === "routines") return renderRoutineDrawer();
@@ -1557,6 +1563,113 @@
     if (name === "notifications") return renderNotificationsDrawer();
     if (name === "recorder") return renderRecorderDrawer();
     return renderSettingsDrawer();
+  }
+
+  function renderSearchDrawer() {
+    const search = state.search;
+    const conversationTitle = (id) =>
+      state.conversations.find((conversation) => conversation.id === id)?.title || "未命名对话";
+    els.drawerBody.innerHTML = `
+      <div class="field">
+        <label for="searchQuery">在所有对话里找一句话</label>
+        <input id="searchQuery" type="search" placeholder="例如：部署到 VPS" value="${escapeHtml(search.query)}" />
+      </div>
+      <div class="note">搜索你自己账号下的全部对话记录，只匹配你说过和 nova 回复过的内容，不碰工具输出。</div>
+      <div class="search-status" id="searchStatus"></div>
+      <div id="searchResults"></div>`;
+    const input = $("#searchQuery", els.drawerBody);
+    const status = $("#searchStatus", els.drawerBody);
+    const results = $("#searchResults", els.drawerBody);
+    const paint = () => {
+      const hits = state.search.hits || [];
+      status.textContent = state.search.busy
+        ? "正在搜索…"
+        : state.search.query
+          ? `找到 ${hits.length} 条${state.search.scanned ? ` · 扫描了 ${state.search.scanned} 个对话` : ""}`
+          : "";
+      results.innerHTML =
+        state.search.query && !state.search.busy && hits.length === 0
+          ? '<div class="empty-note">没有匹配的内容。</div>'
+          : hits
+              .map(
+                (hit) => `<button class="search-hit" data-search-conversation="${escapeHtml(
+                  hit.conversationId,
+                )}" data-search-entry="${hit.entryId}"><span class="search-hit-top"><span class="tag kind">${
+                  hit.kind === "user" ? "你" : "nova"
+                }</span><span class="search-hit-chat">${escapeHtml(
+                  conversationTitle(hit.conversationId),
+                )}</span></span><span class="search-hit-text">${escapeHtml(hit.excerpt)}</span></button>`,
+              )
+              .join("");
+      $$("[data-search-conversation]", results).forEach((button) => {
+        button.addEventListener("click", () => {
+          void jumpToEntry(button.getAttribute("data-search-conversation"), Number(button.getAttribute("data-search-entry")));
+        });
+      });
+    };
+    let timer;
+    const run = async () => {
+      const query = input.value.trim();
+      state.search.query = query;
+      if (!query) {
+        state.search = { query: "", hits: [], scanned: 0, busy: false };
+        paint();
+        return;
+      }
+      state.search.busy = true;
+      paint();
+      try {
+        const data = await api(`/api/search?q=${encodeURIComponent(query)}&limit=40`);
+        if (state.drawer !== "search" || state.search.query !== query) return;
+        state.search = { query, hits: data.hits || [], scanned: data.scanned || 0, busy: false };
+        paint();
+      } catch (error) {
+        if (state.drawer !== "search") return;
+        state.search.busy = false;
+        paint();
+        toast("搜索失败", error.message, "error");
+      }
+    };
+    input?.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void run(), 260);
+    });
+    input?.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter") return;
+      clearTimeout(timer);
+      void run();
+    });
+    paint();
+    input?.focus();
+    if (search.query) input?.setSelectionRange(search.query.length, search.query.length);
+  }
+
+  async function jumpToEntry(conversationId, entryId) {
+    closeDrawer();
+    if (state.activeId !== conversationId) await loadConversation(conversationId);
+    let target = els.messageList.querySelector(`[data-entry-id="${entryId}"]`);
+    if (!target) {
+      try {
+        const page = await api(
+          `/api/conversations/${encodeURIComponent(conversationId)}/messages?before=${entryId + 1}&limit=80`,
+        );
+        mergeEntries(page.entries || []);
+        state.hasMore = Boolean(page.hasMore);
+        state.fullRender = true;
+        renderAll();
+        target = els.messageList.querySelector(`[data-entry-id="${entryId}"]`);
+      } catch (error) {
+        toast("定位消息失败", error.message, "error");
+        return;
+      }
+    }
+    if (!target) {
+      toast("已打开对话", "这条消息太早，向上加载更早的消息即可看到", "info");
+      return;
+    }
+    target.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    target.classList.add("search-flash");
+    setTimeout(() => target.classList.remove("search-flash"), 1600);
   }
 
   function renderMemoryDrawer() {
