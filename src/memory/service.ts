@@ -1,5 +1,5 @@
 import type { MemoryFact } from "../docs.ts";
-import type { MemoryItem, MemoryKind, MemoryQuery } from "./types.ts";
+import type { MemoryItem, MemoryKind, MemoryQuery, MemoryViewer } from "./types.ts";
 
 const KIND_WEIGHT: Record<MemoryKind, number> = {
   preference: 3,
@@ -66,14 +66,64 @@ export function rankMemoryItems(items: readonly MemoryItem[], query: string, opt
     .map((entry) => entry.item);
 }
 
+/**
+ * Whether a viewer may see one memory.
+ *
+ * This is the whole isolation rule, in one place, so the tool path and the HTTP
+ * path cannot disagree:
+ *
+ *   account      — every bot in the account
+ *   group        — only inside the group that owns it
+ *   bot          — only to that bot
+ *   conversation — only in the conversation that owns it
+ *
+ * A viewer with no bot id therefore sees account memories plus its own
+ * conversation, and nothing else. Failing narrow is the intended direction.
+ */
+export function isVisibleTo(item: MemoryItem, viewer: MemoryViewer): boolean {
+  switch (item.scope) {
+    case "account":
+      return true;
+    case "group":
+      if (item.groupId === undefined) return false;
+      return viewer.groupId !== undefined && item.groupId === viewer.groupId;
+    case "bot":
+      if (item.botId === undefined) return false;
+      return viewer.botId !== undefined && item.botId === viewer.botId;
+    case "conversation":
+      if (item.conversationId === undefined) return false;
+      return viewer.conversationId !== undefined && item.conversationId === viewer.conversationId;
+    default:
+      return false;
+  }
+}
+
+/**
+ * Turns the optional scoping fields on a query into the viewer they describe.
+ *
+ * `scoped: false` returns `undefined`, which means "do not filter" — that is the
+ * admin drawer's path, and it is opt-in.
+ */
+export function viewerFromQuery(query: MemoryQuery): MemoryViewer | undefined {
+  if (query.scoped === false) return undefined;
+  return {
+    ...(query.conversationId !== undefined ? { conversationId: query.conversationId } : {}),
+    ...(query.botId !== undefined ? { botId: query.botId } : {}),
+    ...(query.groupId !== undefined ? { groupId: query.groupId } : {}),
+  };
+}
+
 export function filterMemoryItems(items: readonly MemoryItem[], options: MemoryQuery = {}, now = Date.now()): MemoryItem[] {
+  const viewer = viewerFromQuery(options);
   return items.filter((item) => {
+    // A proposed memory is not knowledge yet: it is invisible to recall until
+    // the owner confirms it. That is the whole point of the inbox, so the filter
+    // sits here rather than in each caller.
+    if (item.pending === true && options.includePending !== true) return false;
     if (!options.includeExpired && isMemoryExpired(item, now)) return false;
     if (options.kind !== undefined && item.kind !== options.kind) return false;
     if (options.scope !== undefined && item.scope !== options.scope) return false;
-    if (item.scope === "conversation" && options.conversationId !== undefined && item.conversationId !== options.conversationId) {
-      return false;
-    }
+    if (viewer !== undefined && !isVisibleTo(item, viewer)) return false;
     return true;
   });
 }
@@ -110,12 +160,14 @@ export function memoryStats(items: readonly MemoryItem[], now = Date.now()) {
   const byKind: Record<string, number> = {};
   let expired = 0;
   let superseded = 0;
+  let pending = 0;
   for (const item of items) {
     byKind[item.kind] = (byKind[item.kind] ?? 0) + 1;
     if (isMemoryExpired(item, now)) expired += 1;
     if (item.supersedes !== undefined) superseded += 1;
+    if (item.pending === true) pending += 1;
   }
-  return { total: items.length, expired, superseded, byKind };
+  return { total: items.length, expired, superseded, pending, byKind };
 }
 
 /**
@@ -184,7 +236,7 @@ export function legacyFactToMemory(fact: MemoryFact): MemoryItem {
     id: fact.id,
     text: fact.text,
     kind: "fact",
-    scope: "global",
+    scope: "account",
     tags: [...fact.tags],
     source: "user",
     confidence: 1,
@@ -203,6 +255,18 @@ export function memoryToLegacyFact(item: MemoryItem): MemoryFact {
     createdAt: item.createdAt,
     updatedAt: item.updatedAt,
   };
+}
+
+/**
+ * Whether a proposed memory is trustworthy enough to skip review.
+ *
+ * The owner decides the threshold once (0 disables it); a proposal above it is
+ * accepted in the same commit, so the inbox is for the uncertain rest rather
+ * than a toll booth on every write.
+ */
+export function shouldAutoAccept(confidence: number, threshold: number): boolean {
+  if (threshold <= 0 || threshold > 1) return false;
+  return confidence >= threshold;
 }
 
 export function clampConfidence(value: number | undefined): number {

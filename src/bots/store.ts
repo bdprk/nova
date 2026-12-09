@@ -64,9 +64,12 @@ export function readBotInput(body: Record<string, unknown>): {
   tools: string;
   promptMode: "append" | "replace";
   avatarEmoji?: string;
+  avatarShape?: string;
   color: string;
   provider?: string;
   modelId?: string;
+  delegate: boolean;
+  delegateTools: string[];
 } {
   const provider = text(body.provider, "provider", 64, false);
   const modelId = text(body.modelId, "modelId", 200, false);
@@ -74,6 +77,7 @@ export function readBotInput(body: Record<string, unknown>): {
     throw new HttpError(400, "provider and modelId must be set together");
   }
   const promptMode = body.promptMode === "replace" ? "replace" : "append";
+  const delegateTools = toolNames(body.delegateTools);
   return {
     name: text(body.name, "name", BOT_NAME_MAX, true),
     description: text(body.description, "description", BOT_DESCRIPTION_MAX, false),
@@ -85,9 +89,37 @@ export function readBotInput(body: Record<string, unknown>): {
     ...(text(body.avatarEmoji, "avatarEmoji", 8, false)
       ? { avatarEmoji: text(body.avatarEmoji, "avatarEmoji", 8, false) }
       : {}),
+    ...(text(body.avatarShape, "avatarShape", 32, false)
+      ? { avatarShape: text(body.avatarShape, "avatarShape", 32, false) }
+      : {}),
     color: color(body.color),
+    delegate: body.delegate === true,
+    delegateTools,
     ...(provider ? { provider, modelId } : {}),
   };
+}
+
+/**
+ * Normalises the delegate tool allowlist.
+ *
+ * The names are tool ids, not a free-text prompt: a lowercase id with digits
+ * and underscores, deduped, bounded so a pasted wall cannot reach the store.
+ */
+function toolNames(value: unknown): string[] {
+  if (value === undefined || value === null) return [];
+  if (!Array.isArray(value)) throw new HttpError(400, "delegateTools must be an array");
+  const names: string[] = [];
+  for (const raw of value) {
+    if (typeof raw !== "string") throw new HttpError(400, "each delegate tool must be a string");
+    const name = raw.trim();
+    if (name.length === 0) continue;
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(name)) {
+      throw new HttpError(400, "delegate tool names must be lowercase tool ids such as write_file");
+    }
+    if (!names.includes(name)) names.push(name);
+    if (names.length > 16) throw new HttpError(400, "at most 16 delegate tools are allowed");
+  }
+  return names;
 }
 
 /** Only a flat hex colour may reach the UI, where it becomes a style value. */
@@ -112,7 +144,10 @@ export function newBot(
     tools: input.tools,
     promptMode: input.promptMode,
     ...(input.avatarEmoji ? { avatarEmoji: input.avatarEmoji } : {}),
+    ...(input.avatarShape ? { avatarShape: input.avatarShape } : {}),
     color: input.color,
+    ...(input.delegate ? { delegate: true } : {}),
+    ...(input.delegateTools.length > 0 ? { delegateTools: [...input.delegateTools] } : {}),
     ...(input.provider ? { provider: input.provider } : {}),
     ...(input.modelId ? { modelId: input.modelId } : {}),
     createdAt: now,
@@ -134,7 +169,13 @@ export function applyBotInput(
   bot.promptMode = input.promptMode;
   if (input.avatarEmoji) bot.avatarEmoji = input.avatarEmoji;
   else delete bot.avatarEmoji;
+  if (input.avatarShape) bot.avatarShape = input.avatarShape;
+  else delete bot.avatarShape;
   bot.color = input.color;
+  if (input.delegate) bot.delegate = true;
+  else delete bot.delegate;
+  if (input.delegateTools.length > 0) bot.delegateTools = [...input.delegateTools];
+  else delete bot.delegateTools;
   if (input.provider && input.modelId) {
     bot.provider = input.provider;
     bot.modelId = input.modelId;

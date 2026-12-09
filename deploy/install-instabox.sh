@@ -101,6 +101,11 @@ ensure_env NOVA_DATA_DIR "$NOVA_DATA_DIR"
 ensure_env NOVA_WORKSPACE "$NOVA_WORKSPACE"
 ensure_env NOVA_TRUST_PROXY false
 ensure_env NOVA_CHANNEL_TIMEOUT_MS 900000 "A channel turn may wait on a tool approval."
+ensure_env NOVA_HEARTBEAT_ENABLED true "Proactive check: writes one notification when something needs the owner. No model call."
+ensure_env NOVA_HEARTBEAT_INTERVAL_MS 1800000
+ensure_env NOVA_QUIET_HOURS_START 23
+ensure_env NOVA_QUIET_HOURS_END 8
+ensure_env NOVA_HEARTBEAT_BUDGET_USD 0.3 "Daily proactive spend cap; the heartbeat stops once it is exceeded."
 if [ "$SANDBOX_MODE" = "opensandbox" ]; then
   ensure_env NOVA_SANDBOX opensandbox
   ensure_env NOVA_SANDBOX_SERVER "127.0.0.1:${OSB_PORT}"

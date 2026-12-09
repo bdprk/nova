@@ -7,14 +7,16 @@ import {
   clampConfidence,
   formatMemoryItem,
   normalizeMemoryText,
+  shouldAutoAccept,
 } from "../memory/service.ts";
 import type { MemorySearch } from "../memory/search.ts";
 import type { MemoryItem, MemoryKind, MemoryScope } from "../memory/types.ts";
+import { resolveMemoryViewer, resolveWriteScope } from "../memory/viewer.ts";
 
 const MAX_ITEMS = 2_000;
 const SECTION_ITEMS = 30;
 const KINDS = ["fact", "preference", "person", "project", "decision", "procedure", "event"] as const;
-const SCOPES = ["global", "conversation"] as const;
+const SCOPES = ["account", "group", "bot", "conversation"] as const;
 
 function cleanTags(tags: readonly string[] | undefined): string[] {
   return [...new Set((tags ?? []).map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
@@ -24,7 +26,12 @@ function recentItems(items: readonly MemoryItem[]): MemoryItem[] {
   return [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, SECTION_ITEMS);
 }
 
-export function createMemoryExtension(search: MemorySearch) {
+export type MemoryExtensionOptions = {
+  /** Confidence at or above which a proposal is accepted without review; 0 disables. */
+  autoAcceptConfidence?: number;
+};
+
+export function createMemoryExtension(search: MemorySearch, options: MemoryExtensionOptions = {}) {
   return defineExtension({
     name: "nova-memory",
   sections: [
@@ -32,9 +39,9 @@ export function createMemoryExtension(search: MemorySearch) {
       const state = await input.read.snapshot(MemoryDoc, context);
       const items = state?.items ?? [];
       const guidance = [
-        "You have durable long-term memory shared across all conversations.",
-        "Call recall(query) when past preferences, people, projects, or decisions could matter.",
-        "Call remember(text, kind, tags) when the user states a stable preference, fact, or decision worth keeping.",
+        "You have durable long-term memory. Some of it is shared across the whole account, some belongs to this bot, this group, or this chat.",
+        "Call recall(query) when past preferences, people, projects, or decisions could matter. Recall already respects the boundaries: you see account memory, this group's memory, this bot's private memory, and this conversation's, and nothing else.",
+        "Call remember(text, kind, tags, scope) when the user states a stable preference, fact, or decision worth keeping. Scope decides who can recall it later: account for things about the person that every assistant should know, bot for how this specialist should work, group for facts that belong to this team, conversation for this thread only.",
         "Kinds: fact, preference, person, project, decision, procedure, event. Use preference for stable likes/dislikes and decision for choices the user made.",
         "Do not store secrets, credentials, or one-off task details.",
       ].join(" ");
@@ -51,7 +58,12 @@ export function createMemoryExtension(search: MemorySearch) {
         text: str({ description: "The memory, stated compactly in the user's own terms.", minLength: 1, maxLength: 4000 }),
         kind: opt(oneOf(KINDS, { description: "Memory kind (default fact)." })),
         tags: opt(arr(str({ maxLength: 40 }), { maxItems: 8, description: "Optional short tags." })),
-        scope: opt(oneOf(SCOPES, { description: "global for cross-chat memories, conversation for this chat only." })),
+        scope: opt(
+          oneOf(SCOPES, {
+            description:
+              "Who can recall it later: account (every assistant), group (this team only), bot (this specialist only), conversation (this chat only). Defaults to account.",
+          }),
+        ),
         confidence: opt(int({ minimum: 0, maximum: 100, description: "Confidence percent, 0-100 (default 100)." })),
         supersedes: opt(
           arr(str({ maxLength: 64 }), {
@@ -65,7 +77,9 @@ export function createMemoryExtension(search: MemorySearch) {
         const text = args.text.trim();
         const tags = cleanTags(args.tags);
         const kind = (args.kind ?? "fact") as MemoryKind;
-        const scope = (args.scope ?? "global") as MemoryScope;
+        const viewer = await resolveMemoryViewer(String(api.conversationId), api, context);
+        const write = resolveWriteScope(args.scope as string | undefined, viewer);
+        const scope = write.scope;
         const confidence = clampConfidence(args.confidence === undefined ? undefined : args.confidence / 100);
         const now = api.now();
         let message = "";
@@ -91,18 +105,26 @@ export function createMemoryExtension(search: MemorySearch) {
               kind,
               scope,
               tags,
-              source: "user",
+              // The agent proposes; the owner confirms. This memory is pending
+              // and invisible to recall until approved — unless the owner has
+              // set a confidence threshold, in which case it is accepted now.
+              source: "agent",
+              ...(shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? {} : { pending: true }),
               confidence,
               createdAt: now,
               updatedAt: now,
               useCount: 0,
               revision: 1,
-              ...(scope === "conversation" ? { conversationId: String(api.conversationId) } : {}),
+              ...(write.conversationId !== undefined ? { conversationId: write.conversationId } : {}),
+              ...(write.botId !== undefined ? { botId: write.botId } : {}),
+              ...(write.groupId !== undefined ? { groupId: write.groupId } : {}),
             };
             items.push(item);
             if (items.length > MAX_ITEMS) items.splice(0, items.length - MAX_ITEMS);
             id = item.id;
-            message = "Saved to long-term memory.";
+            message = write.narrowed
+              ? `Saved to long-term memory as account scope, because this chat has no ${args.scope} to attach it to.${shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? "" : " Waiting for confirmation."}`
+              : `Saved to long-term memory.${shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? "" : " Waiting for confirmation."}`;
           }
           if (args.supersedes !== undefined && args.supersedes.length > 0) {
             superseded = applySupersede(items, id, args.supersedes, now);
@@ -136,11 +158,14 @@ export function createMemoryExtension(search: MemorySearch) {
           };
         }
         const query = args.query?.trim() ?? "";
+        const viewer = await resolveMemoryViewer(String(api.conversationId), api, context);
         const ranked = await search.search(items, query, {
           kind: args.kind as MemoryKind | undefined,
           scope: args.scope as MemoryScope | undefined,
           limit: args.limit ?? 6,
-          conversationId: String(api.conversationId),
+          conversationId: viewer.conversationId,
+          ...(viewer.botId !== undefined ? { botId: viewer.botId } : {}),
+          ...(viewer.groupId !== undefined ? { groupId: viewer.groupId } : {}),
         });
         const matches = ranked.items;
         const text =

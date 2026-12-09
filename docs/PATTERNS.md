@@ -64,8 +64,8 @@ and a deliberately small tool set. A large catalog of integrations is not the
 same as a capable assistant, and every added tool is an added failure mode.
 
 Consequence for nova: the tool surface is memory, files, web fetch, skills, MCP,
-goals, reminders, routines and sandboxed commands. Anything else is an MCP
-server the user opts into.
+goals, reminders, routines, sandboxed commands and canvases. Anything else is an
+MCP server the user opts into.
 
 ## Content-first UI
 
@@ -73,7 +73,7 @@ A neutral canvas, one accent colour, no nested cards, and motion only where it
 explains a state change. The interface should make the conversation the largest
 object on screen.
 
-Consequence for nova: three static files, one SSE stream, five drawers, and no
+Consequence for nova: three static files, one SSE stream, the drawers, and no
 component framework.
 
 ## What nova deliberately does not do

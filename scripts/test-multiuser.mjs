@@ -26,6 +26,9 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     ...process.env,
     NOVA_PORT: String(port),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "lexical",
@@ -347,6 +350,14 @@ try {
   // ------------------------------------------------------------- admin surface
   const bobAdmin = await call(bob, "/api/admin/users");
   check("bob cannot list users", bobAdmin.status, 403);
+
+  // The CSRF gate must cover admin and auth routes, not just the shard API: a
+  // browser can post these cross-site, and they used to dispatch before it.
+  const csrfStrip = await call(alice, "/api/admin/settings", {
+    method: "PATCH",
+    body: JSON.stringify({ registrationOpen: true }),
+  });
+  check("a mutating admin call without CSRF is rejected", csrfStrip.status, 403);
 
   const aliceUsers = await call(alice, "/api/admin/users");
   check("alice lists users", aliceUsers.status, 200);

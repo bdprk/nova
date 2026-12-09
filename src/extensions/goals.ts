@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { defineExtension, defineTool, section, type JsonObject } from "@earendil-works/pi-durable";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
-import { GoalEntry, GoalsDoc, type GoalsState } from "../docs.ts";
+import { GoalEntry, GoalsDoc } from "../docs.ts";
 import {
   GoalError,
   addEvidence,
@@ -14,7 +14,7 @@ import {
   toggleCriterion,
 } from "../goals/service.ts";
 import type { GoalEvidenceKind, GoalItem, GoalStatus } from "../goals/types.ts";
-import { GOAL_EVIDENCE_KINDS, GOAL_STATUSES, MAX_GOALS } from "../goals/types.ts";
+import { GOAL_EVIDENCE_KINDS, MAX_GOALS } from "../goals/types.ts";
 
 const SECTION_GOALS = 20;
 

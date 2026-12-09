@@ -31,6 +31,9 @@ function startServer() {
     ...process.env,
     NOVA_PORT: String(port),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "lexical",

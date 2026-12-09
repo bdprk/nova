@@ -71,7 +71,7 @@ default is `none`, and an unavailable provider fails closed instead of silently
 falling back to the host.
 
 **The front end has no build step.** Three static files, one SSE stream, and
-five drawers. That keeps the deploy surface small and makes the PWA and the
+a small set of drawers. That keeps the deploy surface small and makes the PWA and the
 desktop shell serve the same bytes.
 
 ## What nova does not claim

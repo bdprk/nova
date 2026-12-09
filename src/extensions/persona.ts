@@ -41,7 +41,14 @@ async function boundBot(input: PromptInput, context: Context): Promise<BotItem |
 async function boundGroup(
   input: PromptInput,
   context: Context,
-): Promise<{ name: string; speaker: string; members: Array<{ name: string; description: string }> } | undefined> {
+): Promise<{
+  id: string;
+  name: string;
+  speaker: string;
+  speakerId: string;
+  defaultBotId: string;
+  members: Array<{ id: string; name: string; description: string; delegate: boolean }>;
+} | undefined> {
   try {
     const bindings = await input.read.snapshot(BotGroupBindingsDoc, context);
     const binding = bindings?.items.find((item) => item.conversationId === String(input.conversationId));
@@ -53,9 +60,16 @@ async function boundGroup(
     const members = group.botIds
       .map((id) => bots?.items.find((item) => item.id === id))
       .filter((bot): bot is BotItem => bot !== undefined)
-      .map((bot) => ({ name: bot.name, description: bot.description }));
+      .map((bot) => ({ id: bot.id, name: bot.name, description: bot.description, delegate: bot.delegate === true }));
     const speaker = await boundBot(input, context);
-    return { name: group.name, speaker: speaker?.name ?? "nova", members };
+    return {
+      id: group.id,
+      name: group.name,
+      speaker: speaker?.name ?? "nova",
+      speakerId: speaker?.id ?? "default",
+      defaultBotId: group.defaultBotId ?? "default",
+      members,
+    };
   } catch {
     return undefined;
   }
@@ -142,7 +156,7 @@ export function createPersonaExtension(profile: PersonaRef) {
         },
         { tag: false },
       ),
-      section("now", (_input) => {
+      section("now", () => {
         const parts = localParts(undefined);
         return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
       }),
@@ -152,14 +166,35 @@ export function createPersonaExtension(profile: PersonaRef) {
           const group = await boundGroup(input, context);
           if (!group || group.members.length === 0) return undefined;
           const roster = group.members
-            .map((member) => (member.name === group.speaker ? `- ${member.name} (you): ${member.description || "member"}` : `- ${member.name}: ${member.description || "member"}`))
+            .map((member) => {
+              const self = member.name === group.speaker ? " (you)" : "";
+              const receive = member.delegate ? " · can receive delegated work" : "";
+              return `- ${member.name}${self}: ${member.description || "member"}${receive}`;
+            })
             .join("\n");
+          // "Host" is a capability, not a title: the default speaker must have
+          // delegation enabled, or the prompt would promise work the tool
+          // refuses to start.
+          const speakerMember = group.members.find((member) => member.id === group.speakerId);
+          const isHost = group.speakerId === group.defaultBotId && speakerMember?.delegate === true;
+          const role = isHost
+            ? [
+                "You are the host of this group. Break a multi-part request into at most three subtasks.",
+                "Hand each subtask to the best member with the ask_bot tool; the receiver answers in its own session and you get a summary back.",
+                "Then summarise the results for the person. Never speak for the other members or invent their answers.",
+                "Only ask_bot delegates work; plain text that names another member does nothing. Do not let the group become a free-running bot chat.",
+              ].join("\n")
+            : [
+                "You are a member, not the host. Do the work you were asked for, answer concisely, and let the host assemble the final reply.",
+                "Do not speak for the other members or invent what they would say. If the person would be better served by another member, say which one and why, and they can mention that name.",
+              ].join("\n");
           return [
             `This conversation is the group "${group.name}". You are speaking as ${group.speaker}.`,
             "Members:",
             roster,
-            "Only one member answers each turn. The person picks who answers next by starting a message with `@name`; without a mention the current speaker keeps the floor.",
-            "Do not speak for the other members or invent what they would say. If the person would be better served by another member, say which one and why, and they can mention that name.",
+            "Only one member answers each turn. The person picks who answers next by starting a message with `@name`; without a mention the group's default speaker answers.",
+            role,
+            `Files that belong to the whole group live in workspace/groups/${group.id}/; put deliverables there so every member can read them.`,
           ].join("\n");
         },
         { tag: false },
@@ -169,7 +204,7 @@ export function createPersonaExtension(profile: PersonaRef) {
       // an account that had no instructions before.
       section(
         "user_instructions",
-        async (input, context) => {
+        async () => {
           const account = profile.instructions?.trim();
           return account ? account : undefined;
         },

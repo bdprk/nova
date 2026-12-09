@@ -12,6 +12,7 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="nova" />
     <link rel="stylesheet" href="/styles.css" />
+    <script src="/bot-faces.js"></script>
     <script defer src="/app.js"></script>
   </head>
   <body>
@@ -42,6 +43,10 @@
 
         <div class="chat-head">
           <span class="rail-label">对话</span>
+          <button class="rail-add" id="inboxBtn" title="收件箱" aria-label="收件箱">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 13h4l2 3h4l2-3h4"/></svg>
+            <span class="rail-badge" id="inboxBadge" hidden>0</span>
+          </button>
           <button class="rail-add" id="chatSearch" title="搜索对话 (Ctrl+K)" aria-label="搜索对话">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
           </button>
@@ -103,6 +108,13 @@
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 3V7.5z"/></svg>
             </span>
             <span>工作区</span>
+          </button>
+          <button class="nav-item" data-drawer="canvases" data-tip="画布">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>
+            </span>
+            <span>画布</span>
+            <span class="nav-count" id="canvasCount" data-zero="true">0</span>
           </button>
           <button class="nav-item" data-drawer="notifications" data-tip="通知">
             <span class="icon-frame">
@@ -173,7 +185,8 @@
           <div class="approval-bar" id="approvalBar" hidden></div>
           <div class="activity" id="activity" hidden><span></span></div>
           <div class="composer-members" id="composerMembers" hidden></div>
-          <div class="composer-box" id="composerBox">
+          <div class="composer-box" id="composerBox" data-drop="1">
+            <div class="composer-drop" id="composerDrop" hidden>松开，把文件放进工作区</div>
             <textarea id="input" rows="1" placeholder="给 nova 发消息" aria-label="消息"></textarea>
             <button class="send-btn" id="sendBtn" title="发送" aria-label="发送" disabled>
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -192,6 +205,26 @@
         </div>
         <div class="drawer-body" id="drawerBody"></div>
       </aside>
+
+      <section class="canvas-viewer" id="canvasViewer" hidden aria-labelledby="canvasViewerTitle" role="dialog" aria-modal="true">
+        <div class="canvas-viewer-bar">
+          <div class="canvas-viewer-heading">
+            <span class="canvas-viewer-mark" aria-hidden="true">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>
+            </span>
+            <h2 id="canvasViewerTitle">画布</h2>
+          </div>
+          <div class="canvas-viewer-actions">
+            <a class="btn small" id="canvasOpenTab" href="#" target="_blank" rel="noopener noreferrer">新标签页</a>
+            <button class="icon-btn" id="canvasClose" aria-label="关闭画布" title="关闭">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="canvas-viewer-frame">
+          <iframe id="canvasFrame" title="画布内容" sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+        </div>
+      </section>
 
 <div class="auth-gate" id="authGate" hidden>
       <div class="auth-card">

@@ -88,6 +88,13 @@ export interface ChannelHostBridge {
   ask(
     conversationId: string,
     text: string,
+    requestId?: string,
+    timeoutMs?: number,
+    /**
+     * Why this turn happened. The host records it in the transcript so the usage
+     * ledger can attribute the spend; a channel passes `channel` with its id.
+     */
+    origin?: { source: "chat" | "channel" | "routine" | "reminder" | "handoff" | "brief"; ref?: string },
   ): Promise<{ status: "done" | "unanswered" | "error"; answer?: string; reason?: string }>;
   /**
    * Resolves the bot or group an inbound channel message should go to.
@@ -101,6 +108,15 @@ export interface ChannelHostBridge {
   ): Promise<{ kind: "bot" | "group"; id: string; name: string } | undefined>;
   /** Applies the resolved agent to the channel's dedicated conversation. */
   bindAgent?(conversationId: string, agent: { kind: "bot" | "group"; id: string }): Promise<void>;
+  /**
+   * Pending approvals for a conversation, so the channel can answer with a text
+   * `y/n` instead of the user opening the web app.
+   */
+  pendingApprovals?(conversationId: string): Promise<Array<{ id: string; tool: string; summary: string }>>;
+  /** Decides one approval from the channel; `allow` true means approved. */
+  decideApproval?(id: string, allow: boolean): Promise<{ status: string }>;
+  /** The active speaker of a group chat, so a reply can name who answered. */
+  groupSpeaker?(conversationId: string): Promise<string | undefined>;
 }
 
 export type ChannelManagerOptions = {

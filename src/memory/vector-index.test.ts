@@ -13,7 +13,7 @@ function item(overrides: Partial<MemoryItem> = {}): MemoryItem {
     id: "memory-1",
     text: "prefers concise Chinese answers",
     kind: "preference",
-    scope: "global",
+    scope: "account",
     tags: [],
     source: "user",
     confidence: 1,

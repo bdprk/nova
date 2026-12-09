@@ -2,6 +2,7 @@ import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { readRuntimeSettings } from "./runtime/settings.ts";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type SandboxMode = "none" | "local" | "microsandbox" | "opensandbox";
@@ -17,6 +18,8 @@ export type NovaConfig = {
   readonly modelId?: string;
   readonly baseUrl?: string;
   readonly apiKey?: string;
+  /** Override the wire dialect inferred from the provider family. */
+  readonly modelWire?: "openai" | "anthropic" | "google";
   readonly thinkingLevel: ThinkingLevel;
   readonly displayName: string;
   readonly persona?: string;
@@ -45,6 +48,18 @@ export type NovaConfig = {
    * is worse than staying quiet.
    */
   readonly channelAskTimeoutMs: number;
+  /** Whether the heartbeat runs at all. */
+  readonly heartbeatEnabled: boolean;
+  /** Epoch ms between heartbeat checks. */
+  readonly heartbeatIntervalMs: number;
+  /** Local hour the owner is asleep, inclusive start. */
+  readonly quietHoursStart: number;
+  /** Local hour the owner is awake, exclusive end. */
+  readonly quietHoursEnd: number;
+  /** Daily budget in USD; the heartbeat stops once today's spend exceeds it. */
+  readonly heartbeatDailyBudgetUsd: number;
+  /** Confidence at or above which an agent memory proposal is auto-accepted; 0 disables. */
+  readonly memoryAutoAcceptConfidence: number;
 };
 
 type FileConfig = {
@@ -56,6 +71,7 @@ type FileConfig = {
   model?: string;
   baseUrl?: string;
   apiKey?: string;
+  modelWire?: "openai" | "anthropic" | "google";
   thinking?: ThinkingLevel;
   displayName?: string;
   persona?: string;
@@ -76,6 +92,12 @@ type FileConfig = {
   trustProxy?: boolean;
   schedulerIntervalMs?: number;
   channelAskTimeoutMs?: number;
+  heartbeatEnabled?: boolean;
+  heartbeatIntervalMs?: number;
+  quietHoursStart?: number;
+  quietHoursEnd?: number;
+  heartbeatDailyBudgetUsd?: number;
+  memoryAutoAcceptConfidence?: number;
 };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -115,6 +137,10 @@ function readFileConfig(path: string): FileConfig {
   return parsed;
 }
 
+function modelWire(value: string | undefined): "openai" | "anthropic" | "google" | undefined {
+  return value === "openai" || value === "anthropic" || value === "google" ? value : undefined;
+}
+
 function thinkingLevel(value: string | undefined, fallback: ThinkingLevel): ThinkingLevel {
   return value !== undefined && (THINKING_LEVELS as readonly string[]).includes(value) ? (value as ThinkingLevel) : fallback;
 }
@@ -150,7 +176,19 @@ function positiveSeconds(value: string | number | undefined, fallback: number): 
 
 function positiveMilliseconds(value: string | number | undefined, fallback: number): number {
   const parsed = Number(value ?? fallback);
+  // A one-second floor: an interval of 0 would turn the scheduler into a spin
+  // loop, and no real configuration wants a check faster than once a second.
   return Number.isFinite(parsed) && parsed >= 1_000 && parsed <= 3_600_000 ? Math.floor(parsed) : fallback;
+}
+
+function positiveInteger(value: string | number | undefined, fallback: number): number {
+  const parsed = Number(value ?? fallback);
+  return Number.isInteger(parsed) && parsed >= 0 && parsed <= 24 ? parsed : fallback;
+}
+
+function positiveNumber(value: string | number | undefined, fallback: number): number {
+  const parsed = Number(value ?? fallback);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 function resolvePath(input: string | undefined, fallback: string, cwd: string): string {
@@ -165,7 +203,13 @@ function resolvePath(input: string | undefined, fallback: string, cwd: string): 
  * `loadConfig` runs before the auth store exists, and the registry calls it
  * again for every shard, so this has to be a small read-only lookup.
  */
-function storedModelConfig(dataDir: string): { provider?: string; model?: string; baseUrl?: string; apiKey?: string } {
+function storedModelConfig(dataDir: string): {
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  apiKey?: string;
+  wire?: "openai" | "anthropic" | "google";
+} {
   const path = join(dataDir, "auth.sqlite");
   if (!existsSync(path)) return {};
   let db: DatabaseSync | undefined;
@@ -181,6 +225,7 @@ function storedModelConfig(dataDir: string): { provider?: string; model?: string
       model: map.get("model.model"),
       baseUrl: map.get("model.baseUrl"),
       apiKey: map.get("model.apiKey"),
+      wire: modelWire(map.get("model.wire")),
     };
   } catch {
     // A locked or missing table just means "not configured yet".
@@ -205,8 +250,16 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
   const host = process.env.NOVA_HOST ?? file.host ?? "127.0.0.1";
   const portRaw = Number(process.env.NOVA_PORT ?? file.port ?? 4317);
   const port = Number.isInteger(portRaw) && portRaw > 0 && portRaw < 65_536 ? portRaw : 4317;
-  const dataDir = resolvePath(process.env.NOVA_DATA_DIR ?? file.dataDir, "data", cwd);
-  const workspaceDir = resolvePath(process.env.NOVA_WORKSPACE ?? file.workspaceDir, join(dataDir, "workspace"), cwd);
+  // The operator's runtime choice is a deliberate move, not a default: it wins
+  // over the environment so a desktop launcher's bootstrap paths cannot
+  // overwrite the folder the person picked in Settings.
+  const runtime = readRuntimeSettings();
+  const dataDir = resolvePath(runtime.dataDir ?? process.env.NOVA_DATA_DIR ?? file.dataDir, "data", cwd);
+  const workspaceDir = resolvePath(
+    runtime.workspaceDir ?? process.env.NOVA_WORKSPACE ?? file.workspaceDir,
+    join(dataDir, "workspace"),
+    cwd,
+  );
   const piAgentDir = process.env.PI_AGENT_DIR ?? join(homedir(), ".pi", "agent");
   const stored = storedModelConfig(dataDir);
 
@@ -219,6 +272,7 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     modelId: process.env.NOVA_MODEL ?? file.model ?? stored.model,
     baseUrl: process.env.NOVA_BASE_URL ?? file.baseUrl ?? stored.baseUrl,
     apiKey: process.env.NOVA_API_KEY ?? file.apiKey ?? stored.apiKey,
+    modelWire: modelWire(process.env.NOVA_MODEL_WIRE ?? file.modelWire ?? stored.wire),
     thinkingLevel: thinkingLevel(process.env.NOVA_THINKING ?? file.thinking, "medium"),
     displayName: process.env.NOVA_DISPLAY_NAME ?? file.displayName ?? "there",
     persona: process.env.NOVA_PERSONA ?? file.persona,
@@ -253,6 +307,15 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
       process.env.NOVA_CHANNEL_TIMEOUT_MS ?? file.channelAskTimeoutMs,
       900_000,
     ),
+    heartbeatEnabled: (process.env.NOVA_HEARTBEAT_ENABLED ?? String(file.heartbeatEnabled ?? true)) !== "false",
+    heartbeatIntervalMs: positiveMilliseconds(
+      process.env.NOVA_HEARTBEAT_INTERVAL_MS ?? file.heartbeatIntervalMs,
+      1_800_000,
+    ),
+    quietHoursStart: positiveInteger(process.env.NOVA_QUIET_HOURS_START ?? file.quietHoursStart, 23),
+    quietHoursEnd: positiveInteger(process.env.NOVA_QUIET_HOURS_END ?? file.quietHoursEnd, 8),
+    heartbeatDailyBudgetUsd: positiveNumber(process.env.NOVA_HEARTBEAT_BUDGET_USD ?? file.heartbeatDailyBudgetUsd, 0.3),
+    memoryAutoAcceptConfidence: positiveNumber(process.env.NOVA_MEMORY_AUTO_ACCEPT ?? file.memoryAutoAcceptConfidence, 0),
   };
 
   mkdirSync(config.dataDir, { recursive: true });

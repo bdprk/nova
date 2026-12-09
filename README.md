@@ -20,9 +20,12 @@ in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 Verification status and known gaps are in [`docs/DELIVERY.md`](docs/DELIVERY.md).
 The architectural choices and the alternatives that were rejected are in
 [`docs/DESIGN.md`](docs/DESIGN.md); the product patterns they come from are in
-[`docs/PATTERNS.md`](docs/PATTERNS.md). How nova differs from OpenDot, and what
+[`docs/PATTERNS.md`](docs/PATTERNS.md); what the UI borrows from open-source
+projects, and what it deliberately does not, is in
+[`docs/UX-NOTES.md`](docs/UX-NOTES.md). How nova differs from OpenDot, and what
 it deliberately does not copy, is in
-[`docs/POSITIONING.md`](docs/POSITIONING.md).
+[`docs/POSITIONING.md`](docs/POSITIONING.md). The canvas (microapp) design and
+its sandbox are in [`docs/CANVASES.md`](docs/CANVASES.md).
 
 ## Screenshots
 
@@ -30,7 +33,7 @@ it deliberately does not copy, is in
 
 ![Bot creator: a live avatar preview, a glyph grid, and a colour strip](docs/screenshots/bot-create.png)
 
-![Phone layout: the drawer shows bots, conversations, and a 4-column nav grid](docs/screenshots/mobile.png)
+![Phone layout: the drawer shows bots, conversations, and a 3-column nav grid](docs/screenshots/mobile.png)
 
 ![Group chat: a group row, the member strip above the composer, and an @mention being drafted](docs/screenshots/group.png)
 
@@ -42,30 +45,63 @@ it deliberately does not copy, is in
 
 ![Workspace drawer: browse folders, open a Markdown preview, search file contents](docs/screenshots/workspace.png)
 
+![Canvas: a release board the agent built, open in the sandboxed viewer](docs/screenshots/canvas.png)
+
 ![Admin settings: member list with presence and a readable audit trail](docs/screenshots/admin.png)
 
-All six images are captured from a seeded local instance with a headless
+All ten images are captured from a seeded local instance with a headless
 browser, not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
 
 - **Durable chats** — every message, model turn, tool call, and task checkpoint is committed to SQLite before it is shown. Restart the process mid-run and it resumes from the last checkpoint.
 - **Named bots** — each account can keep several assistants with their own name,
-  avatar, description and a four-part profile (`identity`, `soul`, `agents`,
+  a designed face (28 built-in silhouettes, each with its own colour and eyes),
+  description and a four-part profile (`identity`, `soul`, `agents`,
   `tools`). A conversation binds one bot, and switching applies on the next
   message without restarting the shard. A bot may pin its own model; the implicit
   default (`nova`) cannot be deleted and falls back to the account persona.
 - **Bot groups** — collect 2–8 of your bots into a named group and bind a chat to
   it. A leading `@name` picks who answers next (longest name wins, case-insensitive,
-  CJK names work); with no mention the last speaker keeps the floor. The mention
+  CJK names work); with no mention the group's default speaker (the host) answers. The mention
   is stripped before the model sees it, and the active speaker persists across
   reloads.
+- **Delegation** — a bot with delegation enabled calls `ask_bot` to hand one
+  self-contained task to another bot. The task runs in the receiver's own
+  session and the caller gets back a summary plus evidence, not the child
+  transcript. Read-only by default; depth 2, at most three tasks per turn,
+  queued per receiver,
+  audited in `nova.handoffs`, and visible as a handoff card in the caller's
+  transcript. A delegated approval surfaces to the person instead of parking in
+  a session nobody watches. A crash does not leave a row running: the next boot
+  settles the orphaned attempt and stops the resumed chain, so a fresh task is
+  never queued behind work nobody is waiting for.
+- **Files by dropping them** — drag a file onto the composer and it is written
+  under `uploads/<date>/` in the workspace; the message carries the path, so the
+  assistant reads the real bytes with its normal file tools.
 - **Long-term memory** — `remember`, `recall`, and `forget` tools backed by a session document shared across conversations.
 - **Structured memory** — every memory has a kind (`fact`, `preference`, `person`,
-  `project`, `decision`, `procedure`, `event`), a scope (`global` or
-  `conversation`), confidence, revision, tags, and optional expiry. Ranking mixes
-  keyword matching, kind weight, recency, and confidence. Legacy `facts` are
-  migrated automatically on open.
+  `project`, `decision`, `procedure`, `event`), confidence, revision, tags, and
+  optional expiry. Ranking mixes keyword matching, kind weight, recency, and
+  confidence. Legacy `facts` are migrated automatically on open.
+- **Memory inbox** — a memory the assistant writes is a proposal, not knowledge:
+  it lands pending, stays out of recall, and appears in the inbox for the owner
+  to keep or reject. Anything the owner writes is accepted immediately. This is
+  the same boundary Skill Forge uses: the model proposes, a person enables.
+- **Activity inbox** — one list of what needs the owner: pending approvals,
+  proposed memories, failed delegations, failed routines, stalled goals,
+  unread reminders. Each row can be marked done or snoozed; a failed delegation
+  opens back to the conversation that asked. The list is a projection over state
+  that is already committed; the only stored decisions are the owner's own, so
+  the inbox cannot drift from the store it summarizes.
+- **Scoped memory** — a memory says who may recall it later: `account` (every
+  assistant in this account), `group` (only inside the group that wrote it),
+  `bot` (only that specialist), or `conversation` (only that thread). Recall is
+  filtered by the identity of the turn, so one bot's private note is invisible to
+  another bot and a group's shared facts stay in that group. The memory drawer
+  is the owner's view of the whole store; a write that names a narrower scope the
+  current chat cannot supply is widened to `account` and says so, rather than
+  becoming an item nobody can see. The old `global` scope migrates to `account`.
 - **Hybrid recall** — an optional local vector index (`data/memory-vectors.sqlite`)
   adds cosine similarity to the keyword score, so a typo or a paraphrase can
   still find the right memory. The default provider is offline and needs no key;
@@ -123,7 +159,28 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
   the HTTP API, and the content search uses one shared walker, so a traversal or
   a match the UI can reach is exactly what the agent can reach — and each account
   can only see its own shard.
+- **Canvases** — `create_canvas` turns a dashboard, calculator, checklist, chart
+  or tracker into a self-contained HTML page under `canvases/` in the workspace.
+  The Canvas drawer lists them, the transcript gets a card, and each page opens
+  in an opaque-origin iframe with a deny-all network policy. Creating never
+  overwrites; editing an existing canvas goes through the normal approval gate.
+  The file is the canvas, so deleting it in the workspace drawer removes it from
+  the list and the backup already covers it.
+- **Heartbeat** — a cheap check on its own cadence (30 min by default) that stays
+  silent inside quiet hours, stops at a daily budget, and writes at most one
+  notification when something actually needs you. It starts no model run.
+- **Daily brief** — the inbox opens with one line of what today holds: reminders
+  due, active goals, routines that ran, and how many decisions are waiting. It is
+  composed from committed state with no model call, so it costs nothing to open.
+- **Trust ladder** — an approval is answered at one of three depths: allow once,
+  allow for this session, or always allow this tool. The permanent rung writes a
+  visible, revocable rule into `policy.json` tagged with the approval that created
+  it; it is withheld for delete, send and spend categories, where the middle rung
+  is the point. Session grants are process state and do not survive a restart.
 - **Approvals for file changes** — overwriting or editing an existing workspace file parks the tool on a durable approval signal. The web UI shows a pending bar; the run resumes only after Allow or Deny, even across a restart.
+- **Approvals from a phone** — a channel message that is exactly `y` or `n`
+  answers the oldest pending approval for that conversation, so a parked channel
+  turn is not a dead end away from the browser.
 - **Approvals for commands** — the default policy answers `ask` for `run_command`, so a command parks on the same durable signal before anything executes.
 - **Web fetch** — `fetch_url` with private-network blocking; disabled networking simply returns a tool error.
 - **Web UI + CLI** — a dependency-free browser client streamed over SSE, and a terminal client that talks to the same server.
@@ -133,7 +190,7 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
 The browser client is plain HTML, CSS, and JavaScript with no build step. It uses a neutral light canvas, one functional accent, Geist (bundled under the SIL Open Font License), and secondary actions that stay hidden until hover or focus. Conversation switches and drawers use the View Transitions API when the tab is visible and slowly degrade to a CSS transition otherwise; `prefers-reduced-motion` removes movement.
 
 The sidebar reads top-down as the product does: the bot rail, then the
-conversation list, then a compact eight-cell nav grid. Each conversation row
+conversation list, then a compact nine-cell nav grid. Each conversation row
 carries the glyph and colour of the bot that will answer, or the member count of
 its group, so "who am I talking to" is answered before the chat is opened.
 
@@ -162,7 +219,7 @@ npm start
    from Settings → Members once every account exists.
 
 Want to see the moving parts without a model key? `npm run demo` boots a
-throwaway instance and prints fifteen steps: account, conversation, memory
+throwaway instance and prints seventeen steps: account, conversation, memory
 write and recall, memory export and re-import, goal, skill, the workspace
 browser, policy, the seven channel adapters, the event log, and transcript
 search. It makes no model call and deletes its temporary data on exit.
@@ -224,6 +281,7 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_WORKSPACE` | `<data>/workspace` | Base for the file tools; each shard gets its own. |
 | `NOVA_PROVIDER` | pi default | Provider id to use. |
 | `NOVA_MODEL` | pi default | Model id within that provider. Model ids may contain `/`. |
+| `NOVA_MODEL_WIRE` | inferred | `openai`, `anthropic` or `google`: the wire dialect for a custom gateway whose name does not reveal it. |
 | `NOVA_THINKING` | `medium` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `NOVA_DISPLAY_NAME` | `there` | How the agent addresses you. |
 | `NOVA_PERSONA` | unset | Extra standing instructions appended to the system prompt. |
@@ -240,6 +298,13 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_USERNAME` / `NOVA_PASSWORD` | unset | CLI only: sign in without the prompt. |
 | `NOVA_TRUST_PROXY` | `false` | Trust `X-Forwarded-For` / `X-Forwarded-Proto`; only behind a known proxy. |
 | `NOVA_SCHEDULER_INTERVAL_MS` | `30000` | How often closed shards are checked for due reminders and routines. |
+| `NOVA_HEARTBEAT_ENABLED` | `true` | Run a cheap proactive check that writes at most one notification when something needs the owner. No model call. |
+| `NOVA_HEARTBEAT_INTERVAL_MS` | `1800000` | Minimum gap between two heartbeat checks (30 min). |
+| `NOVA_QUIET_HOURS_START` / `NOVA_QUIET_HOURS_END` | `23` / `8` | Local hours when the heartbeat stays silent; equal values disable quiet hours. |
+| `NOVA_HEARTBEAT_BUDGET_USD` | `0.3` | Daily proactive spend cap; once today's ledger exceeds it the heartbeat stops firing. |
+| `NOVA_HANDOFF_TIMEOUT_MS` | `600000` | Wall-clock budget for one delegated turn; a timeout settles the handoff as failed. |
+| `NOVA_HANDOFF_MAX_TOKENS` | `24000` | Receiver spend above this is reported as a budget failure. |
+| `NOVA_MEMORY_AUTO_ACCEPT` | `0` | Confidence (0–1) at or above which an agent memory proposal is accepted without inbox review. 0 disables. |
 | `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
 | `NOVA_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
 | `NOVA_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
@@ -250,16 +315,34 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 
 ```
 src/
-  server.ts            HTTP API, SSE, static web client
-  host.ts              Harness lifecycle, managers, conversation/memory/reminder/routine operations
+  server.ts            boot, auth gate, static files; delegates API routes
+  routes/              one module per resource, in first-match dispatch order
+    index.ts           the ordered module list and the dispatcher
+    health.ts          /api/health, /api/bootstrap
+    conversations.ts   conversations, transcript pages, the live view SSE
+    memory.ts          memory CRUD, export/import, transcript search
+    work.ts            reminders, routines, approvals, notifications, usage
+    workspace.ts       private workspace browse/read/write/move/delete/search
+    canvases.ts        canvas list and the sandboxed preview page
+    skills.ts          SKILL.md registry and inert Skill Forge drafts
+    mcp.ts             MCP status, tools, OAuth sign-in
+    settings.ts        policy, persona, sandbox, goals
+    bots.ts            named bots and groups
+    events.ts          the session-document SSE stream and the event log
+  host.ts              Harness lifecycle and the operation surface
+  host/bots.ts         bots and groups (the multi-bot roadmap extends this)
+  api/types.ts         wire contract shared by every client
   models.ts            pi-ai provider setup, reusing pi config or env keys
   config.ts            .env/config loading and paths
   docs.ts              typed durable documents and entries
+  workspace/           path containment, directory listing, bounded search
+  canvases/            canvas slug, policy-wrapped document, list and read
   memory/              memory types, ranking, embeddings, vector index, search
   skills/              SKILL.md registry
   mcp/                 MCP server manager
   policy/              allow/ask/deny rule engine
   sandbox/             SandboxProvider: none / local / microsandbox / opensandbox
+  usage/               per-run cost ledger and the hook that charges it
   observability/       JSONL event log
   channels/            channel types, manager, and 7 adapters
   extensions/
@@ -271,10 +354,23 @@ src/
     reminders.ts       durable reminder task + tools
     routines.ts        durable scheduled routines + tools
     files.ts           sandboxed workspace tools
+    canvases.ts        create_canvas / list_canvases
     web.ts             ssrf-guarded fetch_url
   cli.ts               terminal client
 web/                   vanilla HTML/CSS/JS client (no build step)
 ```
+
+### Costs are recorded per run
+
+`GET /api/usage` returns two views. `session` is pi-durable's own `pi.usage`
+totals; `ledger` is nova's per-run record, which carries what those counters
+cannot: which conversation, which bot, which source (`chat`, `channel`,
+`routine`, `handoff`, `brief`) and which model produced the spend.
+
+The ledger is filled by an `afterRun` hook, not by each caller, so a new way to
+start a run is charged without touching the submit path. A non-chat caller tags
+its submission with an `app.source` entry; a typed message needs no tag and is
+charged to `chat`.
 
 - One `Harness` owns one SQLite file. The HTTP server is the only writer.
 - Conversations are pi-durable conversations. The UI streams a conversation's structural view over SSE.
@@ -302,6 +398,10 @@ web/                   vanilla HTML/CSS/JS client (no build step)
 | `POST` | `/api/conversations/:id/compact` | Compact older context. |
 | `PATCH` | `/api/conversations/:id` | Title, archive flag, model, thinking level. |
 | `GET/POST/DELETE` | `/api/memory` | List, add, delete long-term facts. |
+| `GET` | `/api/memory/about` | Account memory grouped for the "about me" view. |
+| `POST` | `/api/memory/:id/accept\|reject` | Confirm or discard a proposed memory. |
+| `GET` | `/api/inbox` | The activity inbox: what needs the owner, plus the brief. |
+| `POST` | `/api/inbox/:id/done\|snooze` | Dismiss or snooze one inbox item. |
 | `PATCH` | `/api/memory/:id` | Update a memory item. |
 | `GET` | `/api/memory/export` | Download every memory as versioned JSON. |
 | `POST` | `/api/memory/import` | Import an export; duplicate text is skipped. |
@@ -334,11 +434,19 @@ web/                   vanilla HTML/CSS/JS client (no build step)
 | `POST` | `/api/reminders/:id/cancel` | Cancel a reminder. |
 | `GET/POST` | `/api/routines` | List or create routines. |
 | `POST` | `/api/routines/:id/cancel` | Cancel a routine. |
-| `GET` | `/api/approvals` | List pending and decided file approvals. |
+| `GET` | `/api/handoffs` | Delegation audit rows: from/to bot, grant, depth, caller run and result. |
+| `GET` | `/api/approvals` | List pending and decided file approvals; a delegated approval carries `viaBotId`. |
 | `POST` | `/api/approvals/:id/decision` | Allow or deny a parked file change. |
+| `POST` | `/api/workspace/upload` | Drop one file into the workspace; `path` and `file` are multipart fields. |
+| `GET` | `/api/canvases` | List canvases under `canvases/`, newest first, with title, path, size and update time. |
+| `GET` | `/api/canvases/preview?id=` | The canvas HTML, served with a sandboxed no-network CSP; also opens in a tab. |
 | `GET/POST` | `/api/notifications` | List notifications and mark them read. |
+| `GET` | `/api/heartbeat` | What the heartbeat would decide now: config, today's spend, last check. |
+| `POST` | `/api/heartbeat` | Run one heartbeat manually; returns `{fired, reason}`. |
 | `GET` | `/api/events` | SSE stream of session documents. |
-| `GET` | `/api/usage` | Token and cost totals. |
+| `GET` | `/api/usage` | Session totals plus the per-run ledger (source, bot, model, cost); delegated spend is `handoff`. |
+| `GET/PUT` | `/api/admin/runtime` | Read or save the data directory and workspace to the external runtime file. |
+| `POST` | `/api/admin/restart` | Ask the backend to exit so the desktop supervisor restarts it. |
 | `GET` | `/api/conversations/:id/timeline` | Flight Recorder timeline (`limit`). |
 | `POST` | `/api/conversations/:id/fork` | Fork a conversation at an entry (`at`, `title`). |
 | `POST` | `/api/conversations/:id/forge-skill` | Draft a `SKILL.md` from the conversation. |
@@ -406,6 +514,11 @@ this process, streams a `remember` tool call and an answer, and asserts that the
 harness wrote the memory and recorded both turns. It is the check that covers
 the tool-call path, which the durable-state tests never reach.
 
+`npm run test:canvas` extends that same stub technique to the canvas path: the
+model asks for `create_canvas`, the real tool writes the file and commits the
+card, the list reads the title back, the preview carries the sandbox policy, and
+a second account sees none of it.
+
 `npm run test:telegram` closes the loop that no other check touches: a local
 Telegram Bot API stand-in long-polls, nova's real adapter receives the update,
 claims the sender as the channel owner, runs an agent turn against a stub model,
@@ -441,11 +554,20 @@ agents:
 - [`smixs/pi-durable-telegram`](https://github.com/smixs/pi-durable-telegram): an always-on gateway that keeps history in SQLite.
 - [`meetopenbot/openbot`](https://github.com/meetopenbot/openbot): local-first
   event streaming, routines, approvals, and one server that owns agent state.
+- [`najmuzzaman-mohammad/gawkbot`](https://github.com/najmuzzaman-mohammad/gawkbot)
+  and [`hongfaqiu/rokbot`](https://github.com/hongfaqiu/rokbot): two open-source
+  takes on Grok Bot. nova took the microapp/canvas product shape and the
+  local-first hosting, not their bot desktops, voice or sharing model.
+- [`block/goose`](https://github.com/block/goose): MCP and a local agent backend;
+  it confirms MCP as the integration seam rather than a catalog of built-ins.
 
 Longer notes on the product patterns behind Muse/nanoMuse and Grok Bot are in
 [`docs/PATTERNS.md`](docs/PATTERNS.md). The decisions that follow from them are
 in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and
-[`docs/DESIGN.md`](docs/DESIGN.md).
+[`docs/DESIGN.md`](docs/DESIGN.md). Decisions taken during the build, with the
+alternatives that were rejected at the time, are in
+[`docs/adr/`](docs/adr/001-handoff-target.md): handoff targets, the heartbeat rule,
+the memory inbox, delegation approvals (`004-handoff-approval.md`), and the external runtime paths (`005-runtime-settings.md`).
 
 nova's own contribution is the combination: a durable harness per account,
 structured memory, skills, MCP, a policy engine, pluggable command sandboxes,
@@ -455,6 +577,9 @@ seven IM adapters, a dependency-free web client, and a CLI over the same API.
 
 - Routines run while the server process runs. Sleeps are durable, so a missed run fires on the next start, but there is no wake-on-LAN or background service installer yet.
 - Web search is not included; `fetch_url` only reads a URL you or the model already has.
+- Canvases are offline by design: the preview blocks external scripts, styles,
+  images and network calls, so a canvas that needs data must have that data
+  written into the page. A public, revocable share link is not in this slice.
 - Memory ranking is keyword-first with an optional vector layer. Vectors are
   brute-force cosine over a capped in-memory map, not `sqlite-vec`; the index is
   derived state and can be deleted at any time.

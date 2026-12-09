@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ChannelManager } from "./manager.ts";
+import { ChannelManager, speakerLine } from "./manager.ts";
 import type { ChannelHostBridge, ChannelId } from "./types.ts";
 
 const host: ChannelHostBridge = {
@@ -239,4 +239,10 @@ test("a stale channel agent is skipped instead of blocking the reply", async () 
 
   assert.equal(bound, false);
   await manager.stop();
+});
+
+test("a group reply names its speaker with one prefix", () => {
+  assert.equal(speakerLine("hi", "Atlas"), "【Atlas】hi");
+  assert.equal(speakerLine("hi"), "hi");
+  assert.equal(speakerLine("hi", "  "), "hi");
 });

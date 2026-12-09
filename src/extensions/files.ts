@@ -13,7 +13,7 @@ function errorResult(text: string) {
   return { isError: true, output: [{ type: "text" as const, text }] };
 }
 
-async function listTree(root: string, base: string, depth: number): Promise<{ text: string; count: number }> {
+async function listTree(base: string, depth: number): Promise<{ text: string; count: number }> {
   const lines: string[] = [];
   let count = 0;
   const walk = async (dir: string, prefix: string, remaining: number): Promise<void> => {
@@ -73,7 +73,7 @@ export function createFilesExtension(workspaceDir: string) {
         execute: async (args) => {
           const root = await resolveSafe(workspaceDir, "", true);
           const base = await resolveSafe(workspaceDir, args.path ?? "", true);
-          const { text, count } = await listTree(root, base, args.depth ?? 2);
+          const { text, count } = await listTree(base, args.depth ?? 2);
           return {
             output: [{ type: "text", text: text + (count > 500 ? "\n... truncated at 500 entries" : "") }],
             details: { path: relative(root, base) || ".", count },

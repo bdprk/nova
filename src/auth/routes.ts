@@ -14,6 +14,7 @@ import {
   parseModelConfigInput,
 } from "./model-config.ts";
 import { probeModel } from "../models.ts";
+import { readRuntimeSettings, writeRuntimeSettings, runtimeSettingsPath } from "../runtime/settings.ts";
 
 export type AuthContext = {
   service: AuthService;
@@ -240,6 +241,46 @@ export async function handleAuthRoutes(
     return true;
   }
 
+  if (path === "/api/admin/runtime" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    sendJson(res, 200, {
+      dataDir: service.config.dataDir,
+      workspaceDir: service.config.workspaceDir,
+      settings: readRuntimeSettings(),
+      settingsPath: runtimeSettingsPath(),
+    });
+    return true;
+  }
+
+  if (path === "/api/admin/runtime" && method === "PUT") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const body = await readJson(req);
+    const saved = writeRuntimeSettings(body);
+    service.store.audit(principal.user.id, "runtime_config", null, JSON.stringify(saved));
+    sendJson(res, 200, {
+      saved,
+      settingsPath: runtimeSettingsPath(),
+      // A running process keeps the paths it booted with: the shard registry,
+      // the SQLite handle and the workspace root are all already open.
+      restartRequired: true,
+    });
+    return true;
+  }
+
+  if (path === "/api/admin/restart" && method === "POST") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    service.store.audit(principal.user.id, "process_restart", null, "requested");
+    // Answer first: the client needs the acknowledgement before the socket is
+    // closed. The desktop supervisor and an external process manager both
+    // start the backend again; a bare `npm start` will simply stop here.
+    sendJson(res, 200, { restarting: true });
+    setTimeout(() => process.exit(0), 250);
+    return true;
+  }
+
   if (path === "/api/admin/model" && method === "GET") {
     if (!principal) throw new HttpError(401, "not signed in");
     requireAdmin(principal);
@@ -284,7 +325,7 @@ export async function handleAuthRoutes(
     // An empty body tests what is stored; the panel sends its unsaved draft so
     // the operator can verify a key before committing it.
     const body = await readJson(req);
-    const hasDraft = ["provider", "model", "baseUrl", "apiKey"].some((key) => body[key] !== undefined);
+    const hasDraft = ["provider", "model", "baseUrl", "apiKey", "wire"].some((key) => body[key] !== undefined);
     const current = readModelConfig(service.store);
     const config = hasDraft
       ? parseModelConfigInput(body, current)
@@ -297,6 +338,7 @@ export async function handleAuthRoutes(
       modelId: config.model,
       baseUrl: config.baseUrl,
       apiKey: config.apiKey,
+      modelWire: config.wire,
     });
     service.store.audit(principal.user.id, "model_test", null, result.ok ? "ok" : "failed");
     sendJson(res, result.ok ? 200 : 502, {

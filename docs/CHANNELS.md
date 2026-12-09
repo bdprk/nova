@@ -131,6 +131,13 @@ backoff plus jitter. It does not mark the linked phone as online.
 There is no Facebook Messenger adapter. "Facebook" in this context means
 WhatsApp, which Meta owns.
 
+## Approvals from the chat
+
+A channel message that is exactly `y`, `yes`, `允许` or `同意` answers the oldest
+pending approval for that conversation; `n`, `no`, `拒绝` or `不同意` denies it.
+The web UI is richer (once / session / always), but a phone should not be locked
+out of the one decision a channel turn is waiting on.
+
 ## Test send
 
 Every channel card has a test-send field. Paste a chat id you have already

@@ -47,6 +47,9 @@ const server = spawn(process.execPath, ["--import", "tsx", join(root, "src/serve
     ...process.env,
     NOVA_PORT: String(port),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "off",
@@ -298,6 +301,49 @@ try {
         path: "notes/ideas.md",
         text: "# Ideas\\n\\n- A weekly digest routine.\\n- A skill for release notes.\\n",
       });
+      await call("/api/workspace/file", "PUT", {
+        path: "canvases/release-board.html",
+        text: [
+          "<!doctype html>",
+          '<html lang="en">',
+          "<head>",
+          '<meta charset="utf-8">',
+          "<title>Release board</title>",
+          "<style>",
+          "  * { box-sizing: border-box; }",
+          "  body { margin: 0; padding: 30px 34px; background: #f6f7f9; color: #111827; font-family: ui-sans-serif, system-ui, sans-serif; }",
+          "  header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }",
+          "  h1 { margin: 0; font-size: 24px; letter-spacing: -0.02em; }",
+          '  .sub { margin: 6px 0 0; color: #6b7280; font-size: 13px; }',
+          '  .stamp { color: #6b7280; font-size: 12px; }',
+          "  .grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }",
+          "  .card { padding: 18px; border: 1px solid #e5e7eb; border-radius: 16px; background: #fff; }",
+          "  .tag { display: inline-block; padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; }",
+          "  .ready { background: #e8f7ee; color: #166534; }",
+          "  .work { background: #eef2ff; color: #3730a3; }",
+          "  .hold { background: #fff7e6; color: #92400e; }",
+          "  h2 { margin: 12px 0 6px; font-size: 16px; }",
+          "  p { margin: 0; color: #6b7280; font-size: 13px; line-height: 1.55; }",
+          "  .bar { height: 7px; margin-top: 16px; overflow: hidden; border-radius: 999px; background: #eef0f3; }",
+          "  .bar span { display: block; height: 100%; border-radius: 999px; background: #111827; }",
+          '  .foot { margin-top: 18px; color: #9ca3af; font-size: 11px; }',
+          "</style>",
+          "</head>",
+          "<body>",
+          "  <header>",
+          '    <div><h1>Release board</h1><p class="sub">A canvas the agent built and the owner keeps using.</p></div>',
+          '    <span class="stamp">Updated today · owner-only</span>',
+          "  </header>",
+          '  <main class="grid">',
+          '    <section class="card"><span class="tag ready">Ready</span><h2>v0.1.0</h2><p>Tests green, notes drafted, installer built.</p><div class="bar"><span style="width:100%"></span></div></section>',
+          '    <section class="card"><span class="tag work">In progress</span><h2>Release notes</h2><p>Two of three sections written; waiting on the changelog.</p><div class="bar"><span style="width:66%"></span></div></section>',
+          '    <section class="card"><span class="tag hold">Blocked</span><h2>Publish</h2><p>Needs the owner’s approval before the tag is pushed.</p><div class="bar"><span style="width:24%"></span></div></section>',
+          "  </main>",
+          '  <p class="foot">Rendered in an opaque-origin frame. No network, no app access.</p>',
+          "</body>",
+          "</html>",
+        ].join("\\n"),
+      });
 
       return {
         active: active.id,
@@ -348,6 +394,27 @@ try {
   // actor ids back to names, so seed one teammate before capturing it.
   await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
   await sleep(400);
+
+  // The canvas is the one capture that shows a page the agent built, not a
+  // drawer of links: open the seeded release board in the sandboxed viewer.
+  await evaluate(cdp, `document.querySelector('[data-drawer="canvases"]').click()`);
+  await waitFor(
+    () => evaluate(cdp, "!!document.querySelector('#drawerBody .canvas-card')"),
+    "the canvas list",
+  );
+  await sleep(300);
+  await evaluate(cdp, `document.querySelector('#drawerBody .canvas-card').click()`);
+  await waitFor(
+    () => evaluate(cdp, "document.querySelector('#canvasViewer')?.hidden === false"),
+    "the canvas viewer",
+  );
+  await sleep(800);
+  await shot(cdp, "canvas", { width: 1120, height: 720 });
+  await evaluate(cdp, `document.querySelector('#canvasClose')?.click()`);
+  await sleep(300);
+  await evaluate(cdp, `document.querySelector('#drawerClose')?.click()`);
+  await sleep(400);
+
   // The Bot drawer is the product's identity surface: bind the open
   // conversation to Sable first so the rail and the topbar show a real
   // specialist rather than the default assistant.

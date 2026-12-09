@@ -166,26 +166,49 @@ export class HostRegistry {
     await Promise.all(ids.map((id) => this.close(id)));
   }
 
+  /**
+   * Closes the least-recently-used shard until one slot is free.
+   *
+   * A shard with a turn in flight is never chosen, even if it is the oldest:
+   * evicting it would kill work the owner is waiting for. If every shard is
+   * busy the registry goes over `maxHosts` for a while instead — a temporary
+   * memory cost is cheaper than a silent interruption, and the next attempt
+   * evicts once one of them goes idle.
+   */
   private async evictIfNeeded(): Promise<void> {
     while (this.entries.size >= this.maxHosts) {
-      let oldestId: string | undefined;
-      let oldestAt = Number.POSITIVE_INFINITY;
-      for (const [id, entry] of this.entries) {
-        if (entry.lastUsed < oldestAt) {
-          oldestAt = entry.lastUsed;
-          oldestId = id;
-        }
+      const candidates = [...this.entries.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed);
+      let closed = false;
+      for (const [id, entry] of candidates) {
+        if (await entry.host.hasLiveWork()) continue;
+        await this.close(id);
+        closed = true;
+        break;
       }
-      if (!oldestId) return;
-      await this.close(oldestId);
+      if (!closed) {
+        console.warn(`[nova] all ${this.entries.size} open shards are busy; temporarily exceeding ${this.maxHosts}`);
+        return;
+      }
     }
   }
 
+  /**
+   * Closes shards that have been idle past `idleMs`.
+   *
+   * Same rule as eviction: a busy shard stays open regardless of when it was
+   * last touched by an HTTP request, because a channel turn or a goal run does
+   * not refresh `lastUsed`.
+   */
   private async sweep(): Promise<void> {
     const cutoff = Date.now() - this.idleMs;
     const stale = [...this.entries.entries()]
       .filter(([, entry]) => entry.lastUsed < cutoff)
       .map(([id]) => id);
-    for (const id of stale) await this.close(id);
+    for (const id of stale) {
+      const entry = this.entries.get(id);
+      if (!entry) continue;
+      if (await entry.host.hasLiveWork()) continue;
+      await this.close(id);
+    }
   }
 }

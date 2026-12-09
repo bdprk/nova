@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { createModels, createProvider, type Api, type Model, type Models, type ProviderId } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
-import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { deepseekProvider } from "@earendil-works/pi-ai/providers/deepseek";
@@ -69,20 +68,6 @@ type RawSettings = {
   defaultModel?: string;
 };
 
-function apiFor(apiId: string): unknown {
-  switch (apiId) {
-    case "openai-completions":
-      return openAICompletionsApi();
-    case "anthropic-messages":
-      return anthropicMessagesApi();
-    case "openai-responses":
-      return openAIResponsesApi();
-    case "google-generative-ai":
-      return googleGenerativeAIApi();
-    default:
-      return undefined;
-  }
-}
 
 function readJson<T>(path: string): T | undefined {
   if (!existsSync(path)) return undefined;
@@ -195,7 +180,17 @@ const KNOWN_BASE_URLS: Record<string, string> = {
   xai: "https://api.x.ai/v1",
   zai: "https://api.z.ai/api/paas/v4",
   minimax: "https://api.minimax.chat/v1",
+  anthropic: "https://api.anthropic.com",
+  google: "https://generativelanguage.googleapis.com",
+  ollama: "http://127.0.0.1:11434/v1",
+  lmstudio: "http://127.0.0.1:1234/v1",
+  vllm: "http://127.0.0.1:8000/v1",
 };
+
+/** Local runtimes are keyless: the SDK still wants a bearer value, and the
+ * server ignores it. Without this a fresh offline install fails on "No API
+ * key for provider". */
+const KEYLESS_PROVIDERS = new Set(["ollama", "lmstudio", "vllm"]);
 
 /**
  * Builds a setup from an explicit provider + model + key, with no pi config and
@@ -220,7 +215,20 @@ function fromExplicitConfig(config: NovaConfig): AgentModelSetup | undefined {
   );
   if (!model) return undefined;
 
-  const apiKey = config.apiKey;
+  const apiKey = config.apiKey ?? (KEYLESS_PROVIDERS.has(providerId.toLowerCase()) ? "local" : undefined);
+  // Wire protocol follows the provider family. A custom id keeps the
+  // OpenAI-compatible default, which is what self-hosted gateways speak.
+  const normalized = providerId.toLowerCase();
+  // An explicit wire wins: a gateway can expose an Anthropic-shaped endpoint
+  // under any provider id, and guessing from the name would break it.
+  const wire = config.modelWire
+    ?? (normalized === "anthropic" ? "anthropic" : normalized === "google" || normalized === "gemini" ? "google" : "openai");
+  const api =
+    wire === "anthropic"
+      ? anthropicMessagesApi()
+      : wire === "google"
+        ? googleGenerativeAIApi()
+        : openAICompletionsApi();
   const collection = createModels();
   collection.setProvider(
     createProvider({
@@ -230,11 +238,14 @@ function fromExplicitConfig(config: NovaConfig): AgentModelSetup | undefined {
       auth: {
         apiKey: {
           name: `${providerId} API key`,
-          resolve: async () => ({ auth: apiKey ? { apiKey } : {}, source: "nova model settings" }),
+          resolve: async () => ({
+            auth: apiKey ? { apiKey } : {},
+            source: KEYLESS_PROVIDERS.has(providerId.toLowerCase()) ? "local, no key" : "nova model settings",
+          }),
         },
       },
       models: [model],
-      api: openAICompletionsApi(),
+      api,
     }),
   );
 

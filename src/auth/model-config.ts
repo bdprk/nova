@@ -11,11 +11,16 @@ import type { AuthStore } from "./store.ts";
  * The admin now configures the model once, in the browser.
  */
 
+/** The wire dialect an OpenAI-compatible-looking base URL actually speaks. */
+export type ModelWire = "openai" | "anthropic" | "google";
+
 export type ModelConfig = {
   provider: string;
   model: string;
   baseUrl?: string;
   apiKey?: string;
+  /** Optional override for gateways that do not advertise their dialect. */
+  wire?: ModelWire;
 };
 
 const KEYS = {
@@ -23,6 +28,7 @@ const KEYS = {
   model: "model.model",
   baseUrl: "model.baseUrl",
   apiKey: "model.apiKey",
+  wire: "model.wire",
 } as const;
 
 const MAX_FIELD = 512;
@@ -48,6 +54,7 @@ export function readModelConfig(store: AuthStore): ModelConfig | undefined {
     model,
     baseUrl: store.getSetting(KEYS.baseUrl),
     apiKey: store.getSetting(KEYS.apiKey),
+    ...wireOf(store.getSetting(KEYS.wire)),
   };
 }
 
@@ -59,6 +66,7 @@ export function publicModelConfig(store: AuthStore): (Omit<ModelConfig, "apiKey"
     provider: config.provider,
     model: config.model,
     baseUrl: config.baseUrl,
+    wire: config.wire,
     hasApiKey: Boolean(config.apiKey),
   };
 }
@@ -71,6 +79,8 @@ export function writeModelConfig(store: AuthStore, body: Record<string, unknown>
   if (config.baseUrl) store.setSetting(KEYS.baseUrl, config.baseUrl);
   else store.deleteSetting(KEYS.baseUrl);
   if (config.apiKey) store.setSetting(KEYS.apiKey, config.apiKey);
+  if (config.wire) store.setSetting(KEYS.wire, config.wire);
+  else store.deleteSetting(KEYS.wire);
 
   return config;
 }
@@ -104,13 +114,24 @@ export function parseModelConfigInput(body: Record<string, unknown>, current?: M
     }
   }
   const apiKey = field(body.apiKey, "apiKey", MAX_FIELD);
+  const wireRaw = field(body.wire, "wire", 24);
+  const wire = wireRaw === undefined
+    ? current?.wire
+    : wireRaw === "openai" || wireRaw === "anthropic" || wireRaw === "google"
+      ? wireRaw
+      : (() => { throw new HttpError(400, "wire must be openai, anthropic or google"); })();
 
   return {
     provider,
     model,
     baseUrl: baseUrl ?? current?.baseUrl,
     apiKey: apiKey ?? current?.apiKey,
+    ...(wire ? { wire } : {}),
   };
+}
+
+function wireOf(value: string | undefined): { wire?: ModelWire } {
+  return value === "openai" || value === "anthropic" || value === "google" ? { wire: value } : {};
 }
 
 export function clearModelConfig(store: AuthStore): void {

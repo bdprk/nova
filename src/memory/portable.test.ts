@@ -8,7 +8,7 @@ function item(overrides: Partial<MemoryItem> = {}): MemoryItem {
     id: "memory-1",
     text: "prefers concise answers",
     kind: "preference",
-    scope: "global",
+    scope: "account",
     tags: ["style"],
     source: "user",
     confidence: 0.9,
@@ -36,7 +36,7 @@ test("a round-trip keeps the content that matters", () => {
   assert.deepEqual(entries[0], {
     text: "prefers concise answers",
     kind: "preference",
-    scope: "global",
+    scope: "account",
     tags: ["style"],
     confidence: 0.9,
     source: "user",
@@ -53,7 +53,7 @@ test("a bare array is accepted for hand-written files", () => {
 test("unknown kinds and scopes fall back instead of failing the import", () => {
   const { entries } = parseMemoryExport([{ text: "x", kind: "gossip", scope: "team" }]);
   assert.equal(entries[0]?.kind, "fact");
-  assert.equal(entries[0]?.scope, "global");
+  assert.equal(entries[0]?.scope, "account");
 });
 
 test("entries without text are reported and dropped", () => {

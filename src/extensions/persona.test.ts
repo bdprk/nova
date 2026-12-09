@@ -17,7 +17,6 @@ function sectionsOf(extension: unknown): Array<{ key: string; render: Function }
 }
 
 function inputFor(bot: Record<string, unknown> | undefined, bound = true, group?: { group: Record<string, unknown>; bots: Array<Record<string, unknown>> }) {
-  const botDoc: Doc = { items: bot ? [bot] : [] };
   const bindingDoc: Doc = { items: bound && bot ? [{ conversationId: "42", botId: bot.id }] : [] };
   const groupsDoc: Doc = { items: group ? [group.group] : [] };
   const groupBindingDoc: Doc = { items: group ? [{ conversationId: "42", groupId: group.group.id }] : [] };

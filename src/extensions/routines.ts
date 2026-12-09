@@ -184,7 +184,7 @@ export const RoutineTask = defineTask<RoutineInput, RoutineCheckpoint, { id: str
   },
 });
 
-function activeSummary(items: readonly RoutineItem[], now: number): string {
+function activeSummary(items: readonly RoutineItem[]): string {
   const active = items.filter((item) => item.status === "active").sort((a, b) => (a.nextRunAt ?? 0) - (b.nextRunAt ?? 0));
   if (active.length === 0) return "No active routines.";
   return active
@@ -202,7 +202,7 @@ export const RoutineExtension = defineExtension({
         "Routines are prompts you run on a schedule into this conversation.",
         "Use schedule_routine when the user wants a recurring brief, check-in, or repeated task.",
         "Each run posts a visible message in the conversation and a notification when it finishes.",
-        activeSummary(state?.items ?? [], Date.now()),
+        activeSummary(state?.items ?? []),
       ].join("\n");
     }),
   ],

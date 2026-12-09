@@ -251,6 +251,175 @@ summary:focus-visible {
   height: 15px;
 }
 
+/* "About me": a compact grouped list. The edit control is a text input that
+   replaces the line in place, because the point is correcting a sentence, not
+   opening a form. */
+.about-group {
+  margin: 10px 0 4px;
+}
+
+.about-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--meta);
+  margin-bottom: 4px;
+}
+
+.about-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.about-row:last-child {
+  border-bottom: 0;
+}
+
+.about-text {
+  font-size: 13px;
+  color: var(--fg);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.about-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0 8px;
+  font-size: 13px;
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.about-row .btn {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+
+/* Inbox rows: a list of decisions, so each row carries its own actions instead
+   of a shared footer. Flat surface, one separator, no card-in-card. */
+/* The daily brief is one line of summary above the inbox rows: what today
+   holds, not another card. */
+.brief-line {
+  padding: 8px 10px;
+  margin: 0 0 8px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+/* The heartbeat line is a setting, not a task: it says when the next check
+   runs and lets the operator run one now. */
+.beat-line {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.beat-line .btn {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  flex: 0 0 auto;
+}
+
+.inbox-list {
+  display: grid;
+  gap: 0;
+}
+
+.inbox-row {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.inbox-row:last-child {
+  border-bottom: 0;
+}
+
+.inbox-main {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.inbox-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--fg-strong);
+}
+
+.inbox-detail {
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.inbox-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--meta);
+}
+
+.inbox-actions {
+  display: flex;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.inbox-actions .btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12px;
+}
+
+/* An unread inbox count is the one thing in the rail that stays visible when
+   the pointer is elsewhere: it is a pending decision, not a decoration. */
+.rail-add {
+  position: relative;
+}
+
+.rail-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-on);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+}
+
+.rail-add:has(.rail-badge:not([hidden])) {
+  opacity: 1;
+  color: var(--fg-strong);
+}
+
 .bot-rail:hover .rail-add,
 .rail-add:focus-visible {
   opacity: 1;
@@ -299,6 +468,39 @@ summary:focus-visible {
 
 .bot-row.group-row {
   color: var(--muted);
+}
+
+/* A group identity is its members: up to three faces overlap, the rest are
+   counted on a quiet last chip. */
+.group-stack {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.group-stack-tile {
+  display: inline-flex;
+}
+
+.group-stack-tile.overlap {
+  margin-left: -6px;
+}
+
+.group-stack-tile .bot-avatar {
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.group-stack-more {
+  margin-left: 4px;
+  color: var(--muted-dim);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.group-stack.md .bot-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
 }
 
 .group-glyph {
@@ -501,7 +703,7 @@ summary:focus-visible {
 .nav {
   position: relative;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 2px;
   padding: 10px 4px 4px;
   border-top: 1px solid var(--hairline);
@@ -511,7 +713,7 @@ summary:focus-visible {
   position: absolute;
   top: 0;
   left: 4px;
-  width: calc((100% - 8px) / 4);
+  width: calc((100% - 12px) / 3);
   height: 56px;
   border-radius: 12px;
   background: var(--sunken);
@@ -716,10 +918,150 @@ summary:focus-visible {
   line-height: 1;
 }
 
+/* A face avatar is a rounded tile holding inline SVG; the chip keeps its
+   footprint so the rail never shifts when a bot gets a designed face. */
+.bot-avatar.face svg,
+.chat-agent.face svg {
+  width: 82%;
+  height: 82%;
+  border-radius: inherit;
+}
+
+.bot-avatar.face {
+  background: var(--bot-color, var(--ink));
+  overflow: hidden;
+}
+
+.bot-glyph svg {
+  width: 62%;
+  height: 62%;
+}
+
+.bot-glyph.selected svg {
+  filter: drop-shadow(0 0 0 var(--accent));
+}
+
+.bot-preview svg {
+  width: 76%;
+  height: 76%;
+}
+
+.check-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px 0;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.check-line input {
+  flex: none;
+  margin-top: 2px;
+}
+
+/* Drop state on the composer: a full-height hint, not a border, so the box
+   still reads as a text field while a file is hovering over it. */
+.composer-box.dropping {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  background: var(--accent-soft);
+}
+
+/* A delegated task's receiver session is evidence, not a chat: the composer is
+   visible with its draft but muted, and the send action is disabled. */
+.composer-box.evidence {
+  background: var(--sunken);
+  border-color: var(--hairline);
+}
+
+.composer-box.evidence textarea {
+  color: var(--muted-dim);
+  cursor: not-allowed;
+}
+
+.composer-drop {
+  position: absolute;
+  inset: 6px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.composer-box {
+  position: relative;
+}
+
+/* A delegation card: a small sender face, a status line, and the summary the
+   receiver returned. It sits in the caller's transcript, so it is one row of
+   flat type, not a card soup. */
+.handoff-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  margin: 6px auto;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+
+.handoff-face {
+  flex: none;
+}
+
+.handoff-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.handoff-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+/* The evidence link is the one action on a done delegation. */
+.handoff-evidence {
+  flex: none;
+  margin-left: 6px;
+}
+
+.handoff-meta {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .chat-agent.group {
   background: rgba(15, 118, 110, 0.12);
   border: 1px solid rgba(15, 118, 110, 0.22);
   color: #0f766e;
+}
+
+/* A stacked group chip owns its own width; the faces are the identity, so the
+   tinted count chip is only the fallback when member data is unavailable. */
+.chat-agent.group.stacked {
+  width: auto;
+  background: transparent;
+  border: 0;
+}
+
+.chat-agent.group.stacked .group-stack-tile .bot-avatar {
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
 }
 
 .chat-item:hover,
@@ -1503,6 +1845,220 @@ summary:focus-visible {
   font-size: 12px;
 }
 
+/* A canvas card keeps the reminder row, but the button sits at the far end so
+   "open" does not read as part of the description. */
+.canvas-entry-copy {
+  min-width: 0;
+  flex: 1;
+}
+
+.canvas-entry-copy span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-entry-open {
+  margin-left: auto;
+  align-self: center;
+  flex: none;
+}
+
+/* ---------------- canvases ---------------- */
+
+.canvas-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 10px;
+}
+
+.canvas-count {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.canvas-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.canvas-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: var(--surface);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 140ms var(--ease-standard), border-color 140ms var(--ease-standard);
+}
+
+.canvas-card:hover,
+.canvas-card:focus-visible {
+  background: var(--sunken);
+  border-color: var(--hairline-strong, var(--hairline));
+}
+
+.canvas-card-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex: none;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.canvas-card-body {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.canvas-card-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-card-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-card-chevron {
+  display: flex;
+  flex: none;
+  color: var(--muted-dim);
+}
+
+.canvas-card-chevron .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.canvas-viewer {
+  position: fixed;
+  z-index: 60;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 14px;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(6px);
+}
+
+.canvas-viewer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 10px;
+  color: #fff;
+}
+
+.canvas-viewer-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.canvas-viewer-heading h2 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 15px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-viewer-mark {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.canvas-viewer-mark .icon,
+.canvas-viewer .icon-btn .icon {
+  color: #fff;
+}
+
+.canvas-viewer-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.canvas-viewer-actions .btn {
+  border-color: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+
+.canvas-viewer-actions .btn:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.canvas-viewer .icon-btn {
+  color: #fff;
+}
+
+.canvas-viewer-frame {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #fff;
+  box-shadow: 0 30px 80px rgba(15, 23, 42, 0.35);
+}
+
+.canvas-viewer-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}
+
+body.canvas-open {
+  overflow: hidden;
+}
+
+@media (max-width: 640px) {
+  .canvas-viewer {
+    padding: 0;
+  }
+
+  .canvas-viewer-bar {
+    padding: 12px 14px;
+    background: #0f172a;
+  }
+
+  .canvas-viewer-frame {
+    border-radius: 0;
+  }
+}
+
 /* ---------------- composer ---------------- */
 
 .composer {
@@ -1531,6 +2087,32 @@ summary:focus-visible {
   min-width: 0;
   flex: 1;
   font-size: 14px;
+}
+
+.approval-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.approval-target {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.approval-scope {
+  color: var(--meta);
+  font-size: 11px;
+}
+
+.approval-more {
+  color: var(--meta);
+  font-size: 11px;
+  margin-left: 4px;
 }
 
 .approval-dot {

@@ -30,6 +30,12 @@ jobs:
       - name: Upgrade path
         run: node scripts/test-adopt.mjs
 
+      - name: Tool-call loop (stub model)
+        run: node scripts/test-agent-loop.mjs
+
+      - name: Canvas tool and sandboxed preview
+        run: node scripts/test-canvas.mjs
+
       - name: Web client syntax
         run: node --check web/app.js
 
@@ -38,3 +44,58 @@ jobs:
 
       - name: Brand name
         run: node scripts/check-brand.mjs
+
+  # The durable paths below are slow because each one boots a real server over a
+  # temporary SQLite file, so they run as a second job rather than extending the
+  # fast feedback above. They are the checks that prove the product still works,
+  # and they were previously manual-only, which let a refactor break recovery
+  # without CI noticing.
+  durable:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+
+      - run: npm ci
+
+      - name: Multi-account isolation
+        run: node scripts/test-multiuser.mjs
+
+      - name: Workspace containment and CRUD
+        run: node scripts/test-workspace.mjs
+
+      - name: Memory scope isolation
+        run: node scripts/test-memory-scope.mjs
+
+      - name: Activity inbox
+        run: node scripts/test-inbox.mjs
+      - name: Handoff
+        run: node --import tsx scripts/test-handoff.mjs
+      - name: Handoff approval
+        run: node --import tsx scripts/test-handoff-approval.mjs
+      - name: Group handoff isolation
+        run: node --import tsx scripts/test-handoff-group.mjs
+      - name: Handoff cancellation
+        run: node --import tsx scripts/test-handoff-cancel.mjs
+      - name: Handoff budgets
+        run: node --import tsx scripts/test-handoff-budget.mjs
+      - name: Upload
+        run: node --import tsx scripts/test-upload.mjs
+      - name: Runtime settings
+        run: node --import tsx scripts/test-runtime.mjs
+
+      - name: Crash recovery
+        run: node scripts/test-recovery.mjs
+
+      - name: Product demo (no model key)
+        run: node scripts/demo.mjs
+
+      - name: Cold boot with no model key
+        run: node scripts/smoke-boot.mjs
+
+      - name: Handoff prerequisite spike
+        run: node --import tsx scripts/spike-subconversation.mjs

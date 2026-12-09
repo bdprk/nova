@@ -183,7 +183,6 @@ export const ReminderExtension = defineExtension({
       execute: async (_args, api, context) => {
         const state = await api.snapshot(RemindersDoc, context);
         const items = state?.items ?? [];
-        const now = api.now();
         const upcoming = items.filter((item) => item.status === "scheduled").sort((a, b) => a.dueAt - b.dueAt);
         const recent = items
           .filter((item) => item.status !== "scheduled")
