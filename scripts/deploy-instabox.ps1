@@ -23,7 +23,7 @@ if ($SshConfig) { $sshArgs += @("-F", $SshConfig) }
 
 $exclude = @(
   "./node_modules", "./data", "./.git", "./.env", "./nova.config.json",
-  "./agent-failure-log", "./desktop/build", "./desktop/resources", "./docs/screenshots"
+  "./agent-failure-log", "./.tinycode", "./desktop/build", "./desktop/resources", "./docs/screenshots"
 )
 $tarArgs = @("-czf", $archive, "-C", $root)
 foreach ($pattern in $exclude) { $tarArgs += @("--exclude", $pattern) }
