@@ -68,6 +68,9 @@ jobs:
       - name: Workspace containment and CRUD
         run: node scripts/test-workspace.mjs
 
+      - name: Backup and restore
+        run: node scripts/test-backup.mjs
+
       - name: Memory scope isolation
         run: node scripts/test-memory-scope.mjs
 

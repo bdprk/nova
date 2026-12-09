@@ -42,6 +42,7 @@
     "test:telegram": "node scripts/test-telegram-loop.mjs",
     "test:backup": "node scripts/test-backup.mjs",
     "test:live": "node scripts/test-live-model.mjs",
+    "test:live:tools": "node scripts/test-live-tools.mjs",
     "spike:handoff": "node --import tsx scripts/spike-subconversation.mjs",
     "screenshots": "node scripts/screenshots.mjs",
     "check:docs": "node scripts/check-docs.mjs",

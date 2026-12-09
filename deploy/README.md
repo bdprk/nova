@@ -85,6 +85,19 @@ SSH_HOST=203.0.113.10 SSH_KEY="$HOME/.ssh/deploy_key" bash deploy/upload.sh
 
 `/etc/nova/nova.env` and `/var/lib/nova` are preserved.
 
+On the shared-box layout the uploader moves the running release to
+`$HOME/nova.prev` before unpacking the new one. A failed install can be rolled
+back without rebuilding:
+
+```bash
+bash $HOME/nova/deploy/rollback-instabox.sh
+```
+
+The script stops the unit, moves the replaced release aside, restores
+`nova.prev`, and waits for `/api/health`. It rolls back code only; if a release
+changed the database schema, restore the matching backup first (below) and swap
+the data directory while the service is stopped.
+
 ## Backups
 
 ```bash
@@ -97,6 +110,56 @@ It writes a consistent `VACUUM INTO` SQLite copy and a workspace tarball under
 ```cron
 15 4 * * * /opt/nova/deploy/backup.sh >> /var/log/nova-backup.log 2>&1
 ```
+
+## Restore
+
+Restore the newest archive into an empty directory, or name a stamp:
+
+```bash
+BACKUP_DIR=/var/backups/nova \
+TARGET=/var/lib/nova/restore-check \
+NODE_BIN=/opt/node24/bin/node \
+bash /opt/nova/deploy/restore.sh
+```
+
+The restore writes the identity database, every shard database, each shard's
+workspace/skills/MCP/channels/vector state, and the root channel tokens and
+policy. It runs `PRAGMA integrity_check` on every restored database before it
+reports success. A non-empty target is refused unless `RESTORE_FORCE=1`; that
+guard is deliberate, because the usual mistake is restoring over live data.
+
+To replace a live data directory safely:
+
+```bash
+systemctl stop nova
+mv /var/lib/nova/data /var/lib/nova/data.before-restore
+mkdir -m 700 /var/lib/nova/data
+BACKUP_DIR=/var/backups/nova TARGET=/var/lib/nova/data \
+NODE_BIN=/opt/node24/bin/node bash /opt/nova/deploy/restore.sh
+systemctl start nova
+```
+
+Keep `data.before-restore` until the restored instance has been checked.
+
+## Run one drill
+
+A full backup → restore → upgrade → rollback cycle is cheap enough to run on a
+maintenance window. The sequence used on the shared box:
+
+1. `backup.sh` with the live data directory.
+2. `restore.sh` into a fresh `~/nova-restore-data`; verify the identity row and
+   one workspace file, then remove the directory.
+3. `scripts/deploy-instabox.sh` (or `deploy-instabox.ps1`): the uploader moves
+   the running release to `nova.prev` and installs the new one.
+4. Check `/api/health`, the release marker at `nova/.release`, and one new
+   endpoint.
+5. `deploy/rollback-instabox.sh`; check health and that the data still reads.
+6. Upgrade again, so the final state is the new release.
+7. If the drill created test accounts, restore the pre-drill backup into a
+   fresh data directory while the service is stopped.
+
+`node scripts/test-backup.mjs` exercises steps 1–2 on the machine that runs the
+POSIX scripts; it now covers the restore path, not only the archive contents.
 
 ## Security notes
 

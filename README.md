@@ -489,8 +489,11 @@ A Debian 12 VPS deployment (systemd + nginx + Let's Encrypt, with basic auth and
 SSE-safe proxying) lives under `deploy/`: `install-server.sh` installs Node 24,
 creates the service account, writes the unit, issues the certificate and
 installs the reverse proxy. `backup.sh` snapshots `auth.sqlite` and then takes a
-consistent `VACUUM INTO` copy of every account shard plus its workspace. Set
-`DOMAIN` and `EMAIL` when running the installer; nothing in the repository
+consistent `VACUUM INTO` copy of every account shard plus its workspace.
+`restore.sh` puts an archive back into an empty data directory and checks every
+database before it reports success. On the shared-box layout the uploader keeps
+the running release at `~/nova.prev`, and `rollback-instabox.sh` swaps it back.
+Set `DOMAIN` and `EMAIL` when running the installer; nothing in the repository
 hard-codes a hostname.
 
 The model path used during development is a reverse SSH tunnel from the Windows
@@ -518,6 +521,21 @@ the tool-call path, which the durable-state tests never reach.
 model asks for `create_canvas`, the real tool writes the file and commits the
 card, the list reads the title back, the preview carries the sandbox policy, and
 a second account sees none of it.
+
+The live checks are opt-in because they need a provider that actually answers:
+
+```bash
+NOVA_LIVE_BASE_URL=... NOVA_LIVE_MODEL=... NOVA_LIVE_PROVIDER=... \
+NOVA_LIVE_API_KEY=... npm run test:live        # two plain real turns
+NOVA_LIVE_BASE_URL=... NOVA_LIVE_MODEL=... NOVA_LIVE_PROVIDER=... \
+NOVA_LIVE_API_KEY=... npm run test:live:tools  # tool call + approval + restart
+```
+
+`test:live:tools` is the durable path with a real model: the model asks for
+`edit_file`, the call parks on an approval, the backend is killed and restarted
+on the same data directory, the approval is decided in the new process, and the
+resumed run must write the file, record its memory and charge the ledger.
+Without the `NOVA_LIVE_*` variables both scripts print `SKIP`.
 
 `npm run test:telegram` closes the loop that no other check touches: a local
 Telegram Bot API stand-in long-polls, nova's real adapter receives the update,

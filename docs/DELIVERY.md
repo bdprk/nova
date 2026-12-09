@@ -44,6 +44,9 @@ policy and channel bindings. The account model is specified in
 | `node scripts/test-inbox.mjs` | 21 checks on a real server with a stub model: a `remember` tool call lands a pending proposal, the inbox shows it, `done` dismisses it without deleting it, a second proposal can be snoozed into the future, a snoozed item is not shown now, the heartbeat status reports its config, and a manual heartbeat fires once, writes one unread notification, then stays silent with `checked recently` |
 | `node scripts/test-agent-loop.mjs` | 20 checks now cover the proposal boundary: the agent's memory is not knowledge yet, the proposal appears in `pending`, accepting it makes recall return the memory, and no pending copy remains |
 | `node scripts/test-canvas.mjs` | 24 checks pass against a real server and a stub model: `create_canvas` writes `canvases/quarterly-board.html`, the list reads the document title, the file is an ordinary workspace file with the offline policy, the transcript gets an `app.canvas` card with path and title, the preview is HTML with `sandbox allow-scripts` and `default-src 'none'`, the page renders, a traversal id is 400, an unknown id is 404, deleting the file empties the list, and a second account sees neither the list nor the preview nor the file |
+| `node scripts/test-live-model.mjs` | 8 checks pass against the Magpie gateway with `codearts/deepseek-v4.1-flash-1017`: two real turns answer, both sides persist in the timeline, and the transcript holds the assistant text. It skips unless the four `NOVA_LIVE_*` variables are set, so CI stays offline-safe. |
+| `node scripts/test-live-tools.mjs` | 14 checks pass against the same real model: it calls `remember` and `edit_file`; the edit parks on a durable approval; the backend is SIGKILLed and restarted on the same data directory; the approval is decided in the new process; the resumed run writes the file, records the memory, stores a final answer, keeps the file tool result, settles the approval as `allowed`, and charges the ledger to `chat` with tokens. |
+| Ops drill on the shared box (2026-12-09) | `eva`: baseline backup; seeded an account plus workspace and skill files; backup; `deploy/restore.sh` into a fresh directory (identity row, workspace and skills verified); live upgrade to the canvas release (health, `CANVAS_PRESENT`, accounts 1); `deploy/rollback-instabox.sh` (old code active, health, auth row and workspace intact); re-upgrade; baseline restore into a fresh data directory (accounts back to 0); `~/nova.prev` keeps the previous release. `test-backup` 21/21 and `test-canvas` 24/24 on the box itself. |
 | Heartbeat unit tests | 8 checks: quiet hours wrap midnight, nothing-new silence, fire when something waits, budget stops, interval floor, disabled never fires, and the line summarises the counters |
 | Memory scope unit tests | 17 checks: `account` is visible to every viewer including one with no identity, a bot memory is invisible to another bot, an ownerless bot/group/conversation memory is visible to nobody, scoping is the default, a scope filter and a viewer compose, and a write with no owner widens to `account` with `narrowed: true` |
 | `node scripts/test-recovery.mjs` | 9 checks pass: SIGKILL, restart, sessions, conversations, memory and audit all survive without duplication |
@@ -104,8 +107,11 @@ policy and channel bindings. The account model is specified in
 - A live attachment round-trip on any IM platform. The adapters follow each
   platform's documented upload and download APIs, but no real tenant or bot was
   available.
-- A real model provider. The server has no key yet, so the end-to-end turn was
-  proven with a stub streamer (`test:agent`) rather than a hosted model.
+- A hosted provider in CI or on the box. The real-model path was verified on
+  2026-12-09 through the local Magpie gateway; the `test:live*` scripts skip
+  unless the four `NOVA_LIVE_*` variables are set, and those values are not
+  committed. `eva` itself has no provider configured, so its account routes
+  answer `503 model_not_configured` until one is added.
 
 ## Data state
 
@@ -120,6 +126,11 @@ The database has been returned to a clean state:
 
 Test artifacts were removed. `data/policy.json` is the only authored runtime
 file that remains, because it is the default policy.
+
+The shared box `eva` runs the canvas release with zero accounts. `~/nova.prev`
+holds the previous release for `deploy/rollback-instabox.sh`; `~/nova-backups`
+holds the baseline and drill archives; the drill data directories were removed
+after the restore check.
 
 ## How to run
 
@@ -156,8 +167,10 @@ For a first channel:
 3. Add a real isolation provider only when a concrete task needs it. Do not
    describe `local` as a sandbox in the product UI.
 4. Run `npm run demo` and keep its output as the reproducible baseline.
-5. Put a provider key in the admin panel and repeat one real model turn, so the
-   hosted path replaces the stub in `test:agent`.
+5. Put a provider key in the admin panel (or on `eva`) and repeat one real
+   model turn there, so the deployed instance leaves the `503
+   model_not_configured` setup state. The real-model path itself is already
+   proven locally (`test:live` 8/8, `test:live:tools` 14/14).
 6. Record a demo of the three differentiators: a goal that refuses to finish
    with an unchecked criterion, a fork from the recorder, and a skill draft that
    stays inert until approved.
