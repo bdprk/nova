@@ -432,6 +432,32 @@ checks in `npm run test:ui`. The design and the deferred share link are in
 Next for this surface: a public, revocable share token; a "turn this chat into
 a canvas" action; and thumbnails only if a page can be rendered cheaply.
 
+## P4d live model and operations drill (done 2026-12-09)
+
+The two verification gaps that were not about IM channels are closed.
+
+- **Real model, plain and tool paths.** `test:live` answered two turns on the
+  Magpie gateway (8/8), and `test:live:tools` drove a real `edit_file` +
+  `remember` turn (14/14): the edit parked on an approval, the backend was
+  killed, a new process resumed the task on the same data directory, the
+  approval was decided there, and the file, memory, transcript and ledger all
+  came back.
+- **Restore is a script, not a paragraph.** `deploy/restore.sh` restores the
+  identity database, every shard database, each shard's workspace/skills/MCP/
+  channels/vector state and the root tokens and policy, runs
+  `PRAGMA integrity_check`, and refuses a non-empty target unless forced.
+  `test:backup` now covers the restore path and passes 21/21 on the box.
+- **Rollback is a release, not a rebuild.** The shared-box uploader moves the
+  running release to `nova.prev` before unpacking, and
+  `deploy/rollback-instabox.sh` swaps it back and waits for health.
+- **The drill ran on `eva`:** baseline backup → seeded account/workspace/skill
+  → backup → restore into a fresh directory → live upgrade → rollback →
+  re-upgrade → baseline restore (accounts back to 0). `test:canvas` also passed
+  24/24 on the box itself.
+
+Remaining: configure a provider on the box (its account routes still answer
+`503 model_not_configured`), and the live IM round trips.
+
 ## Risks
 
 | Risk | Mitigation |

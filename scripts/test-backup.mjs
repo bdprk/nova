@@ -11,7 +11,7 @@
  *   node scripts/test-backup.mjs        (needs bash; skips otherwise)
  */
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -66,6 +66,11 @@ try {
     'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1]);d.exec("create table t(x text)");d.exec("insert into t values (\'kept\')");d.close();',
     join(shard, "nova.sqlite"),
   ]);
+  execFileSync(node, [
+    "-e",
+    'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1]);d.exec("create table users(username text)");d.exec("insert into users values (\'tester\')");d.close();',
+    join(data, "auth.sqlite"),
+  ]);
 
   const run = spawnSync(bash, [join(root, "deploy", "backup.sh")], {
     env: { ...process.env, NOVA_DATA_DIR: data, BACKUP_DIR: backups, NODE_BIN: node },
@@ -99,6 +104,44 @@ try {
     { encoding: "utf8" },
   ).trim();
   check("the archived database still reads", dbCopy, "kept");
+
+  // The archive is only half the promise: restore it into a fresh directory and
+  // assert the identity row, the shard database, the workspace and the root
+  // tokens all come back.
+  const stamp = (archive.split("shards-")[1] || "").replace(/\.tar\.gz$/, "");
+  const restored = join(work, "restored");
+  const restoreRun = spawnSync(bash, [join(root, "deploy", "restore.sh"), stamp], {
+    env: { ...process.env, BACKUP_DIR: backups, TARGET: restored, NODE_BIN: node, RESTORE_FORCE: "1" },
+    encoding: "utf8",
+  });
+  check("the restore script exits cleanly", restoreRun.status, 0);
+  if (restoreRun.status !== 0) console.log(restoreRun.stdout, restoreRun.stderr);
+
+  check("the restored identity database is there", existsSync(join(restored, "auth.sqlite")), true);
+  const restoredUser = execFileSync(node, [
+    "-e",
+    'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare("select username from users").get().username);d.close();',
+    join(restored, "auth.sqlite"),
+  ], { encoding: "utf8" }).trim();
+  check("the identity row survives the restore", restoredUser, "tester");
+
+  const restoredRow = execFileSync(node, [
+    "-e",
+    'const {DatabaseSync}=require("node:sqlite");const d=new DatabaseSync(process.argv[1],{readOnly:true});console.log(d.prepare("select x from t").get().x);d.close();',
+    join(restored, "users", "u1", "nova.sqlite"),
+  ], { encoding: "utf8" }).trim();
+  check("the shard database survives the restore", restoredRow, "kept");
+  check("the workspace survives the restore", readFileSync(join(restored, "users", "u1", "workspace", "notes.md"), "utf8"), "hello");
+  check("the skills survive the restore", existsSync(join(restored, "users", "u1", "skills", "demo", "SKILL.md")), true);
+  check("the MCP manifest survives the restore", existsSync(join(restored, "users", "u1", "mcp", "servers.json")), true);
+  check("the root channel tokens survive the restore", readFileSync(join(restored, "channels", "channels.json"), "utf8").includes("SECRET"), true);
+  check("the root policy survives the restore", existsSync(join(restored, "policy.json")), true);
+
+  const overwrite = spawnSync(bash, [join(root, "deploy", "restore.sh"), stamp], {
+    env: { ...process.env, BACKUP_DIR: backups, TARGET: restored, NODE_BIN: node },
+    encoding: "utf8",
+  });
+  check("a restore refuses a non-empty target without force", overwrite.status === 0, false);
 } catch (error) {
   console.error("FATAL", error instanceof Error ? error.message : error);
   process.exitCode = 1;
