@@ -2,7 +2,6 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { loadConfig } from "./config.ts";
 import { parseCookies, SESSION_COOKIE } from "./auth/session.ts";
-import { CSRF_COOKIE } from "./auth/csrf.ts";
 
 const config = loadConfig();
 const server = process.env.NOVA_SERVER ?? `http://${config.host}:${config.port}`;

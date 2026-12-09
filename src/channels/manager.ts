@@ -36,6 +36,18 @@ type PersistedState = {
 
 const CHANNEL_IDS: ChannelId[] = ["feishu", "telegram", "discord", "dingtalk", "qq", "wechat", "whatsapp"];
 
+/**
+ * Names the speaker in a group reply.
+ *
+ * One platform token serves every bot in the account: a chat app such as
+ * Telegram cannot deliver one bot's messages to another. The label is what
+ * makes several members legible on a phone, and it costs one prefix.
+ */
+export function speakerLine(answer: string, speaker?: string): string {
+  const name = speaker?.trim();
+  return name ? `【${name}】${answer}` : answer;
+}
+
 const CHUNK_LIMITS: Record<ChannelId, number> = {
   telegram: 4_096,
   discord: 2_000,
@@ -667,14 +679,36 @@ export class ChannelManager {
       await adapter.setTyping?.(target, true).catch(() => undefined);
       const saved = await this.saveInbound(id, message);
       const prompt = `${message.text.trim()}${describeAttachments(saved)}`.trim();
-      const result = await this.host.ask(conversationId, prompt);
+      // Some slash-ish commands make sense on the channel itself: a bare `y` or
+      // `n` answers a pending approval without the user opening the web app.
+      const verdict = prompt.toLowerCase();
+      if (/^(y|yes|允许|同意)$/.test(verdict) || /^(n|no|拒绝|不同意)$/.test(verdict)) {
+        const pending = await this.host.pendingApprovals?.(conversationId).catch(() => undefined);
+        const approval = pending?.[0];
+        if (approval) {
+          const allowed = /^(y|yes|允许|同意)$/.test(verdict);
+          await this.host.decideApproval?.(approval.id, allowed);
+          await adapter.sendText(target, allowed ? "已批准。" : "已拒绝。");
+          await this.deliverOutbox(id, adapter, target);
+          return;
+        }
+      }
+      const result = await this.host.ask(conversationId, prompt, undefined, undefined, {
+        source: "channel",
+        ref: id,
+      });
       const answer =
         result.status === "done" && result.answer?.trim()
           ? result.answer.trim()
           : result.status === "error"
             ? "Something went wrong while processing this message."
             : "I could not produce an answer. Please try again.";
-      for (const part of chunkText(answer, CHUNK_LIMITS[id])) await adapter.sendText(target, part);
+      // One platform token serves the whole account, and a group turn may be
+      // answered by any member. Naming the speaker in the reply is what makes
+      // several bots legible in a chat app that cannot receive its own siblings.
+      const speaker = await this.host.groupSpeaker?.(conversationId).catch(() => undefined);
+      const spoken = speakerLine(answer, speaker);
+      for (const part of chunkText(spoken, CHUNK_LIMITS[id])) await adapter.sendText(target, part);
       await this.deliverOutbox(id, adapter, target);
     } catch (error) {
       this.logger("error", "Channel message processing failed", {

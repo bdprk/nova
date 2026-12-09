@@ -123,6 +123,14 @@ export function limitResultContent<T extends { output?: readonly ContentPart[] }
 
 export type GuardOptions = {
   readonly maxResultChars?: number;
+  /**
+   * The tool grant of a delegated task running in this conversation.
+   *
+   * Undefined means the turn is a normal chat and policy alone applies. When a
+   * grant is returned it is a hard boundary: a delegated receiver may use only
+   * those tools, whatever the account policy would allow it otherwise.
+   */
+  readonly handoffGrant?: (conversationId: number) => string[] | undefined;
 };
 
 export function createGuardExtension(policy: PolicyEngine, options: GuardOptions = {}) {
@@ -131,7 +139,7 @@ export function createGuardExtension(policy: PolicyEngine, options: GuardOptions
     name: "nova-guard",
     hooks: [
       hook(ToolTask, {
-        beforeTool: (call) => {
+        beforeTool: (call, api) => {
           let decision: PolicyDecision;
           try {
             decision = policy.evaluate(policyContextFor(call));
@@ -146,6 +154,14 @@ export function createGuardExtension(policy: PolicyEngine, options: GuardOptions
           }
           if (action === "ask" && !SELF_GATED.has(call.name)) {
             return { block: askMessage(call.name, decision) };
+          }
+          const grant = options.handoffGrant && api
+            ? options.handoffGrant(Number(api.conversationId))
+            : undefined;
+          if (grant && !grant.includes(call.name)) {
+            return {
+              block: `Tool "${call.name}" is outside this delegated task's grant (${grant.join(", ")}). Ask the caller for it first.`,
+            };
           }
           return undefined;
         },

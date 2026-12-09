@@ -63,3 +63,44 @@ test("invalid policy files are rejected rather than partially applied", async ()
   );
   assert.equal(policy.evaluate({ tool: "read_file" }).action, "allow");
 });
+
+test("a session allow outranks the rule list and is revocable by construction", async () => {
+  const policy = await engine();
+  assert.equal(policy.evaluate({ tool: "write_file" }).action, "ask");
+  policy.allowForSession("write_file");
+  assert.deepEqual(policy.evaluate({ tool: "write_file" }), {
+    action: "allow",
+    ruleId: "session-allow",
+    reason: "allowed for this session",
+  });
+  // It is process state, not config: the rule list did not change.
+  assert.equal(policy.getConfig().rules.some((rule) => rule.id === "session-allow"), false);
+  assert.deepEqual(policy.sessionAllowlist(), ["write_file"]);
+});
+
+test("always-allow appends a visible rule tagged with its approval", async () => {
+  const policy = await engine();
+  const rule = await policy.allowAlways("edit_file", "approval#abc");
+  assert.equal(rule.id, "allow-edit_file");
+  const saved = policy.getConfig().rules.find((row) => row.id === "allow-edit_file");
+  assert.equal(saved?.action, "allow");
+  assert.match(saved?.reason ?? "", /approval#abc/);
+  assert.equal(policy.evaluate({ tool: "edit_file" }).ruleId, "allow-edit_file");
+});
+
+test("always-allow is idempotent, so two approvals do not duplicate a rule", async () => {
+  const policy = await engine();
+  await policy.allowAlways("edit_file", "approval#a");
+  await policy.allowAlways("edit_file", "approval#b");
+  assert.equal(policy.getConfig().rules.filter((row) => row.id === "allow-edit_file").length, 1);
+});
+
+test("a session allow does not leak across a reloaded engine", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "nova-policy-"));
+  const first = new PolicyEngine(join(dir, "policy.json"));
+  await first.load();
+  first.allowForSession("write_file");
+  const second = new PolicyEngine(join(dir, "policy.json"));
+  await second.load();
+  assert.equal(second.evaluate({ tool: "write_file" }).action, "ask");
+});

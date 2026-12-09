@@ -49,6 +49,9 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     ...process.env,
     NOVA_PORT: String(port),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "off",
@@ -144,6 +147,7 @@ try {
       name: "Sable",
       identity: "You are Sable, the editor.",
       color: "#7c3aed",
+      delegate: true,
     }),
   });
   const atlas = await call(owner, "/api/bots", {
@@ -180,6 +184,8 @@ try {
   });
   check("the chat is bound to the group", bound.status, 200);
   check("the default speaker is the group default", bound.body?.bot?.name, "Sable");
+  const groupDir = await call(owner, `/api/workspace?path=groups/${groupId}`);
+  check("the group workspace folder exists", groupDir.status, 200);
 
   const noMention = await call(owner, `/api/conversations/${conversationId}/ask`, {
     method: "POST",
@@ -187,7 +193,11 @@ try {
     body: JSON.stringify({ text: "  plain question", timeoutMs: 30_000 }),
   });
   check("the default speaker answers", noMention.status, 200);
-  check("the default speaker is still Sable", promptText(seen.at(-1)).includes("Sable"), true);
+  const hostPrompt = promptText(seen.at(-1));
+check("the default speaker is still Sable", hostPrompt.includes("Sable"), true);
+check("the default speaker is the host", hostPrompt.includes("You are the host of this group"), true);
+check("the host is told to use ask_bot", hostPrompt.includes("ask_bot"), true);
+check("the host sees the group workspace", hostPrompt.includes(`workspace/groups/${groupId}/`), true);
 
   const mentioned = await call(owner, `/api/conversations/${conversationId}/ask`, {
     method: "POST",
@@ -213,9 +223,25 @@ try {
     .map((entry) => textOf(entry.model?.[0]?.content));
   check("the transcript stores the stripped text", userTexts.some((text) => text === "ship the checklist"), true);
   check("the transcript keeps the routing fact", summary.body?.conversation?.group?.name, "Desk");
+  const speakerNames = (summary.body?.entries ?? [])
+    .filter((entry) => entry.kind === "app.speaker")
+    .map((entry) => entry.data?.name);
+  check("the transcript records who held the floor", speakerNames.includes("Atlas") && speakerNames.includes("Sable"), true);
 
   const switched = await call(owner, `/api/conversations/${conversationId}/messages?limit=1`);
   check("the active speaker persisted", switched.body?.conversation?.bot?.name, "Atlas");
+
+  // Without a mention the floor returns to the host: the person should not have
+  // to name the coordinator after every delegated task.
+  const backToHost = await call(owner, `/api/conversations/${conversationId}/ask`, {
+    method: "POST",
+    csrf,
+    body: JSON.stringify({ text: "summarise what the group found", timeoutMs: 30_000 }),
+  });
+  check("an unmentioned group turn answers", backToHost.status, 200);
+  check("an unmentioned turn returns to the host", /speaking as Sable/.test(promptText(seen.at(-1))), true);
+  const hosted = await call(owner, `/api/conversations/${conversationId}/messages?limit=1`);
+  check("the topbar speaker returns to the host", hosted.body?.conversation?.bot?.name, "Sable");
 
   // Deleting a member must repair the roster rather than leave a dangling id.
   const removed = await call(owner, `/api/bots/${encodeURIComponent(atlasId)}`, {

@@ -40,6 +40,8 @@
 
   const state = {
     health: null,
+    speaker: null,
+    handoffs: [],
     models: [],
     conversations: [],
     activeId: null,
@@ -91,6 +93,8 @@
       preview: false,
     },
     knownNotifications: new Set(),
+    canvases: { items: [], busy: false, loaded: false },
+    canvasView: { open: false, id: null, title: "", opener: null },
     drawer: null,
     drawerTrigger: null,
     pendingRender: false,
@@ -111,6 +115,8 @@
     emptyWordmark: $("#emptyWordmark"),
     input: $("#input"),
     composerMembers: $("#composerMembers"),
+    composerBox: $("#composerBox"),
+    composerDrop: $("#composerDrop"),
     sendBtn: $("#sendBtn"),
     stopBtn: $("#stopBtn"),
     modelSelect: $("#modelSelect"),
@@ -123,11 +129,17 @@
     goalCount: $("#goalCount"),
     channelCount: $("#channelCount"),
     skillCount: $("#skillCount"),
+    canvasCount: $("#canvasCount"),
     notificationCount: $("#notificationCount"),
     drawer: $("#drawer"),
     drawerTitle: $("#drawerTitle"),
     drawerBody: $("#drawerBody"),
     overlay: $("#overlay"),
+    canvasViewer: $("#canvasViewer"),
+    canvasFrame: $("#canvasFrame"),
+    canvasTitle: $("#canvasViewerTitle"),
+    canvasOpenTab: $("#canvasOpenTab"),
+    canvasClose: $("#canvasClose"),
     toasts: $("#toasts"),
     activity: $("#activity"),
     approvalBar: $("#approvalBar"),
@@ -166,6 +178,8 @@
     arrow: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     repeat: '<path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/>',
     target: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/>',
+    layout: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/>',
+    chevron: '<path d="M9 6l6 6-6 6"/>',
   };
 
   const CHANNEL_ACCENTS = {
@@ -184,6 +198,22 @@
 
   // Audit rows are read by a person, not by a log parser. Unknown actions keep
   // their raw name so a new server-side action is visible before it is labelled.
+  // A scope is the answer to "who can recall this later", so the drawer names
+  // the audience rather than the storage key.
+  const SCOPE_LABELS = {
+    account: "全账号",
+    bot: "仅 Bot",
+    group: "仅群聊",
+    conversation: "仅本对话",
+    // Older items still carry the pre-multi-bot name; show it as the account
+    // scope it means instead of a raw `global`.
+    global: "全账号",
+  };
+
+  function scopeLabel(scope) {
+    return SCOPE_LABELS[scope] || scope;
+  }
+
   const AUDIT_LABELS = {
     login: "登录",
     login_failed: "登录失败",
@@ -480,6 +510,13 @@
     if (!entry || typeof entry !== "object") return null;
     if (entry.kind === "pi.system") return null;
 
+    // The marker before each group turn carries the speaker's identity. It has
+    // no visible body; the assistant renderer reads it for the face and name.
+    if (entry.kind === "app.speaker") {
+      state.speaker = entry.data && typeof entry.data === "object" ? entry.data : null;
+      return null;
+    }
+
     if (entry.kind === "pi.user") {
       const message = entry.model?.[0];
       const text = contentText(message?.content);
@@ -511,7 +548,19 @@
       wrapper.className = "message assistant";
       const avatar = document.createElement("div");
       avatar.className = "avatar";
-      avatar.textContent = "n";
+      const speaker = state.speaker
+        ? state.bots.find((bot) => bot.id === state.speaker.botId) || state.speaker
+        : null;
+      if (speaker) {
+        avatar.classList.add("face");
+        const shape = speaker.avatarShape || faceOf(speaker);
+        if (shape) avatar.innerHTML = (window.NovaFaces?.faceSvg?.(shape, speaker.color) ?? "");
+        else avatar.textContent = speaker.name ? speaker.name.slice(0, 1) : "n";
+        avatar.title = speaker.name || "";
+        wrapper.dataset.speaker = speaker.name || "";
+      } else {
+        avatar.textContent = "n";
+      }
       const body = document.createElement("div");
       body.className = "body";
 
@@ -607,6 +656,84 @@
       meta.textContent = parts.length > 0 ? parts.join(" · ") : "目标已记录";
       content.append(title, meta);
       card.append(icon, content);
+      return card;
+    }
+
+    if (entry.kind === "app.canvas") {
+      const data = entry.data || {};
+      const card = document.createElement("div");
+      card.className = "reminder-card canvas-entry";
+      const icon = document.createElement("div");
+      icon.className = "reminder-icon";
+      icon.innerHTML = iconSvg("layout");
+      const content = document.createElement("div");
+      content.className = "canvas-entry-copy";
+      const title = document.createElement("strong");
+      title.textContent = data.title || "画布";
+      const meta = document.createElement("span");
+      meta.textContent = [data.description, data.path].filter(Boolean).join(" · ") || "画布已保存到工作区";
+      content.append(title, meta);
+      card.append(icon, content);
+      if (data.id) {
+        const open = document.createElement("button");
+        open.type = "button";
+        open.className = "btn small canvas-entry-open";
+        open.textContent = "打开";
+        open.title = "在隔离的沙箱中打开这个画布";
+        open.addEventListener("click", () => openCanvas(data.id, data.title));
+        card.append(open);
+      }
+      return card;
+    }
+
+    if (entry.kind === "app.handoff") {
+      const data = entry.data || {};
+      const card = document.createElement("div");
+      card.className = "handoff-card";
+      const from = document.createElement("span");
+      from.className = "handoff-face";
+      const fromBot = state.bots.find((bot) => bot.id === data.from || bot.name === data.from);
+      from.innerHTML = fromBot ? botAvatar(fromBot, "sm") : "";
+      const to = document.createElement("span");
+      to.className = "handoff-face";
+      const toBot = state.bots.find((bot) => bot.name === data.to || bot.id === data.to);
+      to.innerHTML = toBot ? botAvatar(toBot, "sm") : "";
+      const body = document.createElement("div");
+      body.className = "handoff-body";
+      const title = document.createElement("div");
+      title.className = "handoff-title";
+      const fromName = fromBot?.name || data.from;
+      title.textContent =
+        data.status === "running"
+          ? `${fromName} 把任务交给 ${data.to}`
+          : data.status === "done"
+            ? `${data.to} 完成了任务`
+            : data.status === "cancelled"
+              ? "委派已取消"
+              : `${data.to} 未能完成任务`;
+      const meta = document.createElement("div");
+      meta.className = "handoff-meta";
+      const bits = [{ running: "委派中", done: "已完成", failed: "未完成", cancelled: "已取消" }[data.status] || data.status];
+      if (typeof data.durationMs === "number") bits.push(`历时 ${(data.durationMs / 1000).toFixed(1)}s`);
+      if (typeof data.totalTokens === "number" && data.totalTokens > 0) bits.push(`${data.totalTokens} tok`);
+      if (typeof data.costUsd === "number" && data.costUsd > 0) bits.push(`$${data.costUsd.toFixed(4)}`);
+      if (data.summary) bits.push(String(data.summary).slice(0, 160));
+      meta.textContent = bits.join(" · ");
+      body.append(title, meta);
+      card.append(from, body);
+      if (toBot) card.append(to);
+      if (data.status !== "running" && data.toConversationId) {
+        const evidence = document.createElement("button");
+        evidence.type = "button";
+        evidence.className = "btn small handoff-evidence";
+        evidence.textContent = "证据";
+        evidence.title = "查看接收方这次任务的会话";
+        evidence.addEventListener("click", () => {
+          closeDrawer();
+          void loadConversation(data.toConversationId);
+        });
+        card.append(evidence);
+      }
       return card;
     }
 
@@ -833,19 +960,40 @@
     }
     const item = pending[0];
     els.approvalBar.hidden = false;
-    els.approvalBar.innerHTML = `<div class="approval-text"><span class="approval-dot"></span><strong>${escapeHtml(
+    // Show what the agent wants, what it applies to, and that it is one action.
+    // The previous one-line form silenced the other pending approvals; a count
+    // with "+N" makes the queue visible without turning the bar into a list.
+    const extra = pending.length > 1 ? `<span class="approval-more">还有 ${pending.length - 1} 项</span>` : "";
+    const target = item.arguments && typeof item.arguments === "object"
+      ? item.arguments.path || item.arguments.command || item.arguments.url || ""
+      : "";
+    const via = item.viaBotId
+      ? `<span class="approval-via">委派任务 · ${escapeHtml(item.viaBotId)} 需要你决定</span>`
+      : "";
+    els.approvalBar.innerHTML = `<div class="approval-text"><span class="approval-dot"></span><div class="approval-copy"><strong>${escapeHtml(
       item.summary || item.tool,
-    )}</strong></div><div class="approval-actions"><button class="btn" data-approval="deny">拒绝</button><button class="btn primary" data-approval="allow">允许</button></div>`;
+    )}</strong>${target ? `<span class="approval-target">${escapeHtml(String(target))}</span>` : ""}${via}<span class="approval-scope">仅此一次${extra ? ` · ${extra}` : ""}</span></div></div><div class="approval-actions"><button class="btn" data-approval="deny">拒绝</button><button class="btn" data-approval="allow" data-approval-scope="session">本会话允许</button>${
+      // A permanent grant is not offered for delete/send/spend: the middle rung
+      // exists precisely so the user never has to choose between "once" and
+      // "forever" for something irreversible.
+      item.tool === "run_command" || item.tool === "delete_skill" || item.tool === "mcp_call"
+        ? ""
+        : `<button class="btn" data-approval="allow" data-approval-scope="always">始终允许</button>`
+    }<button class="btn primary" data-approval="allow">允许一次</button></div>`;
     $$("[data-approval]", els.approvalBar).forEach((button) => {
       button.addEventListener("click", async () => {
         const allow = button.getAttribute("data-approval") === "allow";
+        const scope = button.getAttribute("data-approval-scope") || "once";
         button.disabled = true;
         try {
           const result = await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
             method: "POST",
-            body: JSON.stringify({ allow }),
+            body: JSON.stringify({ allow, scope }),
           });
           item.status = result.status;
+          if (result.trusted) {
+            toast("已记下", scope === "always" ? `以后不再询问 ${result.trusted}` : `本会话不再询问 ${result.trusted}`, "success");
+          }
           renderApprovals();
         } catch (error) {
           toast("审批失败", error.message, "error");
@@ -864,14 +1012,22 @@
    */
   function chatAgent(conversation) {
     if (conversation?.group) {
-      return { kind: 'group', name: conversation.group.name, glyph: String(conversation.group.memberCount ?? 0), color: '' };
+      return {
+        kind: 'group',
+        name: conversation.group.name,
+        glyph: String(conversation.group.memberCount ?? 0),
+        members: conversation.group.members || [],
+        color: '',
+      };
     }
     if (conversation?.bot) {
       const bot = conversation.bot;
+      const shape = faceOf(bot);
       return {
         kind: 'bot',
         name: bot.name,
         glyph: bot.avatarEmoji || (bot.name || 'n').trim().slice(0, 1).toUpperCase(),
+        shape: shape ?? undefined,
         color: /^#[0-9a-f]{6}$/i.test(bot.color || '') ? bot.color : '#111827',
       };
     }
@@ -880,7 +1036,7 @@
 
   function renderSidebar() {
     const conversations = state.conversations
-      .filter((conversation) => !conversation.archived)
+      .filter((conversation) => !conversation.archived && !conversation.internal)
       .sort((a, b) => b.updatedAt - a.updatedAt);
     els.chatList.replaceChildren();
     for (const conversation of conversations) {
@@ -895,7 +1051,16 @@
       const avatar = document.createElement('span');
       avatar.className = agent.kind === 'group' ? 'chat-agent group' : 'chat-agent';
       avatar.title = agent.name;
-      avatar.textContent = agent.glyph;
+      if (agent.kind === 'group' && agent.members?.length) {
+        avatar.classList.add("stacked");
+        avatar.innerHTML = groupFaces({ botIds: agent.members.map((member) => member.id) });
+      } else if (agent.shape) {
+        avatar.classList.add('face');
+        avatar.dataset.face = agent.shape;
+        avatar.innerHTML = window.NovaFaces?.faceSvg?.(agent.shape, agent.color) ?? '';
+      } else {
+        avatar.textContent = agent.glyph;
+      }
       if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
@@ -932,7 +1097,7 @@
 
   function renderArchived() {
     const archived = state.conversations
-      .filter((conversation) => conversation.archived)
+      .filter((conversation) => conversation.archived && !conversation.internal)
       .sort((a, b) => b.updatedAt - a.updatedAt);
     els.archivedToggle.hidden = archived.length === 0;
     els.archivedLabel.textContent = `已归档 ${archived.length}`;
@@ -945,8 +1110,17 @@
       const agent = chatAgent(conversation);
       const avatar = document.createElement('span');
       avatar.className = agent.kind === 'group' ? 'chat-agent group' : 'chat-agent';
-      avatar.textContent = agent.glyph;
       avatar.title = agent.name;
+      if (agent.kind === 'group' && agent.members?.length) {
+        avatar.classList.add("stacked");
+        avatar.innerHTML = groupFaces({ botIds: agent.members.map((member) => member.id) });
+      } else if (agent.shape) {
+        avatar.classList.add('face');
+        avatar.dataset.face = agent.shape;
+        avatar.innerHTML = window.NovaFaces?.faceSvg?.(agent.shape, agent.color) ?? '';
+      } else {
+        avatar.textContent = agent.glyph;
+      }
       if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
@@ -986,10 +1160,40 @@
     return state.bots.find((bot) => bot.id === bound.id) || { ...defaultBotView(), ...bound };
   }
 
+  function faceOf(bot) {
+    const faces = window.NovaFaces ?? {};
+    if (bot.avatarShape && faces.isFaceId?.(bot.avatarShape)) return bot.avatarShape;
+    if (bot.avatarEmoji) return null; // legacy emoji still wins when set
+    return faces.faceIdForName?.(bot.name) ?? null;
+  }
+
   function botAvatar(bot, size = "") {
-    const glyph = bot.avatarEmoji || (bot.isDefault ? "n" : (bot.name || "n").trim().slice(0, 1).toUpperCase());
     const color = /^#[0-9a-f]{6}$/i.test(bot.color || "") ? bot.color : "#111827";
+    const shape = faceOf(bot);
+    if (shape) {
+      return `<span class="bot-avatar face ${size}" style="--bot-color:${color}" data-face="${escapeHtml(shape)}" aria-hidden="true">${(window.NovaFaces?.faceSvg?.(shape, color) ?? "")}</span>`;
+    }
+    const glyph = bot.avatarEmoji || (bot.isDefault ? "n" : (bot.name || "n").trim().slice(0, 1).toUpperCase());
     return `<span class="bot-avatar ${size}" style="--bot-color:${color}" aria-hidden="true">${escapeHtml(glyph)}</span>`;
+  }
+
+  /**
+   * A group shows up to three member faces stacked, with the count on the last
+   * tile. That is the group's identity at chat size: the members, not a number.
+   */
+  function groupFaces(group, size = "") {
+    const members = (group.botIds || [])
+      .map((id) => state.bots.find((bot) => bot.id === id))
+      .filter(Boolean);
+    if (members.length === 0) {
+      return `<span class="group-stack ${size}" aria-hidden="true"></span>`;
+    }
+    const shown = members.slice(0, 3);
+    const tiles = shown
+      .map((member, index) => `<span class="group-stack-tile${index > 0 ? " overlap" : ""}">${botAvatar(member, "sm")}</span>`)
+      .join("");
+    const extra = members.length > 3 ? `<span class="group-stack-more">+${members.length - 3}</span>` : "";
+    return `<span class="group-stack ${size}" aria-label="${escapeHtml(members.map((member) => member.name).join("、"))}">${tiles}${extra}</span>`;
   }
 
   /**
@@ -1011,7 +1215,7 @@
       const isActive = activeGroup()?.id === group.id;
       row.setAttribute("aria-pressed", String(isActive));
       if (isActive) row.classList.add("active");
-      row.innerHTML = `<span class="group-glyph" aria-hidden="true">${group.botIds.length}</span><span class="bot-name">${escapeHtml(group.name)}</span><span class="group-label">群聊</span>`;
+      row.innerHTML = `${groupFaces(group)}<span class="bot-name">${escapeHtml(group.name)}</span><span class="group-label">群聊</span>`;
       row.addEventListener("click", () => void bindGroup(group.id));
       els.botList.append(row);
     }
@@ -1039,15 +1243,21 @@
     const group = activeGroup();
     const label = group ? group.name : active.name;
     els.botSwitchLabel.textContent = label;
-    els.botSwitchAvatar.textContent = group
-      ? String(group.botIds?.length ?? group.memberCount ?? "·")
-      : active.avatarEmoji || (active.name || "n").trim().slice(0, 1).toUpperCase();
-    els.botSwitchAvatar.style.setProperty("--bot-color", group ? "#0f766e" : /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827");
+    if (group) {
+      els.botSwitchAvatar.innerHTML = groupFaces(group);
+      els.botSwitchAvatar.style.setProperty("--bot-color", "#0f766e");
+    } else {
+      const shape = faceOf(active);
+      els.botSwitchAvatar.innerHTML = shape
+        ? (window.NovaFaces?.faceSvg?.(shape, /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827") ?? "")
+        : escapeHtml(active.avatarEmoji || (active.name || "n").trim().slice(0, 1).toUpperCase());
+      els.botSwitchAvatar.style.setProperty("--bot-color", /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827");
+    }
     if (!els.botSwitchList) return;
     els.botSwitchList.innerHTML = (state.groups.length > 0 ? state.groups : [])
       .map(
         (item) => `<button type="button" class="bot-switch-row${item.id === group?.id ? " active" : ""}" role="option" aria-selected="${item.id === group?.id}" data-switch-group="${escapeHtml(item.id)}">
-          <span class="group-glyph sm" aria-hidden="true">${item.botIds.length}</span>
+          ${groupFaces(item, "sm")}
           <span class="bot-switch-meta"><strong>${escapeHtml(item.name)}</strong><span>群聊 · ${item.botIds.length} 个成员</span></span>
           ${item.id === group?.id ? '<span class="bot-check" aria-hidden="true">✓</span>' : ""}
         </button>`,
@@ -1213,22 +1423,38 @@
 
   function renderHeader() {
     const conversation = activeConversation();
-    els.chatTitle.textContent = conversation?.title || "nova";
+    const evidence = Boolean(conversation?.internal);
+    els.chatTitle.textContent = evidence ? `证据 · ${conversation.title}` : conversation?.title || "nova";
     const name = activeBot().name;
     const group = activeGroup();
-    if (group) {
-      const members = group.botIds
-        .map((id) => state.bots.find((bot) => bot.id === id)?.name)
-        .filter(Boolean);
-      if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = group.name;
-      els.input.placeholder = members.length > 0 ? `在群里发消息，@${members[0]} 指定回答` : "在群里发消息";
-      renderComposerMembers(group);
-    } else {
-      if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = name;
-      els.input.placeholder = `给 ${name} 发消息`;
+    if (evidence) {
+      // Read-only: a receiver session is opened to inspect the evidence of a
+      // handed-off task, not to become another chat the person types into.
+      els.input.disabled = true;
+      els.input.placeholder = "委派证据 · 只读（切回其他对话继续）";
+      if (els.composerBox) els.composerBox.classList.add("evidence");
       if (els.composerMembers) {
         els.composerMembers.hidden = true;
         els.composerMembers.replaceChildren();
+      }
+      if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = "证据";
+    } else {
+      els.input.disabled = false;
+      if (els.composerBox) els.composerBox.classList.remove("evidence");
+      if (group) {
+        const members = group.botIds
+          .map((id) => state.bots.find((bot) => bot.id === id)?.name)
+          .filter(Boolean);
+        if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = group.name;
+        els.input.placeholder = members.length > 0 ? `在群里发消息，@${members[0]} 指定回答` : "在群里发消息";
+        renderComposerMembers(group);
+      } else {
+        if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = name;
+        els.input.placeholder = `给 ${name} 发消息`;
+        if (els.composerMembers) {
+          els.composerMembers.hidden = true;
+          els.composerMembers.replaceChildren();
+        }
       }
     }
     if (conversation) {
@@ -1238,7 +1464,7 @@
       }
     }
     renderBotSwitch();
-    els.sendBtn.disabled = els.input.value.trim().length === 0;
+    els.sendBtn.disabled = evidence || els.input.value.trim().length === 0;
   }
 
   function renderCounts() {
@@ -1453,6 +1679,8 @@
       state.routines = data.routines || { items: [] };
       state.goals = data.goals || { items: [] };
       state.approvals = data.approvals || { items: [] };
+      state.handoffs = data.handoffs || [];
+      state.inbox = data.inbox || { items: [], count: 0 };
       state.notifications = data.notifications || { items: [] };
       state.usage = data.usage;
       for (const item of state.notifications.items || []) state.knownNotifications.add(item.id);
@@ -1464,6 +1692,7 @@
       else await createConversation();
       connectGlobal();
       renderAll();
+      renderInboxBadge();
     } catch (error) {
       if (error.status === 401) {
         setAuthMode("login");
@@ -1526,12 +1755,18 @@
         state.live = null;
         state.busy = false;
         state.docs = {};
+        // The previous chat's speaker must not paint the next chat's answers.
+        state.speaker = null;
         state.oldestId = null;
         state.hasMore = false;
         state.fullRender = true;
         localStorage.setItem("nova.active", id);
         const existing = state.conversations.find((conversation) => conversation.id === id);
         if (existing) Object.assign(existing, page.conversation);
+        // An evidence session is filtered from the rail, but the header needs
+        // its identity while it is open. Pushing it back is harmless: the rail
+        // filter hides any conversation carrying internal.
+        else if (page.conversation) state.conversations.push(page.conversation);
         mergeEntries(page.entries || []);
         state.hasMore = Boolean(page.hasMore);
         renderAll();
@@ -1617,35 +1852,69 @@
       // Doc events carry the raw session document (items only). Keep the
       // derived stats and vector status that /api/bootstrap supplied, and
       // recompute stats locally so the drawer never shows stale counts.
-      const items = value?.items || [];
+      const all = value?.items || [];
+      // The main list is confirmed knowledge; proposals belong to the review
+      // block, not to the list a user reads as "what the agent knows".
+      const items = all.filter((item) => item.pending !== true);
       state.memory = {
         facts: value?.facts || [],
         items,
         stats: summarizeMemory(items),
+        // Pending proposals live in the same document; deriving them here keeps
+        // the review block correct after any write, without a second endpoint.
+        pending: all
+          .filter((item) => item.pending === true)
+          .sort((a, b) => b.createdAt - a.createdAt)
+          .map((item) => ({ id: item.id, text: item.text, kind: item.kind, scope: item.scope, createdAt: item.createdAt })),
+        // The grouped "about me" view is derived from these items, so a doc
+        // update invalidates it; refetch only while the drawer is that view.
+        about: null,
         vectors: state.memory.vectors,
       };
       renderCounts();
+      void refreshInbox();
+      if (state.drawer === "memory") {
+        api("/api/memory/about")
+          .then((about) => {
+            state.memory.about = about;
+            if (state.drawer === "memory") renderMemoryDrawer();
+          })
+          .catch(() => undefined);
+      }
     } else if (kind === "nova.reminders") {
       state.reminders = value || { items: [] };
       renderCounts();
     } else if (kind === "nova.routines") {
       state.routines = value || { items: [] };
       renderCounts();
+      // A routine that failed is an inbox row too.
+      void refreshInbox();
     } else if (kind === "nova.goals") {
       state.goals = value || { items: [] };
       renderCounts();
+      // A stalled goal is an inbox row, so the projection needs the same refresh
+      // a memory or approval write triggers.
+      void refreshInbox();
       if (state.drawer === "goals") renderGoalsDrawer();
+    } else if (kind === "nova.inbox") {
+      // The inbox list is a projection over other documents, so a change here is
+      // the owner's own done/snooze decision: re-read the projection.
+      void refreshInbox();
     } else if (kind === "nova.approvals") {
       state.approvals = value || { items: [] };
       renderApprovals();
+      void refreshInbox();
     } else if (kind === "nova.notifications") {
       const previous = state.notifications;
       state.notifications = value || { items: [] };
       const fresh = state.notifications.items.filter((item) => !item.read && !state.knownNotifications.has(item.id));
       for (const item of fresh) {
         state.knownNotifications.add(item.id);
-        toast("提醒", item.text, "info");
-        browserNotify("nova 提醒", item.text);
+        // A heartbeat carries the brief, not a reminder; the label should match
+        // what the person is reading.
+        const heartbeat = String(item.id).startsWith("heartbeat:");
+        toast(heartbeat ? "简报" : "提醒", item.text, "info");
+        browserNotify(heartbeat ? "nova 简报" : "nova 提醒", item.text);
       }
       if (!previous || previous.items.length !== state.notifications.items.length) {
         for (const item of state.notifications.items) state.knownNotifications.add(item.id);
@@ -1716,7 +1985,82 @@
     }
   }
 
+  /**
+   * Drag a file onto the composer: it lands in the workspace, and the message
+   * carries the path so the assistant reads it instead of guessing. A drop is
+   * not a paste — the file must be somewhere the agent's tools can reach.
+   */
+  let dropDepth = 0;
+
+  function setDropActive(active) {
+    if (!els.composerBox || !els.composerDrop) return;
+    els.composerBox.classList.toggle("dropping", active);
+    els.composerDrop.hidden = !active;
+  }
+
+  function workspacePathForDrop(file) {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const safe = file.name.replace(/[\/:*?"<>|]/g, "_");
+    return `uploads/${stamp}/${safe}`;
+  }
+
+  async function uploadDroppedFiles(files) {
+    const list = [...files].filter((file) => file && file.size > 0);
+    if (list.length === 0) return;
+    const paths = [];
+    for (const file of list) {
+      const target = workspacePathForDrop(file);
+      const form = new FormData();
+      form.append("path", target);
+      form.append("file", file, file.name);
+      try {
+        const result = await api("/api/workspace/upload", { method: "POST", body: form });
+        paths.push(result.file);
+        toast("已放入工作区", `${result.name} · ${result.path}`);
+      } catch (error) {
+        toast("上传失败", error.message, "error");
+      }
+    }
+    if (paths.length === 0) return;
+    const note = paths.map((path) => `@${path}`).join(" ");
+    if (els.input.value.trim().length === 0) els.input.value = note;
+    else els.input.value = `${els.input.value.trim()} ${note}`;
+    els.input.dispatchEvent(new Event("input"));
+    els.input.focus();
+  }
+
+  function bindComposerDrop() {
+    if (!els.composerBox) return;
+    els.composerBox.addEventListener("dragenter", (event) => {
+      if (!event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      dropDepth += 1;
+      setDropActive(true);
+    });
+    els.composerBox.addEventListener("dragover", (event) => {
+      if (!event.dataTransfer?.types?.includes("Files")) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "copy";
+    });
+    els.composerBox.addEventListener("dragleave", () => {
+      dropDepth = Math.max(0, dropDepth - 1);
+      if (dropDepth === 0) setDropActive(false);
+    });
+    els.composerBox.addEventListener("drop", (event) => {
+      event.preventDefault();
+      dropDepth = 0;
+      setDropActive(false);
+      const files = event.dataTransfer?.files;
+      if (!files || files.length === 0) return;
+      void uploadDroppedFiles(files);
+    });
+  }
+
   async function sendMessage(text) {
+    if (activeConversation()?.internal) {
+      toast("这是委派证据", "只读视图；切回其他对话后可继续输入", "info");
+      return;
+    }
     if (!state.activeId || text.trim().length === 0) return;
     els.input.value = "";
     resizeInput();
@@ -1972,20 +2316,42 @@
     const byKind = {};
     let expired = 0;
     let superseded = 0;
+    let pending = 0;
     for (const item of items) {
       byKind[item.kind] = (byKind[item.kind] || 0) + 1;
       if (item.validUntil !== undefined && item.validUntil <= now) expired += 1;
       if (item.supersedes !== undefined) superseded += 1;
+      if (item.pending === true) pending += 1;
     }
-    return { total: items.length, expired, superseded, byKind };
+    return { total: items.length, expired, superseded, pending, byKind };
   }
 
   async function renderDrawer() {
     const name = state.drawer;
     if (!name) return;
-    const titles = { search: "搜索", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", notifications: "通知", recorder: "飞行记录", bots: "我的 Bot", settings: "设置" };
+    if (name === "inbox" && !state.inbox.heartbeat) {
+      // The probe is read-only: opening the drawer must not itself fire anything.
+      api("/api/heartbeat")
+        .then((status) => {
+          state.inbox.heartbeat = status;
+          if (state.drawer === "inbox") renderInboxDrawer();
+        })
+        .catch(() => undefined);
+    }
+    if (name === "memory" && !state.memory.about) {
+      // One read when the drawer opens; the grouped view is a projection and
+      // does not need to be kept fresh while the drawer is closed.
+      api("/api/memory/about")
+        .then((about) => {
+          state.memory.about = about;
+          if (state.drawer === "memory") renderMemoryDrawer();
+        })
+        .catch(() => undefined);
+    }
+    const titles = { search: "搜索", inbox: "收件箱", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", canvases: "画布", notifications: "通知", recorder: "飞行记录", bots: "我的 Bot", settings: "设置" };
     els.drawerTitle.textContent = titles[name] || "nova";
     if (name === "search") return renderSearchDrawer();
+    if (name === "inbox") return renderInboxDrawer();
     if (name === "memory") return renderMemoryDrawer();
     if (name === "reminders") return renderReminderDrawer();
     if (name === "routines") return renderRoutineDrawer();
@@ -1996,6 +2362,13 @@
     if (name === "workspace") {
       renderWorkspaceDrawer();
       if (!state.workspace.loaded) void openWorkspaceDir(state.workspace.path || "");
+      return;
+    }
+    if (name === "canvases") {
+      // Re-read on every open: the folder is small, and the workspace drawer
+      // may have moved or deleted a page while this one was closed.
+      renderCanvasDrawer();
+      void loadCanvases(true);
       return;
     }
     if (name === "notifications") return renderNotificationsDrawer();
@@ -2318,6 +2691,95 @@
     }
   }
 
+  /**
+   * Canvases are files under canvases/ in the workspace; the drawer is a view of
+   * that folder. Nothing is stored separately, so deleting the file in the
+   * workspace drawer removes it here on the next refresh.
+   */
+  function updateCanvasCount() {
+    if (!els.canvasCount) return;
+    const count = state.canvases.items.length;
+    els.canvasCount.textContent = String(count);
+    els.canvasCount.dataset.zero = count === 0 ? "true" : "false";
+  }
+
+  async function loadCanvases(force = false) {
+    if (state.canvases.busy) return;
+    if (state.canvases.loaded && !force) return;
+    state.canvases.busy = true;
+    if (state.drawer === "canvases") renderCanvasDrawer();
+    try {
+      const data = await api("/api/canvases");
+      state.canvases.items = Array.isArray(data.items) ? data.items : [];
+      state.canvases.loaded = true;
+      updateCanvasCount();
+    } catch (error) {
+      toast("读取画布失败", error.message, "error");
+    } finally {
+      state.canvases.busy = false;
+    }
+    if (state.drawer === "canvases") renderCanvasDrawer();
+  }
+
+  function renderCanvasDrawer() {
+    const view = state.canvases;
+    const items = view.items || [];
+    const cards = items
+      .map(
+        (item) => `<button class="canvas-card" data-canvas-id="${escapeHtml(item.id)}" data-canvas-title="${escapeHtml(item.title)}">
+          <span class="canvas-card-icon">${iconSvg("layout")}</span>
+          <span class="canvas-card-body">
+            <span class="canvas-card-title">${escapeHtml(item.title)}</span>
+            <span class="canvas-card-meta">${escapeHtml(item.path)} · ${formatBytes(item.bytes)} · ${fullFmt.format(new Date(item.updatedAt))}</span>
+          </span>
+          <span class="canvas-card-chevron">${iconSvg("chevron")}</span>
+        </button>`,
+      )
+      .join("");
+    els.drawerBody.innerHTML = `
+      <div class="note">画布是 Bot 为你做的小页面：仪表盘、计算器、清单、图表或交互报告。它们保存在工作区的 <code>canvases/</code> 里，离线运行，并在隔离的框架中打开。</div>
+      <div class="canvas-toolbar">
+        <span class="canvas-count">${items.length} 个画布</span>
+        <button class="btn small" id="canvasRefresh">刷新</button>
+      </div>
+      ${
+        view.busy
+          ? '<div class="empty-note">正在读取…</div>'
+          : items.length === 0
+            ? '<div class="empty-note">还没有画布。在对话里让 Bot 做一个，例如“做一个出差预算计算器”。</div>'
+            : `<div class="canvas-grid">${cards}</div>`
+      }`;
+    $("#canvasRefresh", els.drawerBody)?.addEventListener("click", () => void loadCanvases(true));
+    $$("[data-canvas-id]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () =>
+        openCanvas(button.getAttribute("data-canvas-id") || "", button.getAttribute("data-canvas-title") || ""),
+      );
+    });
+  }
+
+  function openCanvas(id, title) {
+    const clean = String(id || "").trim();
+    if (clean.length === 0) return;
+    state.canvasView = { open: true, id: clean, title: title || "画布", opener: document.activeElement };
+    const src = `/api/canvases/preview?id=${encodeURIComponent(clean)}`;
+    els.canvasTitle.textContent = state.canvasView.title;
+    els.canvasFrame.src = src;
+    els.canvasOpenTab.href = src;
+    els.canvasViewer.hidden = false;
+    document.body.classList.add("canvas-open");
+    els.canvasClose.focus({ preventScroll: true });
+  }
+
+  function closeCanvas() {
+    if (!state.canvasView.open) return;
+    const opener = state.canvasView.opener;
+    state.canvasView = { open: false, id: null, title: "", opener: null };
+    els.canvasViewer.hidden = true;
+    els.canvasFrame.removeAttribute("src");
+    document.body.classList.remove("canvas-open");
+    opener?.focus?.({ preventScroll: true });
+  }
+
   function renderSearchDrawer() {
     const search = state.search;
     const conversationTitle = (id) =>
@@ -2438,6 +2900,7 @@
 
   function renderMemoryDrawer() {
     const items = state.memory.items || [];
+    const pending = state.memory.pending || [];
     const stats = state.memory.stats || summarizeMemory(items);
     const vectors = state.memory.vectors || { enabled: false };
     const kindLabels = { fact: "事实", preference: "偏好", person: "人物", project: "项目", decision: "决定", procedure: "流程", event: "事件" };
@@ -2447,7 +2910,26 @@
         <span>共 ${stats.total} 条</span>
         ${stats.expired ? `<span>已过期 ${stats.expired}</span>` : ""}
         ${stats.superseded ? `<span>已替换 ${stats.superseded}</span>` : ""}
+        ${stats.pending ? `<span>待确认 ${stats.pending}</span>` : ""}
       </div>
+      ${
+        (pending || []).length === 0
+          ? ""
+          : `<div class="section-title">待你确认 (${pending.length})</div>
+      <div class="note">这些是助手提议记住的内容，确认后才会进入召回；拒绝即删除。</div>
+      <div id="memoryPending">${(pending || [])
+        .map(
+          (item) => `<div class="memory-card pending"><div class="memory-text">${escapeHtml(item.text)}</div><div class="memory-meta"><span class="tag kind">${escapeHtml(
+            kindLabels[item.kind] || item.kind,
+          )}</span><span>${escapeHtml(scopeLabel(item.scope))}</span></div><div class="field-row"><button class="btn primary" data-accept-memory="${escapeHtml(
+            item.id,
+          )}">保留</button><button class="btn" data-reject-memory="${escapeHtml(item.id)}">拒绝</button></div></div>`,
+        )
+        .join("")}</div>`
+      }
+      <div class="section-title">关于我</div>
+      <div class="note">这里按“人物 / 偏好 / 项目”汇总全账号记忆，改一条即生成新版本，旧版本留作审计。</div>
+      <div id="memoryAbout">${renderAboutBlocks(state.memory.about)}</div>
       <div class="field-row">
         <button class="btn" id="exportMemory">导出 JSON</button>
         <button class="btn" id="importMemory">导入 JSON</button>
@@ -2474,7 +2956,9 @@
         <div class="field">
           <label for="memoryScope">范围</label>
           <select id="memoryScope">
-            <option value="global">全局</option>
+            <option value="account">全账号（所有助手可读）</option>
+            <option value="bot">仅当前 Bot</option>
+            <option value="group">仅当前群聊</option>
             <option value="conversation">仅当前对话</option>
           </select>
         </div>
@@ -2494,7 +2978,7 @@
                   kindLabels[item.kind] || item.kind,
                 )}</span>${(item.tags || [])
                   .map((tag) => `<span class="tag">${escapeHtml(tag)}</span>`)
-                  .join("")}<span>${item.scope === "conversation" ? "当前对话 · " : ""}${escapeHtml(formatRelative(item.updatedAt))}</span>${item.validUntil !== undefined && item.validUntil <= Date.now() ? `<span class="tag warn">已过期</span>` : ""}${item.revision > 1 ? `<span>v${item.revision}</span>` : ""}</div><button class="row-x" data-delete-memory="${escapeHtml(
+                  .join("")}<span>${escapeHtml(scopeLabel(item.scope))} · ${escapeHtml(formatRelative(item.updatedAt))}</span>${item.validUntil !== undefined && item.validUntil <= Date.now() ? `<span class="tag warn">已过期</span>` : ""}${item.revision > 1 ? `<span>v${item.revision}</span>` : ""}</div><button class="row-x" data-delete-memory="${escapeHtml(
                   item.id,
                 )}" title="删除">${iconSvg("close")}</button></div>`,
               )
@@ -2560,6 +3044,284 @@
         }
       });
     });
+    // A proposal has two outcomes, and both need a fresh read: accepting clears
+    // `pending` in place, rejecting removes the item. Rather than patch the
+    // client state by hand, re-read the store so stats and the review list agree.
+    $$("[data-about-edit]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-about-edit");
+        const row = button.closest(".about-row");
+        if (!row || row.querySelector("input")) return;
+        const current = row.querySelector(".about-text")?.textContent || "";
+        const input = document.createElement("input");
+        input.value = current;
+        input.className = "about-input";
+        row.querySelector(".about-text")?.replaceWith(input);
+        input.focus();
+        input.addEventListener("keydown", async (event) => {
+          if (event.key !== "Enter") return;
+          try {
+            await api(`/api/memory/${encodeURIComponent(id)}`, {
+              method: "PATCH",
+              body: JSON.stringify({ text: input.value.trim() }),
+            });
+            const about = await api("/api/memory/about");
+            state.memory.about = about;
+            renderMemoryDrawer();
+          } catch (error) {
+            toast("修改失败", error.message, "error");
+          }
+        });
+        input.addEventListener("blur", () => {
+          if (state.drawer === "memory") renderMemoryDrawer();
+        });
+      });
+    });
+
+    $$("[data-accept-memory], [data-reject-memory]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-accept-memory") || button.getAttribute("data-reject-memory");
+        const action = button.hasAttribute("data-accept-memory") ? "accept" : "reject";
+        try {
+          await api(`/api/memory/${encodeURIComponent(id)}/${action}`, { method: "POST" });
+          const fresh = await api("/api/memory?limit=500");
+          state.memory = fresh;
+          renderMemoryDrawer();
+          renderCounts();
+          toast(action === "accept" ? "已保留" : "已拒绝", action === "accept" ? "这条记忆现在参与召回" : "已从记忆库删除", "success");
+        } catch (error) {
+          toast(action === "accept" ? "保留失败" : "拒绝失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  /**
+   * The activity inbox.
+   *
+   * A list, not a dashboard: each row is one thing that needs the owner, and the
+   * two actions are "done" and "snooze". Approval and memory rows link back to
+   * the surface that owns the decision rather than duplicating it here.
+   */
+  function renderInboxDrawer() {
+    const items = state.inbox.items || [];
+    const brief = state.inbox.brief;
+    const briefLine = brief
+      ? `<div class="brief-line">${[
+          brief.reminders.length ? `今天 ${brief.reminders.length} 个提醒` : "",
+          brief.goals.length ? `${brief.goals.length} 个目标进行中` : "",
+          brief.routines.length ? `昨天跑了 ${brief.routines.length} 个日常` : "",
+          brief.waiting.approvals ? `${brief.waiting.approvals} 个待审批` : "",
+          brief.waiting.memories ? `${brief.waiting.memories} 条记忆待确认` : "",
+        ].filter(Boolean).join(" · ") || "今天没有安排。"}</div>`
+      : "";
+    const beat = state.inbox.heartbeat;
+    const beatLine = beat
+      ? `<div class="beat-line"><span>心跳 ${beat.enabled ? `每 ${Math.round(beat.intervalMs / 60_000)} 分钟` : "已关闭"} · 安静 ${beat.quietHours.start}–${beat.quietHours.end} 点 · 今日 $${beat.spentTodayUsd.toFixed(2)} / $${beat.dailyBudgetUsd.toFixed(2)}</span><button class="btn" id="beatNow">立即检查</button></div>`
+      : "";
+    els.drawerBody.innerHTML = `
+      <div class="memory-summary">
+        <span>${items.length === 0 ? "没有待处理事项" : `${items.length} 项需要你`}</span>
+      </div>
+      ${briefLine}
+      ${beatLine}
+      <div class="note">收件箱只显示需要你决定或知道的事：待审批、待确认的记忆、失败的例行任务、卡住的目标、未读提醒。处理完或暂缓后会从这里消失。</div>
+      <div class="inbox-list">${
+        items.length === 0
+          ? '<div class="empty-note">干净了。</div>'
+          : items
+              .map(
+                (item) => `<div class="inbox-row" data-inbox-kind="${escapeHtml(item.kind)}">
+                  <div class="inbox-main">
+                    <div class="inbox-title">${escapeHtml(item.title)}</div>
+                    ${item.detail ? `<div class="inbox-detail">${escapeHtml(item.detail)}</div>` : ""}
+                    <div class="inbox-meta"><span class="tag kind">${escapeHtml(inboxKindLabel(item.kind))}</span><span>${escapeHtml(formatRelative(item.at))}</span></div>
+                  </div>
+                  <div class="inbox-actions">
+                    ${
+                      // A decision is made where it is read, and "done" on a
+                      // memory proposal would hide it without deciding it: the
+                      // proposal would still be pending in the store. So each
+                      // actionable kind carries its own two answers.
+                      item.kind === "approval"
+                        ? `<button class="btn" data-inbox-deny="${escapeHtml(item.id.slice("approval:".length))}">拒绝</button>
+                           <button class="btn primary" data-inbox-allow="${escapeHtml(item.id.slice("approval:".length))}">允许</button>`
+                        : item.kind === "memory"
+                          ? `<button class="btn" data-inbox-reject-memory="${escapeHtml(item.id.slice("memory:".length))}">拒绝</button>
+                             <button class="btn primary" data-inbox-accept-memory="${escapeHtml(item.id.slice("memory:".length))}">保留</button>`
+                          : item.kind === "handoff"
+                            ? `<button class="btn primary" data-inbox-open="${escapeHtml(item.conversationId ?? "")}">查看</button>`
+                            : `<button class="btn" data-inbox-done="${escapeHtml(item.id)}">完成</button>
+                               <button class="btn" data-inbox-snooze="${escapeHtml(item.id)}">1 小时后</button>`
+                    }
+                  </div>
+                </div>`,
+              )
+              .join("")
+      }</div>`;
+    $("#beatNow", els.drawerBody)?.addEventListener("click", async () => {
+      const button = $("#beatNow", els.drawerBody);
+      button.disabled = true;
+      try {
+        const result = await api("/api/heartbeat", { method: "POST" });
+        toast(result.fired ? "已提醒" : "没有要说的", result.reason, result.fired ? "success" : "info");
+        const [inbox, status] = await Promise.all([api("/api/inbox"), api("/api/heartbeat")]);
+        state.inbox = inbox;
+        state.inbox.heartbeat = status;
+        renderInboxDrawer();
+        renderInboxBadge();
+      } catch (error) {
+        toast("检查失败", error.message, "error");
+        button.disabled = false;
+      }
+    });
+    $$("[data-inbox-allow], [data-inbox-deny]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const allow = button.hasAttribute("data-inbox-allow");
+        const id = allow ? button.getAttribute("data-inbox-allow") : button.getAttribute("data-inbox-deny");
+        button.disabled = true;
+        try {
+          await api(`/api/approvals/${encodeURIComponent(id)}/decision`, {
+            method: "POST",
+            body: JSON.stringify({ allow }),
+          });
+          void refreshInbox();
+          toast(allow ? "已允许" : "已拒绝", "", "success");
+        } catch (error) {
+          toast("审批失败", error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    $$("[data-inbox-accept-memory], [data-inbox-reject-memory]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const accept = button.hasAttribute("data-inbox-accept-memory");
+        const id = accept ? button.getAttribute("data-inbox-accept-memory") : button.getAttribute("data-inbox-reject-memory");
+        button.disabled = true;
+        try {
+          await api(`/api/memory/${encodeURIComponent(id)}/${accept ? "accept" : "reject"}`, { method: "POST" });
+          void refreshInbox();
+          toast(accept ? "已保留" : "已拒绝", accept ? "这条记忆现在参与召回" : "已从记忆库删除", "success");
+        } catch (error) {
+          toast("处理失败", error.message, "error");
+          button.disabled = false;
+        }
+      });
+    });
+    $$("[data-inbox-open]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", () => {
+        const id = button.getAttribute("data-inbox-open");
+        if (!id) return;
+        closeDrawer();
+        void loadConversation(id);
+      });
+    });
+    $$("[data-inbox-done]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-inbox-done");
+        try {
+          const data = await api(`/api/inbox/${encodeURIComponent(id)}/done`, { method: "POST" });
+          // The response is the inbox projection, which does not carry the
+          // heartbeat probe: keep the status line the drawer is showing.
+          const heartbeat = state.inbox.heartbeat;
+          state.inbox = data.inbox;
+          state.inbox.heartbeat = heartbeat;
+          renderInboxDrawer();
+          renderInboxBadge();
+        } catch (error) {
+          toast("标记失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-inbox-snooze]", els.drawerBody).forEach((button) => {
+      button.addEventListener("click", async () => {
+        const id = button.getAttribute("data-inbox-snooze");
+        try {
+          const until = Date.now() + 60 * 60_000;
+          const data = await api(`/api/inbox/${encodeURIComponent(id)}/snooze`, {
+            method: "POST",
+            body: JSON.stringify({ until }),
+          });
+          const heartbeat = state.inbox.heartbeat;
+          state.inbox = data.inbox;
+          state.inbox.heartbeat = heartbeat;
+          renderInboxDrawer();
+          renderInboxBadge();
+        } catch (error) {
+          toast("暂缓失败", error.message, "error");
+        }
+      });
+    });
+  }
+
+  /**
+   * "About me": account memory grouped the way a person thinks about themselves.
+   *
+   * A flat kind list answers "what is stored"; this answers "what does it know
+   * about me", which is the question the drawer is opened for.
+   */
+  function renderAboutBlocks(about) {
+    if (!about) return '<div class="empty-note">正在汇总…</div>';
+    const groups = [
+      ["人物", about.person || []],
+      ["偏好", about.preference || []],
+      ["项目", about.project || []],
+      ["其他", about.other || []],
+    ].filter(([, list]) => list.length > 0);
+    if (groups.length === 0) return '<div class="empty-note">还没有关于你的长期记忆。</div>';
+    return groups
+      .map(
+        ([label, list]) => `<div class="about-group"><div class="about-label">${escapeHtml(label)}</div>${list
+          .map(
+            (item) => `<div class="about-row"><div class="about-text">${escapeHtml(item.text)}</div><button class="btn" data-about-edit="${escapeHtml(item.id)}">改</button></div>`,
+          )
+          .join("")}</div>`,
+      )
+      .join("");
+  }
+
+  function inboxKindLabel(kind) {
+    const labels = { approval: "审批", handoff: "委派", memory: "记忆", reminder: "提醒", routine: "日常", goal: "目标", error: "错误" };
+    return labels[kind] || kind;
+  }
+
+  function renderInboxBadge() {
+    const badge = $("#inboxBadge");
+    if (!badge) return;
+    const count = state.inbox?.count ?? (state.inbox?.items || []).length;
+    badge.textContent = count > 99 ? "99+" : String(count);
+    badge.hidden = count === 0;
+  }
+
+  /**
+   * Re-reads the inbox projection.
+   *
+   * The list is derived from several documents, so a single doc event is not
+   * enough to patch state locally; one GET is cheaper than subscribing to every
+   * source and reconciling by hand.
+   */
+  let inboxRefresh = null;
+  async function refreshInbox() {
+    if (inboxRefresh) return inboxRefresh;
+    inboxRefresh = (async () => {
+      try {
+        // One GET for the list and the brief; the heartbeat probe is a second
+        // read, so a refresh cannot drop the status line the drawer just showed.
+        const [inbox, heartbeat] = await Promise.all([
+          api("/api/inbox"),
+          api("/api/heartbeat").catch(() => state.inbox.heartbeat),
+        ]);
+        state.inbox = inbox;
+        state.inbox.heartbeat = heartbeat;
+        renderInboxBadge();
+        if (state.drawer === "inbox") renderInboxDrawer();
+      } catch {
+        // A failed refresh keeps the last known badge rather than clearing it.
+      } finally {
+        inboxRefresh = null;
+      }
+    })();
+    return inboxRefresh;
   }
 
   function channelStatusLabel(status) {
@@ -2609,7 +3371,7 @@
             bot.isDefault ? '<span class="tag">默认</span>' : ""
           }${active ? '<span class="tag kind">当前</span>' : ""}</div>
           <div class="bot-card-desc">${escapeHtml(bot.description || "还没有写简介")}</div>
-          <div class="bot-card-meta">${escapeHtml(botModelLabel(bot))}${bot.promptMode === "replace" ? " · 独立人设" : ""}</div>
+          <div class="bot-card-meta">${escapeHtml(botModelLabel(bot))}${bot.promptMode === "replace" ? " · 独立人设" : ""}${bot.delegate ? " · 可委派" : ""}</div>
         </div>
       </div>
       <div class="bot-card-actions">
@@ -2622,6 +3384,13 @@
         }
       </div>
     </div>`;
+  }
+
+  function faceIdForDraft(draft) {
+    const faces = window.NovaFaces ?? {};
+    if (draft.avatarShape && faces.isFaceId?.(draft.avatarShape)) return draft.avatarShape;
+    if (draft.avatarEmoji) return "";
+    return faces.faceIdForName?.(draft.name) ?? "";
   }
 
   function botEditor(bot) {
@@ -2644,15 +3413,14 @@
         <label>头像</label>
         <div class="bot-picker">
           <div class="bot-preview" id="botPreview" style="--bot-color:${color}">
-            ${botAvatar({ ...draft, avatarEmoji: draft.avatarEmoji || "✳", color })}
+            ${botAvatar({ ...draft, avatarShape: draft.avatarShape || faceIdForDraft(draft), color })}
           </div>
           <div class="bot-picker-grid">
-            <div class="bot-glyphs" role="radiogroup" aria-label="头像字符">
-              ${BOT_GLYPHS.map(
-                (glyph) =>
-                  `<button type="button" class="bot-glyph${glyph === (draft.avatarEmoji || "✳") ? " selected" : ""}" data-bot-glyph="${escapeHtml(
-                    glyph,
-                  )}" aria-label="${escapeHtml(glyph)}">${escapeHtml(glyph)}</button>`,
+            <div class="bot-glyphs" role="radiogroup" aria-label="头像形象">
+              ${(window.NovaFaces?.FACES ?? []).map(
+                (face) => `<button type="button" class="bot-glyph${face.id === (draft.avatarShape || faceIdForDraft(draft)) ? " selected" : ""}" data-bot-shape="${escapeHtml(
+                  face.id,
+                )}" aria-label="${escapeHtml(face.name)}" title="${escapeHtml(face.name)}">${(window.NovaFaces?.faceSvg?.(face.id, face.color) ?? "")}</button>`,
               ).join("")}
             </div>
             <div class="bot-swatches" role="radiogroup" aria-label="头像颜色">
@@ -2666,6 +3434,7 @@
             </div>
           </div>
         </div>
+        <input type="hidden" id="botShape" value="${escapeHtml(draft.avatarShape || "")}" />
         <input type="hidden" id="botEmoji" value="${escapeHtml(draft.avatarEmoji || "")}" />
       </div>
       <div class="field">
@@ -2704,6 +3473,13 @@
           <option value="replace"${draft.promptMode === "replace" ? " selected" : ""}>替换 nova 的内置人设</option>
         </select>
       </div>
+      <div class="field">
+        <label for="botDelegate">协作</label>
+        <label class="check-line"><input type="checkbox" id="botDelegate"${draft.delegate ? " checked" : ""} /> 允许它用 ask_bot 把任务委派给其他 Bot</label>
+        <label for="botDelegateTools">可申请的工具（委派时）</label>
+        <input id="botDelegateTools" value="${escapeHtml((draft.delegateTools || []).join(", "))}" placeholder="write_file（留空 = 只读）" />
+        <div class="notice small">默认只给接收方只读工具；只有列在这里的工具，这个 Bot 委派时才可申请。层级最多 2，同一轮最多 3 个委派。群里的默认发言者开了这一项才会成为主持人。</div>
+      </div>
       <div class="notice warn small">安全规则不随人设替换：Bot 仍然要在失败时如实说明，并在破坏性操作前询问。</div>
       <div class="field-row">
         <button class="btn primary" id="botSave">${editing ? "保存" : "创建并开始对话"}</button>
@@ -2716,15 +3492,19 @@
     const members = group.botIds
       .map((id) => state.bots.find((bot) => bot.id === id))
       .filter(Boolean);
+    // The host is the default speaker only when it may delegate; otherwise the
+    // group has a first responder, not a coordinator.
+    const defaultMember = members.find((member) => member.id === group.defaultBotId);
+    const hostLabel = defaultMember?.delegate ? `主持人 ${defaultMember.name}` : "";
     const isActive = activeGroup()?.id === group.id;
     return `<div class="bot-card group-card${isActive ? " active" : ""}" data-group="${escapeHtml(group.id)}">
       <div class="bot-card-top">
-        <span class="group-glyph md" aria-hidden="true">${members.length}</span>
+        ${groupFaces(group, "md")}
         <div class="bot-card-main">
           <div class="bot-card-title"><strong>${escapeHtml(group.name)}</strong>
             <span class="tag">群聊</span>${isActive ? '<span class="tag kind">当前</span>' : ""}</div>
           <div class="bot-card-desc">${escapeHtml(group.description || "还没有写简介")}</div>
-          <div class="bot-card-meta">${members.map((member) => escapeHtml(member.name)).join(" · ")}</div>
+          <div class="bot-card-meta">${members.map((member) => escapeHtml(member.name)).join(" · ")}${hostLabel ? ` · ${escapeHtml(hostLabel)}` : ""}</div>
         </div>
       </div>
       <div class="bot-card-actions">
@@ -2759,7 +3539,9 @@
                   .map(
                     (bot) => `<label class="group-member"><input type="checkbox" data-group-member="${escapeHtml(bot.id)}" ${
                       selected.has(bot.id) ? "checked" : ""
-                    }/> ${botAvatar(bot, "sm")} <span>${escapeHtml(bot.name)}</span></label>`,
+                    }/> ${botAvatar(bot, "sm")} <span>${escapeHtml(bot.name)}</span>${
+                      bot.delegate ? '<span class="tag kind">可委派</span>' : ""
+                    }</label>`,
                   )
                   .join("")
           }
@@ -2777,6 +3559,7 @@
         </select>
       </div>
       <div class="note">在输入框里用 <code>@名字</code> 指定谁回答，例如 <code>@${escapeHtml((state.bots[0] || { name: "小北" }).name)} 帮我改开头</code>。不写 @ 时由默认发言人回答。</div>
+      <div class="note small">默认发言人开启「可委派」后就是主持人：会把任务拆开并用 ask_bot 派给成员；没开启时只是第一个回答的人。</div>
       <div class="field-row">
         <button class="btn primary" id="groupSave">${editing ? "保存" : "创建群聊"}</button>
         <button class="btn" id="groupCancel">取消</button>
@@ -2853,11 +3636,11 @@
       });
     });
     $("#botSave", els.drawerBody)?.addEventListener("click", () => void saveBot(editing));
-    $$("[data-bot-glyph]", els.drawerBody).forEach((button) => {
+    $$("[data-bot-shape]", els.drawerBody).forEach((button) => {
       button.addEventListener("click", () => {
-        const glyph = button.getAttribute("data-bot-glyph");
-        $("#botEmoji", els.drawerBody).value = glyph === "✳" ? "" : glyph;
-        $$("[data-bot-glyph]", els.drawerBody).forEach((entry) => entry.classList.toggle("selected", entry === button));
+        const shape = button.getAttribute("data-bot-shape");
+        $("#botShape", els.drawerBody).value = shape;
+        $$("[data-bot-shape]", els.drawerBody).forEach((entry) => entry.classList.toggle("selected", entry === button));
         refreshBotPreview();
       });
     });
@@ -2930,9 +3713,11 @@
     const host = $("#botPreview", els.drawerBody);
     if (!host) return;
     const name = $("#botName", els.drawerBody).value.trim();
-    const glyph = $("#botEmoji", els.drawerBody).value || (name ? name.slice(0, 1).toUpperCase() : "n");
+    const shape = $("#botShape", els.drawerBody).value || (window.NovaFaces?.faceIdForName?.(name) ?? "");
     host.style.setProperty("--bot-color", $("#botColor", els.drawerBody).value);
-    host.textContent = glyph;
+    host.innerHTML = shape
+      ? (window.NovaFaces?.faceSvg?.(shape, $("#botColor", els.drawerBody).value) ?? "")
+      : escapeHtml(name ? name.slice(0, 1).toUpperCase() : "n");
   }
 
   async function saveBot(existing) {
@@ -2950,6 +3735,12 @@
       agents: $("#botAgents", els.drawerBody).value.trim(),
       tools: $("#botTools", els.drawerBody).value.trim(),
       promptMode: $("#botPromptMode", els.drawerBody).value,
+      delegate: Boolean($("#botDelegate", els.drawerBody)?.checked),
+      delegateTools: ($("#botDelegateTools", els.drawerBody).value || "")
+        .split(/[，,]/)
+        .map((tool) => tool.trim())
+        .filter(Boolean),
+      avatarShape: $("#botShape", els.drawerBody).value.trim(),
       avatarEmoji: $("#botEmoji", els.drawerBody).value.trim(),
       color: $("#botColor", els.drawerBody).value,
       ...(provider && modelId ? { provider, modelId } : {}),
@@ -3969,6 +4760,7 @@
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
+      ${user?.role === "admin" ? '<div id="runtimePanel"></div>' : ""}
       <div id="personaPanel"></div>
       <div id="policyPanel"></div>
       <div class="section-title">当前对话</div>
@@ -4129,6 +4921,7 @@
       void loadAuditPanel();
     }
     if (user?.role === "admin") void loadModelPanel();
+    if (user?.role === "admin") void loadRuntimePanel();
     void loadPersonaPanel();
     void loadPolicyPanel();
   }
@@ -4283,6 +5076,62 @@
     });
   }
 
+  /**
+   * Operator runtime paths. The setting lives outside the data directory, so
+   * pointing nova at another folder does not leave the choice behind; it takes
+   * effect on the next boot because the shard registry is already open.
+   */
+  async function loadRuntimePanel() {
+    const panel = $("#runtimePanel", els.drawerBody);
+    if (!panel) return;
+    panel.innerHTML = '<div class="empty-note">正在读取运行环境…</div>';
+    let data;
+    try {
+      data = await api("/api/admin/runtime");
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    panel.innerHTML = `
+      <div class="section-title">运行环境</div>
+      <div class="kv"><span>数据目录</span><span title="${escapeHtml(data.dataDir || "")}">${escapeHtml(data.dataDir || "")}</span></div>
+      <div class="kv"><span>工作区</span><span title="${escapeHtml(data.workspaceDir || "")}">${escapeHtml(data.workspaceDir || "")}</span></div>
+      <div class="field"><label for="runtimeDataDir">新的数据目录（绝对路径）</label>
+        <input id="runtimeDataDir" placeholder="${escapeHtml(data.dataDir || "")}" value="${escapeHtml(data.settings?.dataDir || "")}" /></div>
+      <div class="field"><label for="runtimeWorkspaceDir">新的工作区（绝对路径）</label>
+        <input id="runtimeWorkspaceDir" placeholder="${escapeHtml(data.workspaceDir || "")}" value="${escapeHtml(data.settings?.workspaceDir || "")}" /></div>
+      <div class="notice warn small">改数据目录等于换一个账号库：旧目录里的账号不会跟过去。确认新目录是空的，或已经放好了要沿用的 <code>auth.sqlite</code> 与 <code>users/</code>。保存后需要重启后端。</div>
+      <div class="field-row">
+        <button class="btn" id="runtimeSave">保存路径</button>
+        <button class="btn danger" id="runtimeRestart">重启后端</button>
+      </div>
+      <div class="notice small" title="${escapeHtml(data.settingsPath || "")}">设置文件：${escapeHtml(data.settingsPath || "")}</div>`;
+    $("#runtimeSave", panel)?.addEventListener("click", async () => {
+      const body = {
+        dataDir: $("#runtimeDataDir", panel).value.trim() || undefined,
+        workspaceDir: $("#runtimeWorkspaceDir", panel).value.trim() || undefined,
+      };
+      try {
+        await api("/api/admin/runtime", { method: "PUT", body: JSON.stringify(body) });
+        toast("已保存路径", "重启后端后生效");
+        await loadRuntimePanel();
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      }
+    });
+    $("#runtimeRestart", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api("/api/admin/restart", { method: "POST", body: JSON.stringify({}) });
+        toast("后端正在重启", "桌面端会自动重新拉起");
+      } catch (error) {
+        toast("重启失败", error.message, "error");
+        button.disabled = false;
+      }
+    });
+  }
+
   async function loadModelPanel() {
     const panel = $("#modelPanel", els.drawerBody);
     if (!panel) return;
@@ -4297,12 +5146,17 @@
     // Presets fill provider, base URL and a starting model so the common cases
     // need one key and nothing else. Anything else stays reachable by typing.
     const presets = [
-      { id: "openai", label: "OpenAI", model: "gpt-5.1", baseUrl: "https://api.openai.com/v1" },
-      { id: "anthropic", label: "Anthropic", model: "claude-sonnet-4-5", baseUrl: "" },
+      { id: "openai", label: "OpenAI", model: "gpt-5.1", baseUrl: "https://api.openai.com/v1", wire: "openai" },
+      { id: "anthropic", label: "Anthropic", model: "claude-sonnet-4-5", baseUrl: "", wire: "anthropic" },
       { id: "deepseek", label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com" },
       { id: "openrouter", label: "OpenRouter", model: "deepseek/deepseek-chat", baseUrl: "https://openrouter.ai/api/v1" },
-      { id: "google", label: "Google", model: "gemini-2.5-pro", baseUrl: "" },
+      { id: "google", label: "Google", model: "gemini-2.5-pro", baseUrl: "", wire: "google" },
       { id: "moonshot", label: "Moonshot", model: "moonshot-v1-8k", baseUrl: "https://api.moonshot.cn/v1" },
+      // Local runtimes speak the OpenAI-compatible wire from a loopback port
+      // and need no key, so a fresh install works offline.
+      { id: "ollama", label: "Ollama（本地）", model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434/v1" },
+      { id: "lmstudio", label: "LM Studio（本地）", model: "qwen2.5-7b-instruct", baseUrl: "http://127.0.0.1:1234/v1" },
+      { id: "vllm", label: "vLLM（本地）", model: "qwen2.5-7b-instruct", baseUrl: "http://127.0.0.1:8000/v1" },
     ];
     const model = data.model;
     panel.innerHTML = `
@@ -4328,6 +5182,13 @@
         <input id="modelId" placeholder="deepseek/deepseek-chat" value="${escapeHtml(model?.model || "")}" /></div>
       <div class="field"><label for="modelBaseUrl">Base URL（可选）</label>
         <input id="modelBaseUrl" placeholder="https://openrouter.ai/api/v1" value="${escapeHtml(model?.baseUrl || "")}" /></div>
+      <div class="field"><label for="modelWire">协议</label>
+        <select id="modelWire">
+          <option value=""${!model?.wire ? " selected" : ""}>自动（按 Provider 判断）</option>
+          <option value="openai"${model?.wire === "openai" ? " selected" : ""}>OpenAI-compatible</option>
+          <option value="anthropic"${model?.wire === "anthropic" ? " selected" : ""}>Anthropic Messages</option>
+          <option value="google"${model?.wire === "google" ? " selected" : ""}>Google Generative AI</option>
+        </select></div>
       <div class="field"><label for="modelApiKey">API Key${
         model?.hasApiKey ? "（已保存，留空则不修改）" : ""
       }</label>
@@ -4342,6 +5203,7 @@
       if (!preset) return;
       $("#modelProvider", panel).value = preset.id;
       $("#modelBaseUrl", panel).value = preset.baseUrl;
+      $("#modelWire", panel).value = preset.wire || "";
       // Do not overwrite a model the operator already typed.
       const modelInput = $("#modelId", panel);
       if (!modelInput.value.trim() || presets.some((entry) => entry.model === modelInput.value.trim())) {
@@ -4360,6 +5222,7 @@
             model: $("#modelId", panel).value.trim(),
             baseUrl: $("#modelBaseUrl", panel).value.trim() || undefined,
             apiKey: $("#modelApiKey", panel).value || undefined,
+            wire: $("#modelWire", panel).value || undefined,
           }),
         });
         toast("模型已保存", "新对话会使用这个模型");
@@ -4386,6 +5249,7 @@
             model: $("#modelId", panel).value.trim(),
             baseUrl: $("#modelBaseUrl", panel).value.trim() || undefined,
             apiKey: $("#modelApiKey", panel).value || undefined,
+            wire: $("#modelWire", panel).value || undefined,
           }),
         });
         toast(
@@ -4582,11 +5446,16 @@
   $("#statusBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
   els.chatSearch?.addEventListener("click", (event) => openDrawer("search", event.currentTarget));
+  $("#inboxBtn")?.addEventListener("click", (event) => openDrawer("inbox", event.currentTarget));
   $$("[data-drawer]").forEach((button) => {
     button.addEventListener("click", () => openDrawer(button.dataset.drawer, button));
   });
   $("#drawerClose").addEventListener("click", closeDrawer);
   els.overlay.addEventListener("click", closeDrawer);
+  els.canvasClose?.addEventListener("click", closeCanvas);
+  els.canvasViewer?.addEventListener("click", (event) => {
+    if (event.target === els.canvasViewer) closeCanvas();
+  });
   $("#onboardChannel")?.addEventListener("click", () => {
     localStorage.setItem(ONBOARD_KEY, "done");
     updateOnboarding();
@@ -4595,6 +5464,7 @@
   $("#compactBtn").addEventListener("click", () => void compactConversation());
   els.stopBtn.addEventListener("click", () => void stopRun());
   els.sendBtn.addEventListener("click", () => void sendMessage(els.input.value));
+  bindComposerDrop();
   els.input.addEventListener("input", resizeInput);
   els.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
@@ -4631,13 +5501,15 @@
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      if (!els.drawer.hidden) closeDrawer();
+      if (!els.canvasViewer.hidden) closeCanvas();
+      else if (!els.drawer.hidden) closeDrawer();
       else if (state.botMenuOpen) closeBotMenu();
       else closeSidebar();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
       event.preventDefault();
+      if (!els.canvasViewer.hidden) closeCanvas();
       const trigger = $('[data-drawer="search"]');
       if (els.drawer.hidden) openDrawer("search", trigger);
       else closeDrawer();

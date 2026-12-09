@@ -33,7 +33,7 @@ Non-goals for v1.0:
 | Sandbox | `none` by default; `microsandbox` microVM (Windows/desktop), `opensandbox` remote container (VPS), or `local` host runner; deny-by-default network, durable approval before `run_command`, no host fallback |
 | Channels | Feishu, Telegram, Discord, DingTalk, QQ, WeChat (iLink), WhatsApp; text in/out, file in/out on every channel except WeChat, per-channel config, owner lock, dedupe, chunking, QR onboarding for WeChat and WhatsApp |
 | Observability | JSONL event log under `data/logs`, recent-event API, host lifecycle and memory/channel events |
-| UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, workspace browser, MCP status in settings |
+| UI | Memory with kinds and scopes, channels drawer with QR and test send, skills and draft review, goals drawer, flight recorder drawer, workspace browser, canvas drawer with a sandboxed preview, MCP status in settings |
 | Accounts | Registration, login, sessions, CSRF, per-IP and per-account throttling, admin role, disable and kick, shard-per-account storage, per-account persona and name |
 
 ## Milestones
@@ -215,6 +215,222 @@ Invariants:
 - Secrets live in channel config or environment, never in the event log.
 - Sandbox `local` is never described as isolation.
 - Channels fail closed: an unconfigured or unverified channel does not answer.
+
+### P1.6 memory auto-accept (done 2026-12-09)
+
+A confidence threshold, not a toll booth:
+
+- `NOVA_MEMORY_AUTO_ACCEPT` (0–1, default 0) — a proposal at or above it is
+  accepted in the same commit and never enters the inbox; 0 keeps every proposal
+  waiting for review.
+- The rule is pure (`shouldAutoAccept`), so the extension and a test agree.
+
+### P1.5 heartbeat (first slice, done 2026-12-09)
+
+A proactive check that runs on its own cadence from the shard scheduler:
+
+- `src/heartbeat.ts` is the whole rule, pure: quiet hours (wraps midnight), daily
+  budget, "nothing new", "checked recently", and the decision to fire.
+- `AgentHost.heartbeat()` gathers the numbers (due reminders, pending approvals,
+  proposed memories, failed routines, today's spend) and, when the rule fires,
+  writes exactly one unread notification. It starts no model run, so a quiet day
+  costs nothing.
+- `POST /api/heartbeat` runs the same decision manually, for the settings panel and
+  for tests.
+- Config: `NOVA_HEARTBEAT_ENABLED` (default true), `NOVA_HEARTBEAT_INTERVAL_MS`
+  (30 min), `NOVA_QUIET_HOURS_START`/`END` (23/8), `NOVA_HEARTBEAT_BUDGET_USD`
+  (0.30). Set start === end to disable quiet hours.
+
+Verified by 8 unit checks on the pure rule and 4 HTTP checks in `test:inbox`: a
+heartbeat fires when something waits, a second one immediately after stays silent
+with the reason `checked recently`, and it writes one unread notification.
+
+Remaining for this slice: the generated narrative brief and the "want me to do
+this at 8 every day?" routine suggestion, which need the model and are next.
+
+### P1.4 daily brief (first slice, done 2026-12-09)
+
+`GET /api/inbox` also returns a `brief`, and the inbox drawer shows it as one
+line above the rows:
+
+- reminders due in the next 24 hours,
+- active goals with progress,
+- routines that ran in the last 24 hours,
+- counts of pending approvals and proposed memories.
+
+It is a projection over committed state with no model call, so opening the inbox
+costs nothing. The generated narrative brief and the heartbeat that decides
+whether anything is worth saying are the next slice; this one is the data the
+heartbeat will read.
+
+### P1.3b approvals from a phone (text fallback, done 2026-12-09)
+
+An IM channel now answers the oldest pending approval for its conversation when
+the message is exactly `y`/`yes`/`允许`/`同意` or `n`/`no`/`拒绝`/`不同意`. The web
+UI is still the richer surface; this exists so a channel turn that is parked on an
+approval is not a dead end away from the browser. Buttons on Telegram/Feishu/
+Discord are the next step.
+
+### P1.3 trust ladder (done 2026-12-09)
+
+An approval now records how far the trust reaches, instead of a bare allow/deny:
+
+- `once` — this call only.
+- `session` — until the process exits; held in memory, never written to
+  `policy.json`, so it cannot accumulate into an unexamined allowlist.
+- `always` — a permanent rule in `policy.json`, tagged `approved by approval#<id>`,
+  idempotent by tool. Withheld for `run_command`, `delete_skill` and `mcp_call`.
+
+`GET /api/approvals` also returns the session allowlist so the UI can show what is
+currently trusted. Verified by four policy tests: session allow outranks the rule
+list, always-allow appends a tagged rule, it is idempotent, and a session grant
+does not leak into a reloaded engine.
+## P1.2 memory inbox and activity inbox (done 2026-12-09)
+
+The second P1 slice: the assistant stops silently believing things, and the owner
+gets one place that answers "what needs me".
+
+- **A memory the assistant writes is a proposal.** It lands `pending`, is excluded
+  from recall and from the drawer's knowledge list, and appears in the inbox for
+  the owner to keep or reject. Anything the owner writes is accepted immediately.
+  Accepting clears the flag in place, so the memory keeps its id and starts being
+  recalled on the next turn; rejecting deletes it. This is the same split Skill
+  Forge uses: the model proposes, a person enables.
+- **The activity inbox is a projection.** `nova.inbox` stores only the owner's own
+  decisions (`done`, `snoozed`); the list itself is derived from pending
+  approvals, proposed memories, failed routines, stalled goals and unread
+  reminders. A projection cannot drift from the store it summarizes, and it has no
+  second writer to keep in sync.
+- **One rail entry, not a dashboard.** A badge on the sidebar header carries the
+  count; the drawer is a flat list of rows with done and snooze. That keeps the
+  conversation the largest object on screen.
+- Verified by 11 HTTP checks (`test:inbox`), 20 in the agent loop (the proposal
+  boundary), 17 scope unit checks, and 53 UI checks including the inbox drawer.
+
+## P1.2 preconditions
+
+## Security: CSRF gate ordering (done 2026-12-09)
+
+The mutating-request gate used to run *after* `handleAuthRoutes`, so a cross-site
+form could reach `/api/auth/logout` and the admin routes. The gate now runs before
+any handler, with `/api/auth/login` and `/api/auth/register` exempt because no
+session exists yet to bind a token. Verified by an 80-check multi-account test that
+expects a CSRF-less admin PATCH to answer 403.
+
+## P0 groundwork (done 2026-12-08)
+
+These were prerequisites for the multi-bot roadmap, not user-visible features.
+Each was verified before it was called done.
+
+- **Route split.** `server.ts` is 215 lines and delegates to eleven modules under
+  `src/routes/`, in `routes/index.ts` dispatch order. The split moved code and
+  changed no route.
+- **Host split.** Bots and groups moved out of `host.ts` into `host/bots.ts`
+  behind a narrow `BotServicePort`. `host.ts` keeps the Harness and the operation
+  surface the routes call. The 22 group-routing checks still pass unchanged.
+- **Shared wire types.** `src/api/types.ts` names every response body and SSE
+  frame, so a future client imports the contract instead of re-deriving fields.
+- **Per-run usage ledger.** `src/usage/` records one entry per answering run with
+  its source, conversation, bot, model, tokens and cost. It is charged by an
+  `afterRun` hook, not by each caller, so a new way to start a run cannot forget
+  to report its spend. `GET /api/usage` returns both the session counters and the
+  ledger, and the ledger streams over SSE.
+- **Handoff precondition proven.** `scripts/spike-subconversation.mjs` shows a tool
+  in one conversation submitting into another configured conversation and reading
+  its committed answer, with the receiver's history surviving a restart. The
+  finding — a receiver must be a configured bot, or it answers `no_model` — is
+  recorded in `docs/adr/001-handoff-target.md`.
+## P1.1 memory scoping (done 2026-12-09)
+
+The first P1 slice, and the precondition for multi-bot products: one account now
+has several bots and groups, so "shared across every conversation" was no longer
+the only sensible scope.
+
+- `MemoryScope` is `account | group | bot | conversation`. Every item carries the
+  owner its scope needs (`conversationId`, `botId` or `groupId`), so isolation is
+  a filter rather than a convention. The pre-multi-bot `global` scope migrates to
+  `account` on open, idempotently.
+- A recall resolves the viewer from the conversation's bot and group bindings at
+  turn time, so switching a bot applies on the next message. A read failure
+  degrades to account-only, never to a wider view.
+- A write that names a narrower scope the current chat cannot supply widens to
+  `account` and says so, because a memory nobody can see is worse than a shared
+  one. The drawer resolves the owner from the binding instead of asking the user.
+- Scoping is the default on the visibility filter, so a caller that forgets to opt
+  out sees only `account` memory. The drawer opts out explicitly, because it is
+  the owner looking at their own store.
+- Verified by 14 unit checks and 22 HTTP checks (`test-memory-scope`). The HTTP
+  suite caught two real bugs while it was written: the route dropped the scoping
+  query parameters, and the list path skipped the visibility filter entirely.
+
+- **CI.** `.github/workflows/ci.yml` now runs the tool-call loop and a second job
+  with the multi-account, workspace, recovery, demo and handoff checks. They were
+  manual-only before, so a refactor could break recovery without CI noticing.
+
+## P4a delegation, faces and runtime (done 2026-12-09)
+
+The multi-bot mainline, first slice: one bot can hand a self-contained task to
+another and wait for the answer.
+
+- **Bot sessions.** `nova.bot-sessions` maps a bot (per group context) to its own
+  durable conversation. The session is created lazily with the receiver's model,
+  so an account that never delegates pays nothing for it.
+- **`ask_bot`.** The tool resolves the receiver by name, enforces delegation
+  being enabled, queues per receiver, submits into that session, and returns a
+  summary plus an entry id — not the child transcript. Read-only default,
+  depth 2, fan-out 3.
+- **Failed work reaches the inbox.** A failed delegation becomes an inbox row with a link back to the caller; a running or done one does not.
+- **Audit and card.** `nova.handoffs` records from/to, grant, depth, caller run
+  id and outcome; the caller's transcript gets `app.handoff` running → done.
+  `GET /api/handoffs` lists them.
+- **Approval deadlock solved.** A receiver's approval is tagged `viaBotId` and
+  surfaces in the account-wide approval bar and inbox; deciding it releases the
+  parked receiver. Proven by `scripts/test-handoff-approval.mjs`.
+- **Cancellation.** Aborting the caller aborts the receiver's session and settles
+  the audit row and card as `cancelled`; the cancel is written before the
+  receiver stops, so a later aborted turn cannot overwrite the owner's decision.
+- **Design system.** 28 SVG faces with eyes and per-shape colour replace the
+  glyph field; the editor shows the grid, and the same renderer draws the rail,
+  chat rows, group stacks and handoff cards.
+- **Drops.** `POST /api/workspace/upload` plus a composer drop zone writes a file
+  under `uploads/<date>/` and references its path in the message.
+- **Operator runtime.** `~/.nova/runtime.json` (outside the data directory) holds
+  the chosen data directory and workspace; the admin panel edits it and asks for
+  a restart. The model panel accepts an arbitrary provider id and base URL, and
+  chooses Anthropic/Google wire protocols by provider family.
+
+## P4c canvases (done 2026-12-09)
+
+The Grok Bot feature nova was missing: the agent can leave behind a small page
+the owner keeps using, not only a transcript.
+
+- **`create_canvas` / `list_canvases`.** A canvas is a self-contained HTML file
+  under `canvases/` in the account's workspace. A fragment is wrapped in a
+  document; a complete document keeps its markup. A second title gets `-2`
+  rather than overwriting; editing an existing one still goes through the file
+  approval gate.
+- **The file is the canvas.** There is no metadata document: the title is the
+  page's `<title>`, the id is the file stem, the list is a folder scan, and
+  deleting the file in the workspace removes the canvas. Backup already covers
+  the workspace.
+- **A card, not a dump.** The tool commits one `app.canvas` entry; the HTML is
+  never echoed into the transcript. The card carries title, description and
+  path, with an open button.
+- **A sandboxed preview.** `GET /api/canvases/preview?id=` serves the page with
+  `sandbox allow-scripts` and `default-src 'none'; connect-src 'none'`. The
+  document carries the same policy as a meta tag for direct file opens. The page
+  gets an opaque origin, so it cannot read cookies, call the API, or reach the
+  network.
+- **A drawer and an overlay.** The ninth nav cell lists canvases as cards; the
+  overlay fills the viewport, offers a new-tab link to the same route, and
+  restores focus on close.
+
+Verified by 9 unit checks, 24 checks in `npm run test:canvas`, and 6 browser
+checks in `npm run test:ui`. The design and the deferred share link are in
+[`CANVASES.md`](CANVASES.md).
+
+Next for this surface: a public, revocable share token; a "turn this chat into
+a canvas" action; and thumbnails only if a page can be rendered cheaply.
 
 ## Risks
 

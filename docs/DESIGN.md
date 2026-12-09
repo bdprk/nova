@@ -125,7 +125,7 @@ stream plus one bootstrap snapshot, and the window is a view over the server.
 The desktop shell is a WebView2 window that starts the local backend; it owns no
 credentials and no agent logic.
 
-A component framework was rejected because the UI is a chat plus five drawers.
+A component framework was rejected because the UI is a chat plus a set of drawers.
 The cost of a build pipeline and a component tree is not repaid at this size,
 and the same three files are served to the browser, the desktop shell and any
 future mobile wrapper.

@@ -188,6 +188,9 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     ...process.env,
     NOVA_PORT: String(appPort),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "lexical",
@@ -239,10 +242,24 @@ try {
   );
   check("the turn is answered", asked.body?.status ?? asked.body?.reason, "done");
 
+  // A memory the agent writes is a proposal, not knowledge: it lands pending and
+  // is invisible to the list and to recall until the owner accepts it. That is
+  // the memory-inbox boundary, so this asserts both halves of it.
   const memory = await call("/api/memory", {}, csrf);
-  const saved = (memory.body?.items ?? memory.body?.memory ?? []).find?.((item) => item.text === MEMORY_TEXT);
-  check("the model's remember call wrote memory", Boolean(saved), true);
+  const listed = (memory.body?.items ?? []).find?.((item) => item.text === MEMORY_TEXT);
+  check("the agent's memory is not knowledge yet", Boolean(listed), false);
+  const proposal = (memory.body?.pending ?? []).find((item) => item.text === MEMORY_TEXT);
+  check("the model's remember call proposed a memory", Boolean(proposal), true);
+  check("the proposal is pending in the store", memory.body?.stats?.pending >= 1, true);
+
+  const accepted = await call(`/api/memory/${encodeURIComponent(proposal.id)}/accept`, { method: "POST" }, csrf);
+  check("the proposal can be accepted", accepted.body?.status, "accepted");
+
+  const afterAccept = await call("/api/memory", {}, csrf);
+  const saved = (afterAccept.body?.items ?? []).find((item) => item.text === MEMORY_TEXT);
+  check("an accepted memory becomes knowledge", Boolean(saved), true);
   check("the memory keeps its tag", saved?.tags ?? [], ["deploy"]);
+  check("accepting leaves no pending copy", (afterAccept.body?.pending ?? []).some((item) => item.text === MEMORY_TEXT), false);
 
   const page = await call(
     `/api/conversations/${encodeURIComponent(conversationId)}/messages?limit=50`,
@@ -252,6 +269,19 @@ try {
   const roles = (page.body?.entries ?? []).map((entry) => entry.model?.[0]?.role).filter(Boolean);
   check("the transcript has a user turn", roles.includes("user"), true);
   check("the transcript has an assistant turn", roles.includes("assistant"), true);
+
+  // The usage ledger is charged by the afterRun hook, not by the submit path, so
+  // this asserts the durable task actually ran end to end.
+  const usage = await call("/api/usage", {}, csrf);
+  const ledger = usage.body?.ledger;
+  check("the run is charged to the ledger", (ledger?.recent ?? []).length >= 1, true);
+  const charged = (ledger?.recent ?? [])[0] ?? {};
+  check("the charge names the conversation", charged.conversationId, String(conversationId));
+  check("a typed turn is charged to chat", charged.source, "chat");
+  check("the charge counts model calls", charged.calls >= 1, true);
+  check("the charge records tokens", charged.totalTokens > 0, true);
+  check("the charge names the model", charged.modelId, "stub-model");
+  check("the summary sums the same tokens", ledger?.totals?.totalTokens, charged.totalTokens);
 } catch (error) {
   console.error("FATAL", error);
   console.error(log.slice(-2500));

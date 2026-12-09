@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -36,6 +37,9 @@ var (
 	autoStart   = true
 	backendRoot string
 	nodeEntry   string
+	// A generation ticket makes a deliberate stop older than the watcher that
+	// would otherwise treat the exit as a crash and start the backend again.
+	backendGen atomic.Int64
 )
 
 // Control exposes app actions to the web UI when the page is trusted.
@@ -209,6 +213,11 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}
+	// Watch this child for its whole life: the Settings restart button exits
+	// the backend on purpose, and a crash should not leave the window without
+	// a server until the person restarts the app by hand.
+	gen := backendGen.Add(1)
+	go watchBackendExit(cmd, gen)
 	// A cold first launch opens SQLite, runs migrations and starts the
 	// scheduler; on this machine that has taken over 25s with a cold file
 	// cache. Wait long enough that a slow disk is not reported as a broken
@@ -222,6 +231,9 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 }
 
 func stopBackendLocked() {
+	// Invalidate the exit watcher before the kill: this exit is deliberate and
+	// must not be "recovered" into a restart race.
+	backendGen.Add(1)
 	if backendCmd == nil || backendCmd.Process == nil {
 		return
 	}
@@ -230,33 +242,78 @@ func stopBackendLocked() {
 	backendCmd = nil
 }
 
-// watchModelConfig applies a model picked in Magpie without asking the user to
-// restart: when ~/.nova/config.env changes, the local backend is restarted
-// and the webview reloads, which re-reads the new default model.
-func watchModelConfig() {
+/**
+ * Brings the backend back after an unexpected exit.
+ *
+ * A normal stop or quit bumped the generation, so this returns silently. A
+ * crash or the Settings restart is recovered with a short backoff; a broken
+ * start is retried a few times instead of spinning.
+ */
+func watchBackendExit(cmd *exec.Cmd, gen int64) {
+	_, _ = cmd.Process.Wait()
+	if quitting || backendGen.Load() != gen {
+		return
+	}
+	log.Printf("backend exited; restarting")
+	time.Sleep(1 * time.Second)
+	for attempt := 0; attempt < 5; attempt += 1 {
+		if quitting {
+			return
+		}
+		backendMu.Lock()
+		next, err := startBackendLocked(backendRoot, nodeEntry)
+		backendCmd = next
+		backendMu.Unlock()
+		if err == nil {
+			log.Printf("backend restarted")
+			if win != nil {
+				_ = win.Page().LoadURL(backendURL)
+			}
+			return
+		}
+		log.Printf("backend restart failed: %v", err)
+		time.Sleep(5 * time.Second)
+	}
+}
+
+// watchConfig applies settings written outside the backend without asking the
+// user to restart by hand: a model picked by Magpie (~/.nova/config.env) or a
+// data directory saved in Settings (~/.nova/runtime.json). Both are read at
+// boot, so the backend is restarted and the webview reloaded when either moves.
+func watchConfig() {
 	home, _ := os.UserHomeDir()
-	configPath := filepath.Join(home, ".nova", "config.env")
-	var last time.Time
-	if info, err := os.Stat(configPath); err == nil {
-		last = info.ModTime()
+	paths := []string{
+		filepath.Join(home, ".nova", "config.env"),
+		filepath.Join(home, ".nova", "runtime.json"),
+	}
+	last := map[string]time.Time{}
+	for _, path := range paths {
+		if info, err := os.Stat(path); err == nil {
+			last[path] = info.ModTime()
+		}
 	}
 	for {
 		time.Sleep(2 * time.Second)
-		info, err := os.Stat(configPath)
-		if err != nil {
+		changed := ""
+		for _, path := range paths {
+			info, err := os.Stat(path)
+			if err != nil {
+				continue
+			}
+			if info.ModTime().After(last[path]) {
+				changed = path
+				break
+			}
+		}
+		if changed == "" {
 			continue
 		}
-		if !info.ModTime().After(last) {
-			continue
-		}
-		// Give Magpie a moment to finish writing all keys.
+		// Give the writer a moment to finish all keys before restarting.
 		time.Sleep(1200 * time.Millisecond)
-		if settled, statErr := os.Stat(configPath); statErr == nil {
-			last = settled.ModTime()
-		} else {
-			last = info.ModTime()
+		if settled, statErr := os.Stat(changed); statErr == nil {
+			last[changed] = settled.ModTime()
 		}
-		log.Printf("model config changed; restarting backend")
+		log.Printf("config changed (%s); restarting backend", changed)
 		backendMu.Lock()
 		stopBackendLocked()
 		cmd, startErr := startBackendLocked(backendRoot, nodeEntry)
@@ -269,7 +326,7 @@ func watchModelConfig() {
 		if win != nil {
 			_ = win.Page().LoadURL(backendURL)
 		}
-		_ = Status.Broadcast("model config applied")
+		_ = Status.Broadcast("config applied")
 	}
 }
 
@@ -376,7 +433,7 @@ func main() {
 				log.Printf("autostart: %v", err)
 			}
 		}
-		go watchModelConfig()
+		go watchConfig()
 		_ = Status.Broadcast("nova desktop ready")
 	})
 

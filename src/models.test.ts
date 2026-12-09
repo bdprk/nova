@@ -27,6 +27,12 @@ function baseConfig(overrides: Partial<NovaConfig>): NovaConfig {
     trustProxy: false,
     schedulerIntervalMs: 60_000,
     channelAskTimeoutMs: 900_000,
+    heartbeatEnabled: false,
+    heartbeatIntervalMs: 1_800_000,
+    quietHoursStart: 23,
+    quietHoursEnd: 8,
+    heartbeatDailyBudgetUsd: 0.3,
+    memoryAutoAcceptConfidence: 0,
     ...overrides,
   };
 }

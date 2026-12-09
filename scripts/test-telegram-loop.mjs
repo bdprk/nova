@@ -161,6 +161,9 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     ...process.env,
     NOVA_PORT: String(appPort),
     NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "lexical",

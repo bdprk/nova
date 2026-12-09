@@ -21,7 +21,11 @@ import {
   BotsDoc,
   BotBindingsDoc,
   BotGroupsDoc,
+  BotSessionsDoc,
   BotGroupBindingsDoc,
+  AppSourceEntry,
+  SpeakerEntry,
+  type AppSourceData,
   MemoryDoc,
   NotificationsDoc,
   RemindersDoc,
@@ -38,7 +42,10 @@ import {
   type RoutineSchedule,
 } from "./docs.ts";
 import { ReminderExtension, ReminderTask, type ReminderInput } from "./extensions/reminders.ts";
+import { UsageExtension } from "./usage/extension.ts";
+import { UsageDoc, summarizeUsage, type UsageEntry, type UsageSummary } from "./usage/ledger.ts";
 import { createFilesExtension } from "./extensions/files.ts";
+import { createCanvasExtension } from "./extensions/canvases.ts";
 import { ApprovalDecision } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
 import { createPersonaExtension } from "./extensions/persona.ts";
@@ -52,20 +59,22 @@ import { McpManager } from "./mcp/manager.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { PolicyEngine } from "./policy/engine.ts";
 import { createGuardExtension } from "./extensions/guard.ts";
+import { createAskBotExtension } from "./extensions/ask-bot.ts";
+import { HandoffService } from "./handoffs/service.ts";
+import { approvalsVisibleTo } from "./handoffs/rules.ts";
 import { SandboxManager } from "./sandbox/manager.ts";
 import { createSandboxExtension } from "./extensions/sandbox.ts";
 import { EventLog } from "./observability/event-log.ts";
 import { ChannelManager } from "./channels/manager.ts";
 import type { ChannelId } from "./channels/types.ts";
 import { GoalsExtension } from "./extensions/goals.ts";
-import { GoalEntry, GoalsDoc, type GoalsState } from "./docs.ts";
+import { GoalEntry, GoalsDoc, InboxDoc } from "./docs.ts";
 import type { GoalItem, GoalStatus } from "./goals/types.ts";
 import { GOAL_STATUSES, MAX_GOALS, MAX_EVIDENCE, MAX_CRITERIA } from "./goals/types.ts";
-import { GoalError, addEvidence, budgetState, cloneGoal, createGoal, describeGoal, progressOf, setStatus, toggleCriterion } from "./goals/service.ts";
+import { addEvidence, budgetState, cloneGoal, createGoal, progressOf, setStatus, toggleCriterion } from "./goals/service.ts";
 import { buildTimeline, type Timeline } from "./flight/recorder.ts";
 import { SkillForge, draftFromTranscript, type SkillDraft } from "./skills/forge.ts";
-import { applyBotInput, defaultBot, MAX_BOTS, newBot, readBotInput } from "./bots/store.ts";
-import { applyGroupInput, newGroup, readGroupInput, routeMention, MAX_GROUPS } from "./bots/group-store.ts";
+import { BotService } from "./host/bots.ts";
 import {
   applySupersede,
   clampConfidence,
@@ -74,7 +83,12 @@ import {
   memoryToLegacyFact,
 } from "./memory/service.ts";
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
-import type { MemoryItem, MemoryKind, MemoryQuery, MemoryScope } from "./memory/types.ts";
+import { MEMORY_SCOPES, normalizeScope, type MemoryItem, type MemoryKind, type MemoryQuery, type MemoryScope } from "./memory/types.ts";
+import { isMemoryExpired } from "./memory/service.ts";
+import { decideHeartbeat, heartbeatLine, type HeartbeatConfig, type HeartbeatInput } from "./heartbeat.ts";
+import { buildInbox, type InboxItem, type InboxState } from "./inbox/service.ts";
+import { resolveMemoryViewer, resolveWriteScope } from "./memory/viewer.ts";
+import { filterMemoryItems } from "./memory/service.ts";
 import { exportMemory, parseMemoryExport, type MemoryExport, type MemoryImportResult } from "./memory/portable.ts";
 import { rankTranscriptHits, type TranscriptHit } from "./search/transcript.ts";
 import {
@@ -97,16 +111,21 @@ export type ConversationSummary = {
   createdAt: number;
   updatedAt: number;
   archived: boolean;
+  /** Machinery, not a rail row; the evidence view opens it by id. */
+  internal?: boolean;
   bot?: {
     id: string;
     name: string;
     color: string;
     avatarEmoji?: string;
+    avatarShape?: string;
   };
   group?: {
     id: string;
     name: string;
     memberCount: number;
+    /** Display identity of each member; never their instructions. */
+    members?: Array<{ id: string; name: string; color: string; avatarEmoji?: string; avatarShape?: string }>;
   };
   agent: {
     provider: string;
@@ -114,6 +133,16 @@ export type ConversationSummary = {
     modelName: string;
     thinkingLevel: string;
   };
+};
+
+/** What the memory drawer renders: the store, its summary, and what is awaiting review. */
+export type MemoryView = {
+  items: MemoryItem[];
+  facts: MemoryFact[];
+  stats: ReturnType<typeof memoryStats>;
+  vectors: MemorySearchStatus;
+  /** Proposed memories the owner has not confirmed yet, newest first. */
+  pending: Array<{ id: string; text: string; kind: MemoryKind; scope: string; createdAt: number }>;
 };
 
 export type MessagePage = {
@@ -133,6 +162,23 @@ export type WorkspaceFile = {
   bytes: number;
   truncated: boolean;
 };
+
+/** What a dropped file produced: its workspace path and whether it is text. */
+export type WorkspaceUpload = {
+  path: string;
+  name: string;
+  bytes: number;
+  text?: string;
+};
+
+/**
+ * Tools a permanent grant is refused for.
+ *
+ * These delete, send, or spend: the three an approval exists to make deliberate.
+ * "Allow this once" and "allow for this session" stay available; only the
+ * permanent rung is withheld.
+ */
+const HIGH_RISK_TOOLS = new Set(["run_command", "delete_skill", "mcp_call"]);
 
 const WORKSPACE_READ_LIMIT = 256 * 1024;
 const WORKSPACE_WRITE_LIMIT = 2 * 1024 * 1024;
@@ -160,6 +206,28 @@ function titleFrom(text: string): string {
   const clean = text.replace(/\s+/g, " ").trim();
   if (clean.length === 0) return "New chat";
   return clean.length > 60 ? `${clean.slice(0, 57)}...` : clean;
+}
+
+/**
+ * Builds the input submission, tagging it when a non-chat caller asked.
+ *
+ * The tag is an entry kind the usage task reads back, and it carries no model
+ * content, so the prompt is byte-identical to the untagged case.
+ */
+function inputDraft(
+  text: string,
+  requestId: string | undefined,
+  origin: { source: AppSourceData["source"]; ref?: string } | undefined,
+): { type: "input"; content: string; requestId: string; entry?: { kind: string; data: AppSourceData } } {
+  const draft = { type: "input" as const, content: text, requestId: requestId ?? randomUUID() };
+  if (!origin || origin.source === "chat") return draft;
+  return {
+    ...draft,
+    entry: {
+      kind: AppSourceEntry.kind,
+      data: { source: origin.source, ...(origin.ref ? { ref: origin.ref } : {}) },
+    },
+  };
 }
 
 function textOfContent(content: unknown): string {
@@ -190,6 +258,10 @@ export class AgentHost {
   readonly memorySearch: MemorySearch;
   /** Live profile the persona extension reads; replaced in place on save. */
   readonly persona: PersonaRef;
+  /** Bots and groups; the multi-bot roadmap extends this module, not the host. */
+  private readonly botService: BotService;
+  /** Delegation between bots: sessions, queues, and the audit trail. */
+  handoffs!: HandoffService;
 
   private constructor(
     config: NovaConfig,
@@ -223,6 +295,19 @@ export class AgentHost {
     this.channels = services.channels;
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
+    this.botService = new BotService({
+      harness: this.harness,
+      context: this.context,
+      events: this.events,
+      setup: this.setup,
+      persona: this.persona,
+      configure: (conversationId, change) => this.configure(conversationId, change),
+      requireConversation: async (conversationId) => {
+        const conv = await this.conversation(conversationId);
+        return { id: conv.id };
+      },
+      ensureGroupWorkspace: (groupId) => this.ensureGroupWorkspace(groupId),
+    });
   }
 
   static async open(config: NovaConfig): Promise<AgentHost> {
@@ -265,16 +350,20 @@ export class AgentHost {
     const personaProfile = await loadPersona(config.dataDir);
     const persona = resolvePersona(config, personaProfile);
     registry.install(createPersonaExtension(persona));
-    registry.install(createMemoryExtension(memorySearch));
+    registry.install(createMemoryExtension(memorySearch, { autoAcceptConfidence: config.memoryAutoAcceptConfidence }));
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
     registry.install(createSandboxExtension(sandbox, { evaluate: (input) => policy.evaluate(input) }));
-    registry.install(createGuardExtension(policy));
+    registry.install(createGuardExtension(policy, {
+      handoffGrant: (conversationId) => hostRef?.handoffs.grantFor(conversationId),
+    }));
     registry.install(ReminderExtension);
     registry.install(createFilesExtension(config.workspaceDir));
+    registry.install(createCanvasExtension(config.workspaceDir));
     registry.install(createWebExtension(config.allowPrivateFetch));
     registry.install(RoutineExtension);
+    registry.install(UsageExtension);
 
     let hostRef: AgentHost | undefined;
     const harness = await Harness.open(
@@ -333,6 +422,29 @@ export class AgentHost {
         },
         resolveAgent: async (agentId) => host.resolveChannelAgent(agentId),
         bindAgent: async (conversationId, agent) => host.applyChannelAgent(conversationId, agent),
+        // Text `y`/`n` on a channel answers the oldest pending approval for that
+        // conversation. The web UI is richer, but a phone should not be locked out
+        // of the one decision a channel turn is waiting on.
+        pendingApprovals: async (conversationId) => {
+          const [state, rows] = await Promise.all([
+            host.approvals(),
+            host.handoffs.list().catch(() => []),
+          ]);
+          return approvalsVisibleTo({
+            approvals: state.items,
+            handoffs: rows,
+            conversationId,
+          });
+        },
+        decideApproval: async (id, allow) => {
+          const result = await host.decideApproval(id, allow);
+          return { status: result.status };
+        },
+        groupSpeaker: async (conversationId) => {
+          const group = await host.conversationGroup(conversationId).catch(() => undefined);
+          if (!group) return undefined;
+          return (await host.conversationBot(conversationId).catch(() => undefined))?.name;
+        },
       },
       logger: (level, message, detail) => {
         if (level === "error") console.error(`[nova] ${message}`, detail ?? "");
@@ -351,10 +463,33 @@ export class AgentHost {
       memorySearch,
     });
     hostRef = host;
+    // The ask_bot tool reaches the bot catalog through the host, so the service
+    // is created after the host exists and handed to the registry here.
+    const handoffs = new HandoffService({
+      harness,
+      context,
+      bots: {
+        bots: async () => (await hostRef?.bots() ?? []).map((bot) => ({ id: bot.id, name: bot.name, delegate: bot.delegate, delegateTools: bot.delegateTools })),
+        requireBot: async (id) => hostRef?.requireBot(id),
+      },
+      groupOf: async (conversationId) => (await hostRef?.conversationGroup(conversationId))?.id,
+      setup,
+      events,
+    });
+    host.handoffs = handoffs;
+    registry.install(createAskBotExtension(handoffs));
     await host.ensureDocs();
     await host.migrateMemory();
     await host.reconcileChats();
     harness.resume();
+    // A previous process may have died between a handoff's submit and its
+    // answer. Its in-memory queue is gone, so no one will settle those rows;
+    // leaving them `running` would block fan-out forever. This runs after
+    // `resume()` so the commit lands on the resumed storage rather than a
+    // pre-resume view the runtime may discard.
+    await handoffs.reconcileStale({ aborts: true }).catch((error) => {
+      console.warn(`[nova] handoff reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
     if (config.channelAutoStart) {
       await channels.start().catch((error) => {
         console.warn("[nova] channel startup failed", error);
@@ -382,25 +517,39 @@ export class AgentHost {
       await tx.doc(BotBindingsDoc);
       await tx.doc(BotGroupsDoc);
       await tx.doc(BotGroupBindingsDoc);
+      await tx.doc(UsageDoc);
+      await tx.doc(InboxDoc);
     }, this.context);
   }
 
+  /**
+   * Brings an existing memory store onto the current scope model.
+   *
+   * Three things happened as the product grew: flat `facts` became structured
+   * items, `global` became `account` when one account got several bots, and
+   * owner fields appeared for the narrower scopes. Each step is idempotent, so
+   * this runs on every open and is a no-op once the store is current.
+   */
   private async migrateMemory(): Promise<void> {
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
       const items = (state.items ??= []);
-      if (state.facts.length === 0) return;
       const now = Date.now();
-      for (const fact of state.facts) {
+      for (const fact of state.facts ?? []) {
         if (items.some((item) => item.id === fact.id)) continue;
         items.push(legacyFactToMemory(fact));
       }
-      state.facts = [];
-      state.migratedAt = now;
+      if ((state.facts ?? []).length > 0) {
+        state.facts = [];
+        state.migratedAt = now;
+      }
       for (const item of items) {
         if (!Number.isFinite(item.confidence)) item.confidence = 1;
         if (!Number.isFinite(item.revision)) item.revision = 1;
         if (!Number.isFinite(item.useCount)) item.useCount = 0;
+        // `global` was the pre-multi-bot name for "every assistant in this
+        // account"; rewriting it is what makes the narrower scopes meaningful.
+        if (!MEMORY_SCOPES.includes(item.scope)) item.scope = normalizeScope(item.scope);
       }
     }, this.context);
   }
@@ -448,7 +597,9 @@ export class AgentHost {
   async listChats(includeArchived = false): Promise<ConversationSummary[]> {
     const chats = await this.harness.snapshot(ChatsDoc, this.context);
     const items = [...(chats?.items ?? [])]
-      .filter((item) => includeArchived || !item.archived)
+      // A bot's private session is reachable through a handoff, not through the
+      // rail: listing one row per bot per group would bury real conversations.
+      .filter((item) => !item.internal && (includeArchived || !item.archived))
       .sort((a, b) => b.updatedAt - a.updatedAt);
     const result: ConversationSummary[] = [];
     for (const item of items) {
@@ -468,12 +619,28 @@ export class AgentHost {
     const modelId = model?.modelId ?? this.setup.modelId;
     const binding = await this.conversationBot(String(id));
     const group = await this.conversationGroup(String(id));
+    // The rail shows a group as its members, so the summary carries the display
+    // identity of each one; instructions stay private to the bots themselves.
+    const botsState = group ? await this.harness.snapshot(BotsDoc, this.context) : undefined;
+    const memberItems = group
+      ? group.botIds
+          .map((botId) => botsState?.items.find((bot) => bot.id === botId))
+          .filter((bot): bot is NonNullable<typeof bot> => bot !== undefined)
+          .map((bot) => ({
+            id: bot.id,
+            name: bot.name,
+            color: bot.color,
+            ...(bot.avatarEmoji ? { avatarEmoji: bot.avatarEmoji } : {}),
+            ...(bot.avatarShape ? { avatarShape: bot.avatarShape } : {}),
+          }))
+      : undefined;
     return {
       id: String(id),
       title: meta.title,
       createdAt: meta.createdAt,
       updatedAt: meta.updatedAt,
       archived: meta.archived,
+      ...(meta.internal ? { internal: true } : {}),
       ...(binding
         ? {
             bot: {
@@ -481,6 +648,7 @@ export class AgentHost {
               name: binding.name,
               color: binding.color,
               ...(binding.avatarEmoji ? { avatarEmoji: binding.avatarEmoji } : {}),
+              ...(binding.avatarShape ? { avatarShape: binding.avatarShape } : {}),
             },
           }
         : {}),
@@ -490,6 +658,7 @@ export class AgentHost {
               id: group.id,
               name: group.name,
               memberCount: group.botIds.length,
+              ...(memberItems && memberItems.length > 0 ? { members: memberItems } : {}),
             },
           }
         : {}),
@@ -648,6 +817,14 @@ export class AgentHost {
    * directly, so it does not park on the approval gate the agent's `write_file`
    * tool uses; the containment check is the same.
    */
+  /** The group's shared deliverable folder, created lazily on first bind. */
+  async ensureGroupWorkspace(groupId: string): Promise<void> {
+    const clean = groupId.trim().replace(/[^A-Za-z0-9._-]/g, "");
+    if (clean.length === 0) return;
+    const { mkdir } = await import("node:fs/promises");
+    await mkdir(join(this.config.workspaceDir, "groups", clean), { recursive: true });
+  }
+
   async writeWorkspaceFile(rawPath: string, text: string): Promise<{ path: string; bytes: number; created: boolean }> {
     const clean = rawPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
     if (clean.length === 0) throw new WorkspacePathError("A file path is required.");
@@ -680,12 +857,66 @@ export class AgentHost {
     return searchWorkspace(this.config.workspaceDir, query, { dir, maxResults });
   }
 
-  async submit(rawId: string, content: string, requestId?: string): Promise<{ submissionId: string; conversationId: string }> {
+  /**
+   * A drag-and-drop file from the browser.
+   *
+   * The client names the destination, so a dropped folder stays a folder and a
+   * dropped file lands where the person dropped it; the containment check is the
+   * same one every other workspace tool uses. Only text-ish payloads are stored
+   * inline: binaries are kept on disk but reported with a size, never read back
+   * through the API.
+   */
+  async uploadWorkspaceFile(rawPath: string, name: string, bytes: Buffer): Promise<WorkspaceUpload> {
+    const clean = rawPath.trim().replace(/\\/g, "/").replace(/^\/+/, "");
+    if (clean.length === 0) throw new WorkspacePathError("A path is required.");
+    const target = await resolveSafe(this.config.workspaceDir, clean, false);
+    const { mkdir, stat, writeFile } = await import("node:fs/promises");
+    const { dirname } = await import("node:path");
+    const info = await stat(target).catch(() => undefined);
+    if (info?.isDirectory()) throw new HttpError(400, "That path is a directory.");
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, bytes);
+    return {
+      path: clean,
+      name: name.split("/").at(-1) ?? clean.split("/").at(-1) ?? clean,
+      bytes: bytes.length,
+      text: bytes.includes(0) ? undefined : bytes.toString("utf8"),
+    };
+  }
+
+  /**
+   * The marker a non-chat caller passes so its spend lands in the ledger under
+   * the right source. A typed message passes nothing and is charged to `chat`.
+   */
+  async submit(
+    rawId: string,
+    content: string,
+    requestId?: string,
+    origin?: { source: AppSourceData["source"]; ref?: string },
+  ): Promise<{ submissionId: string; conversationId: string }> {
     const conv = await this.conversation(rawId);
     const text = await this.routeGroupMessage(rawId, content.trim());
     if (text.length === 0) throw new Error("Message is empty");
+    // A group keeps several speakers in one transcript. Record who holds the
+    // floor before the turn, so a later mention cannot retroactively relabel
+    // the answers that came before it.
+    const group = await this.conversationGroup(rawId).catch(() => undefined);
+    if (group) {
+      const speaker = await this.conversationBot(rawId).catch(() => undefined);
+      await this.harness.commit(async (tx) => {
+        await tx.appendEntry(SpeakerEntry, conv.id, {
+          data: {
+            botId: speaker?.id ?? "default",
+            name: speaker?.name ?? "nova",
+            ...(speaker?.color ? { color: speaker.color } : {}),
+            ...(speaker?.avatarShape ? { avatarShape: speaker.avatarShape } : {}),
+            ...(speaker?.avatarEmoji ? { avatarEmoji: speaker.avatarEmoji } : {}),
+          },
+        });
+      }, this.context);
+    }
     const submission = await conv.submit(
-      { type: "input", content: text, requestId: requestId ?? randomUUID() },
+      inputDraft(text, requestId, origin),
       this.context,
     );
     await this.updateMeta(rawId, (meta) => {
@@ -695,12 +926,36 @@ export class AgentHost {
     return { submissionId: String(submission.id), conversationId: String(conv.id) };
   }
 
-  async ask(rawId: string, content: string, requestId?: string, timeoutMs = 180_000): Promise<AskResult> {
+  async ask(
+    rawId: string,
+    content: string,
+    requestId?: string,
+    timeoutMs = 180_000,
+    origin?: { source: AppSourceData["source"]; ref?: string },
+  ): Promise<AskResult> {
     const conv = await this.conversation(rawId);
     const text = await this.routeGroupMessage(rawId, content.trim());
     if (text.length === 0) throw new Error("Message is empty");
+    // A group keeps several speakers in one transcript. Record who holds the
+    // floor before the turn, so a later mention cannot retroactively relabel
+    // the answers that came before it.
+    const group = await this.conversationGroup(rawId).catch(() => undefined);
+    if (group) {
+      const speaker = await this.conversationBot(rawId).catch(() => undefined);
+      await this.harness.commit(async (tx) => {
+        await tx.appendEntry(SpeakerEntry, conv.id, {
+          data: {
+            botId: speaker?.id ?? "default",
+            name: speaker?.name ?? "nova",
+            ...(speaker?.color ? { color: speaker.color } : {}),
+            ...(speaker?.avatarShape ? { avatarShape: speaker.avatarShape } : {}),
+            ...(speaker?.avatarEmoji ? { avatarEmoji: speaker.avatarEmoji } : {}),
+          },
+        });
+      }, this.context);
+    }
     const submission = await conv.submit(
-      { type: "input", content: text, requestId: requestId ?? randomUUID() },
+      inputDraft(text, requestId, origin),
       this.context,
     );
     await this.updateMeta(rawId, (meta) => {
@@ -724,6 +979,13 @@ export class AgentHost {
   }
 
   async abort(rawId: string): Promise<void> {
+    // Cancel delegated work first: `conv.abort()` waits until the conversation
+    // is idle, and a running ask_bot tool is part of that run. Aborting the
+    // receiver first settles the tool, which lets the caller go idle instead of
+    // letting the delegated turn finish only to discard its result.
+    await this.handoffs.cancelForCaller(rawId).catch((error) => {
+      console.warn(`[nova] handoff cancel failed: ${error instanceof Error ? error.message : String(error)}`);
+    });
     const conv = await this.conversation(rawId);
     await conv.abort(this.context);
   }
@@ -753,23 +1015,36 @@ export class AgentHost {
     });
   }
 
-  async memory(query: MemoryQuery = {}): Promise<{
-    items: MemoryItem[];
-    facts: MemoryFact[];
-    stats: ReturnType<typeof memoryStats>;
-    vectors: MemorySearchStatus;
-  }> {
+  /**
+   * Lists or searches memory.
+   *
+   * Two callers want different things from one endpoint. The memory drawer is
+   * the account owner looking at their own store, so it sees every scope. A
+   * turn asking "what do I remember" passes a viewer and gets only what that
+   * bot in that chat may see. The default is unscoped because this method is
+   * the admin/UI path; the agent goes through the extension, which always
+   * scopes.
+   */
+  async memory(query: MemoryQuery = {}): Promise<MemoryView> {
     const state = await this.harness.snapshot(MemoryDoc, this.context);
     const items = state?.items ?? [];
+    // This method is the account owner's view. A turn that must respect bot,
+    // group and conversation boundaries goes through the extension instead, so
+    // the default here is "show everything" rather than "show nothing but
+    // account", which would look like the narrower scopes had vanished.
+    const effective: MemoryQuery = { ...query, scoped: query.scoped ?? false };
     await this.memorySearch.prepare(items);
-    const selected = query.query?.trim()
-      ? (await this.memorySearch.search(items, query.query, { ...query, limit: query.limit ?? 100 })).items
-      : [...items]
-          .filter((item) => {
-            if (query.kind !== undefined && item.kind !== query.kind) return false;
-            if (query.scope !== undefined && item.scope !== query.scope) return false;
-            return true;
-          })
+    const selected = effective.query?.trim()
+      ? (await this.memorySearch.search(items, effective.query, { ...effective, limit: effective.limit ?? 100 })).items
+      : // The list path needs the same visibility rule as the search path;
+          // otherwise a scoped caller that passes no query would receive every
+          // memory in the account, which is the exact leak scope exists to stop.
+          filterMemoryItems(items, effective)
+              .filter((item) => {
+                if (effective.kind !== undefined && item.kind !== effective.kind) return false;
+                if (effective.scope !== undefined && item.scope !== effective.scope) return false;
+                return true;
+              })
           .sort((a, b) => {
             // Live memories first; superseded/expired ones drop to the bottom
             // so the drawer reads as "what the agent believes now".
@@ -778,12 +1053,19 @@ export class AgentHost {
             if (aExpired !== bExpired) return aExpired - bExpired;
             return b.updatedAt - a.updatedAt;
           })
-          .slice(0, Math.min(500, query.limit ?? 500));
+          .slice(0, Math.min(500, effective.limit ?? 500));
     return {
       items: selected,
       facts: selected.map(memoryToLegacyFact),
       stats: memoryStats(items),
       vectors: this.memorySearch.status,
+      // What the inbox needs: proposed memories the owner has not confirmed yet,
+      // newest first. Scoping does not apply here — anything proposed is already
+      // account-visible, pending is the wider review.
+      pending: items
+        .filter((item) => item.pending === true)
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .map((item) => ({ id: item.id, text: item.text, kind: item.kind, scope: item.scope, createdAt: item.createdAt })),
     };
   }
 
@@ -795,27 +1077,52 @@ export class AgentHost {
       scope?: MemoryScope;
       confidence?: number;
       conversationId?: string;
+      botId?: string;
+      groupId?: string;
       supersedes?: string[];
+      /** Propose rather than store: invisible to recall until confirmed. */
+      pending?: boolean;
+      /** Confirms a proposed memory in place; false re-proposes it. */
+      confirmPending?: boolean;
     } = {},
   ): Promise<MemoryItem> {
     const clean = text.trim();
     if (clean.length === 0) throw new Error("Memory text is empty");
     const now = Date.now();
     const kind = options.kind ?? "fact";
-    const scope = options.scope ?? "global";
+    // A narrower scope needs an owner, and the drawer does not know the bot or
+    // group id. Resolving it here keeps one rule for both writers: the memory
+    // is stamped with whoever the conversation points at, or it widens to the
+    // account instead of becoming an item nobody can see.
+    let scope: MemoryScope = options.scope ?? "account";
+    let ownerConversationId = options.conversationId;
+    let ownerBotId = options.botId;
+    let ownerGroupId = options.groupId;
+    if (scope !== "account" && !((scope === "conversation" && ownerConversationId) || (scope === "bot" && ownerBotId) || (scope === "group" && ownerGroupId))) {
+      const viewer = await resolveMemoryViewer(options.conversationId ?? "", this.harness, this.context);
+      const resolved = resolveWriteScope(scope, viewer);
+      scope = resolved.scope;
+      ownerConversationId = resolved.conversationId ?? ownerConversationId;
+      ownerBotId = resolved.botId ?? ownerBotId;
+      ownerGroupId = resolved.groupId ?? ownerGroupId;
+    }
     const item: MemoryItem = {
       id: randomUUID(),
       text: clean,
       kind,
       scope,
       tags: [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))],
-      source: "user",
+      // Anything the account owner writes is knowledge now. A bot proposing one
+      // arrives with pending: true from the extension tool, so this stays "user".
+      source: options.pending === true ? "agent" : "user",
       confidence: confidenceFraction(options.confidence),
       createdAt: now,
       updatedAt: now,
       useCount: 0,
       revision: 1,
-      ...(scope === "conversation" && options.conversationId ? { conversationId: options.conversationId } : {}),
+      ...(scope === "conversation" && ownerConversationId ? { conversationId: ownerConversationId } : {}),
+      ...(scope === "bot" && ownerBotId ? { botId: ownerBotId } : {}),
+      ...(scope === "group" && ownerGroupId ? { groupId: ownerGroupId } : {}),
     };
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
@@ -827,15 +1134,17 @@ export class AgentHost {
         duplicate.kind = kind;
         duplicate.confidence = item.confidence;
         duplicate.revision += 1;
+        if (options.confirmPending) delete duplicate.pending;
         item.id = duplicate.id;
       } else {
         items.push(item);
       }
+      if (options.pending === true && item.pending === undefined) item.pending = true;
       if (options.supersedes !== undefined && options.supersedes.length > 0) {
         applySupersede(items, item.id, options.supersedes, now);
       }
     }, this.context);
-    this.events.log("memory.added", { id: item.id, kind, scope });
+    this.events.log("memory.added", { id: item.id, kind, scope, pending: item.pending === true });
     this.memorySearch.markDirty();
     return item;
   }
@@ -890,6 +1199,228 @@ export class AgentHost {
     if (removed) this.events.log("memory.deleted", { id });
     if (removed) this.memorySearch.markDirty();
     return removed;
+  }
+
+  /**
+   * One heartbeat: decide whether anything is worth saying, and say it once.
+   *
+   * The decision is pure (`src/heartbeat.ts`); this method only gathers the
+   * numbers and, when it fires, writes one unread notification. It starts no
+   * model run, so a quiet day costs nothing.
+   */
+  /**
+   * The numbers one heartbeat decision is made from.
+   *
+   * Gathered once so the firing path and the probe cannot disagree about what
+   * "worth saying" means.
+   */
+  private async heartbeatInput(now: number): Promise<{ config: HeartbeatConfig; input: HeartbeatInput }> {
+    const config: HeartbeatConfig = {
+      enabled: this.config.heartbeatEnabled,
+      intervalMs: this.config.heartbeatIntervalMs,
+      quietStart: this.config.quietHoursStart,
+      quietEnd: this.config.quietHoursEnd,
+      dailyBudgetUsd: this.config.heartbeatDailyBudgetUsd,
+    };
+    const [brief, usage, notifications] = await Promise.all([
+      this.brief(now),
+      this.usageEntries(),
+      this.harness.snapshot(NotificationsDoc, this.context),
+    ]);
+    const startOfDay = new Date(now);
+    startOfDay.setHours(0, 0, 0, 0);
+    const spentTodayUsd = usage
+      .filter((entry) => entry.at >= startOfDay.getTime())
+      .reduce((sum, entry) => sum + entry.costUsd, 0);
+    const lastHeartbeatAt = Math.max(
+      0,
+      ...(notifications?.items ?? [])
+        .filter((item) => item.id.startsWith("heartbeat:"))
+        .map((item) => item.createdAt),
+    );
+    return {
+      config,
+      input: {
+        now,
+        remindersDue: brief.reminders.filter((item) => item.dueAt <= now).length,
+        approvalsPending: brief.waiting.approvals,
+        memoryPending: brief.waiting.memories,
+        routinesFailed: brief.routines.filter(
+          (item) => item.lastStatus === "failed" || item.lastStatus === "unanswered",
+        ).length,
+        spentTodayUsd,
+        lastHeartbeatAt,
+      },
+    };
+  }
+
+  /**
+   * One heartbeat: decide whether anything is worth saying, and say it once.
+   *
+   * The decision is pure (`src/heartbeat.ts`); this method only gathers the
+   * numbers and, when it fires, writes one unread notification. It starts no
+   * model run, so a quiet day costs nothing.
+   */
+  async heartbeat(now = Date.now()): Promise<{ fired: boolean; reason: string }> {
+    const { config, input } = await this.heartbeatInput(now);
+    if (!config.enabled) return { fired: false, reason: "heartbeat disabled" };
+
+    const decision = decideHeartbeat(input, config);
+    if (!decision.fire) return { fired: false, reason: decision.reason };
+
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(NotificationsDoc);
+      const id = `heartbeat:${now}`;
+      if (doc.items.some((item) => item.id === id)) return;
+      doc.items.unshift({
+        id,
+        text: heartbeatLine(input),
+        dueAt: now,
+        createdAt: now,
+        conversationId: "",
+        read: false,
+      });
+      if (doc.items.length > 50) doc.items.length = 50;
+    }, this.context);
+    this.events.log("heartbeat.fired", { worth: decision.worth, reason: decision.reason });
+    return { fired: true, reason: decision.reason };
+  }
+
+  /**
+   * A read-only probe of the heartbeat: what it would decide right now, and why.
+   *
+   * The settings panel can say "next check in N minutes" without running one, and
+   * an operator can see the budget and quiet hours the process actually carries.
+   */
+  async heartbeatStatus(now = Date.now()): Promise<{
+    enabled: boolean;
+    intervalMs: number;
+    quietHours: { start: number; end: number };
+    dailyBudgetUsd: number;
+    spentTodayUsd: number;
+    lastHeartbeatAt: number;
+    decision: { fire: boolean; reason: string };
+  }> {
+    const { config, input } = await this.heartbeatInput(now);
+    const decision = decideHeartbeat(input, config);
+    return {
+      enabled: config.enabled,
+      intervalMs: config.intervalMs,
+      quietHours: { start: config.quietStart, end: config.quietEnd },
+      dailyBudgetUsd: config.dailyBudgetUsd,
+      spentTodayUsd: input.spentTodayUsd,
+      lastHeartbeatAt: input.lastHeartbeatAt,
+      decision: { fire: decision.fire, reason: decision.reason },
+    };
+  }
+
+  /**
+   * Today's brief: the four things a proactive assistant owes the owner.
+   *
+   * Composed from committed state only — due reminders, active goals with their
+   * progress, routines that ran in the last day, and what is waiting for a
+   * decision. No model call, so opening it costs nothing; that is the point of
+   * making the brief a projection rather than a generated message.
+   */
+  async brief(now = Date.now()): Promise<{
+    at: number;
+    reminders: Array<{ id: string; text: string; dueAt: number }>;
+    goals: Array<{ id: string; title: string; progress: ReturnType<typeof progressOf>; status: string }>;
+    routines: Array<{ id: string; title: string; lastRunAt: number; lastStatus: string }>;
+    waiting: { approvals: number; memories: number };
+  }> {
+    const [remindersState, goalsState, routinesState, approvalsState, memoryState] = await Promise.all([
+      this.harness.snapshot(RemindersDoc, this.context),
+      this.harness.snapshot(GoalsDoc, this.context),
+      this.harness.snapshot(RoutinesDoc, this.context),
+      this.harness.snapshot(ApprovalsDoc, this.context),
+      this.harness.snapshot(MemoryDoc, this.context),
+    ]);
+    const dayAhead = now + 24 * 60 * 60_000;
+    const dayBehind = now - 24 * 60 * 60_000;
+    return {
+      at: now,
+      reminders: (remindersState?.items ?? [])
+        .filter((item) => item.status === "scheduled" && item.dueAt <= dayAhead)
+        .sort((a, b) => a.dueAt - b.dueAt)
+        .map((item) => ({ id: item.id, text: item.text, dueAt: item.dueAt })),
+      goals: (goalsState?.items ?? [])
+        .filter((goal) => goal.status === "active" || goal.status === "paused")
+        .map((goal) => ({ id: goal.id, title: goal.title, progress: progressOf(goal), status: goal.status })),
+      routines: (routinesState?.items ?? [])
+        .filter((item) => item.lastRunAt !== undefined && item.lastRunAt >= dayBehind)
+        .map((item) => ({
+          id: item.id,
+          title: item.title,
+          lastRunAt: item.lastRunAt as number,
+          lastStatus: item.lastStatus ?? "unknown",
+        })),
+      waiting: {
+        approvals: (approvalsState?.items ?? []).filter((item) => item.status === "pending").length,
+        memories: (memoryState?.items ?? []).filter((item) => item.pending === true).length,
+      },
+    };
+  }
+
+  /**
+   * Account memory grouped the way a person thinks about themselves.
+   *
+   * The drawer answers "what does the assistant know about me" with three
+   * groups — people, preferences, projects — rather than a flat kind list,
+   * because those are the three a user actually curates. Only `account` scope
+   * appears: a bot's private procedure is not part of "about me".
+   */
+  async memoryAbout(): Promise<{
+    person: MemoryItem[];
+    preference: MemoryItem[];
+    project: MemoryItem[];
+    other: MemoryItem[];
+  }> {
+    const state = await this.harness.snapshot(MemoryDoc, this.context);
+    const items = (state?.items ?? []).filter(
+      (item) => item.scope === "account" && item.pending !== true && !isMemoryExpired(item),
+    );
+    const sorted = [...items].sort((a, b) => b.updatedAt - a.updatedAt);
+    return {
+      person: sorted.filter((item) => item.kind === "person"),
+      preference: sorted.filter((item) => item.kind === "preference"),
+      project: sorted.filter((item) => item.kind === "project"),
+      other: sorted.filter((item) => !["person", "preference", "project"].includes(item.kind)),
+    };
+  }
+
+  /**
+   * Confirms a proposed memory, or rejects it.
+   *
+   * Accepting clears `pending` in place, so recall starts returning the memory on
+   * the next turn without the id changing. Rejecting deletes it: a proposal the
+   * owner refused should not linger in the store where a later migration or
+   * export would resurrect it.
+   */
+  async decideMemoryProposal(id: string, accept: boolean): Promise<{ status: "accepted" | "rejected" | "unknown" }> {
+    let status: "accepted" | "rejected" | "unknown" = "unknown";
+    await this.harness.commit(async (tx) => {
+      const state = await tx.doc(MemoryDoc);
+      const items = state.items ?? [];
+      const index = items.findIndex((item) => item.id === id);
+      if (index < 0) return;
+      const item = items[index];
+      if (!item) return;
+      if (accept) {
+        delete item.pending;
+        item.updatedAt = Date.now();
+        item.revision += 1;
+        status = "accepted";
+      } else {
+        items.splice(index, 1);
+        status = "rejected";
+      }
+    }, this.context);
+    if (status !== "unknown") {
+      this.events.log(accept ? "memory.accepted" : "memory.rejected", { id });
+      this.memorySearch.markDirty();
+    }
+    return { status };
   }
 
   /** Everything the account remembers, for a user-owned backup. */
@@ -1077,17 +1608,43 @@ export class AgentHost {
     return cancelled;
   }
 
-  async approvals(): Promise<{ items: ApprovalItem[] }> {
+  async approvals(): Promise<{ items: ApprovalItem[]; sessionAllowlist: string[] }> {
     const state = await this.harness.snapshot(ApprovalsDoc, this.context);
+    // A delegated turn parks in the receiver's session, where the person is not
+    // looking. Tag those rows with the bot that asked, so the approval bar in
+    // the caller's conversation says why an unfamiliar session is asking.
+    const sessions = await this.harness.snapshot(BotSessionsDoc, this.context) as
+      | { items: Array<{ conversationId: string; botId: string }> }
+      | undefined;
+    const viaBot = new Map((sessions?.items ?? []).map((item) => [item.conversationId, item.botId] as const));
     const order = { pending: 0, allowed: 1, denied: 2, expired: 3 };
     return {
-      items: [...(state?.items ?? [])].sort(
-        (a, b) => order[a.status] - order[b.status] || b.createdAt - a.createdAt,
-      ),
+      items: [...(state?.items ?? [])]
+        .sort((a, b) => order[a.status] - order[b.status] || b.createdAt - a.createdAt)
+        .map((item): ApprovalItem => {
+          const botId = viaBot.get(item.conversationId);
+          return botId ? { ...item, viaBotId: botId } : item;
+        }),
+      // What the owner has already trusted for this process, so the settings
+      // drawer can show and revoke it.
+      sessionAllowlist: this.policy.sessionAllowlist(),
     };
   }
 
-  async decideApproval(id: string, allow: boolean): Promise<{ status: string }> {
+  /**
+   * Decides one approval, optionally trusting the tool further.
+   *
+   * The ladder is: `once` (this call), `session` (until the process exits), and
+   * `always` (a permanent rule in `policy.json`, tagged with the approval that
+   * created it). `always` is refused for the categories the plan calls high
+   * risk — deleting, sending out, spending — because a permanent grant for those
+   * is the failure mode the approval exists to prevent.
+   */
+  async decideApproval(
+    id: string,
+    allow: boolean,
+    scope: "once" | "session" | "always" = "once",
+  ): Promise<{ status: string; trusted?: string }> {
     const state = await this.harness.snapshot(ApprovalsDoc, this.context);
     const item = state?.items.find((candidate) => candidate.id === id);
     if (!item) throw new NotFoundError("Unknown approval");
@@ -1103,7 +1660,21 @@ export class AgentHost {
         row.decidedAt = Date.now();
       }
     }, this.context);
-    return { status };
+    let trusted: string | undefined;
+    if (allow && scope !== "once") {
+      if (scope === "always" && HIGH_RISK_TOOLS.has(item.tool)) {
+        throw new HttpError(400, `"${item.tool}" may not be allowed permanently`);
+      }
+      if (scope === "session") {
+        this.policy.allowForSession(item.tool);
+        trusted = item.tool;
+      } else {
+        await this.policy.allowAlways(item.tool, `approval#${id}`);
+        trusted = item.tool;
+      }
+      this.events.log("policy.trusted", { tool: item.tool, scope, approvalId: id });
+    }
+    return { status, ...(trusted !== undefined ? { trusted } : {}) };
   }
 
   async notifications(): Promise<unknown> {
@@ -1117,8 +1688,92 @@ export class AgentHost {
     }, this.context);
   }
 
-  async usage(): Promise<unknown> {
-    return this.harness.usage(this.context);
+  /**
+   * Spend by run, with the dimensions a report needs.
+   *
+   * The session counters from the harness stay authoritative for totals; the
+   * ledger adds which source and which model produced them, which those counters
+   * cannot say.
+   */
+  async usage(): Promise<{ session: unknown; ledger: UsageSummary }> {
+    const [session, state] = await Promise.all([
+      this.harness.usage(this.context),
+      this.harness.snapshot(UsageDoc, this.context),
+    ]);
+    return { session, ledger: summarizeUsage(state?.items ?? []) };
+  }
+
+  /** One entry by run key, for the tests that assert a turn was charged. */
+  async usageEntries(): Promise<UsageEntry[]> {
+    const state = await this.harness.snapshot(UsageDoc, this.context);
+    return [...(state?.items ?? [])];
+  }
+
+  /**
+   * The activity inbox: approvals, proposed memories, failed routines, stalled
+   * goals, unread notifications.
+   *
+   * A projection, not a queue: every item already exists as committed state, and
+   * the only stored decisions are the owner's own (done and snoozed). That is why
+   * there is no inbox writer to keep in sync with the store it summarizes.
+   */
+  async inbox(): Promise<{ items: InboxItem[]; count: number; brief: Awaited<ReturnType<AgentHost["brief"]>> }> {
+    const [approvalsState, memoryState, notificationsState, routinesState, goalsState, inboxState, handoffsRows] =
+      await Promise.all([
+        this.harness.snapshot(ApprovalsDoc, this.context),
+        this.harness.snapshot(MemoryDoc, this.context),
+        this.harness.snapshot(NotificationsDoc, this.context),
+        this.harness.snapshot(RoutinesDoc, this.context),
+        this.harness.snapshot(GoalsDoc, this.context),
+        this.harness.snapshot(InboxDoc, this.context),
+        this.handoffs.list(),
+      ]);
+    const items = buildInbox(
+      {
+        approvals: approvalsState?.items ?? [],
+        memoryPending: (memoryState?.items ?? [])
+          .filter((item) => item.pending === true)
+          .map((item) => ({ id: item.id, text: item.text, kind: item.kind, scope: item.scope, createdAt: item.createdAt })),
+        notifications: notificationsState?.items ?? [],
+        routines: routinesState?.items ?? [],
+        goals: goalsState?.items ?? [],
+        handoffs: handoffsRows ?? [],
+      },
+      (inboxState as InboxState | undefined) ?? { done: {}, snoozed: {} },
+    );
+    // The brief rides along so both bootstrap and `/api/inbox` answer with one
+    // shape; a caller cannot get a list without the line that summarises it.
+    return { items, count: items.length, brief: await this.brief() };
+  }
+
+  /** Marks one inbox item done, or snoozes it until `until`. */
+  async decideInbox(id: string, action: "done" | "snooze", until?: number): Promise<{ status: "done" | "snoozed" }> {
+    await this.harness.commit(async (tx) => {
+      const state = (await tx.doc(InboxDoc)) as InboxState;
+      if (action === "done") {
+        state.done[id] = Date.now();
+        delete state.snoozed[id];
+        // Done on a reminder means the owner read it: leaving the underlying
+        // notification unread would make the badge disagree with the list.
+        if (id.startsWith("notification:")) {
+          const notifications = await tx.doc(NotificationsDoc);
+          const row = notifications.items.find((item) => item.id === id.slice("notification:".length));
+          if (row) row.read = true;
+        }
+      } else {
+        state.snoozed[id] = until ?? Date.now() + 60 * 60_000;
+        delete state.done[id];
+      }
+      // Bound both maps so a long-lived account cannot grow them without limit.
+      const cap = (map: Record<string, number>, max: number) => {
+        const entries = Object.entries(map).sort((a, b) => b[1] - a[1]).slice(0, max);
+        for (const key of Object.keys(map)) delete map[key];
+        for (const [key, value] of entries) map[key] = value;
+      };
+      cap(state.done, 500);
+      cap(state.snoozed, 200);
+    }, this.context);
+    return { status: action === "done" ? "done" : "snoozed" };
   }
 
   async ensureChannelConversation(channelId: ChannelId, title: string): Promise<string> {
@@ -1160,303 +1815,83 @@ export class AgentHost {
     return [...(state?.items ?? [])];
   }
 
-  // ---- bots --------------------------------------------------------------
+  // ---- bots and groups -----------------------------------------------------
 
   /**
-   * Every assistant this account can talk to.
+   * Bot and group logic lives in `host/bots.ts`; these methods keep the public
+   * surface the routes and the channel manager already use.
    *
-   * The implicit default bot is always first and is synthesised from the
-   * account persona, so an install that never created a bot still shows one in
-   * the picker instead of an empty list.
+   * The service reads the harness directly, so there is still exactly one writer
+   * and one commit boundary per operation.
    */
   async bots(): Promise<BotItem[]> {
-    const state = await this.harness.snapshot(BotsDoc, this.context);
-    const items = [...(state?.items ?? [])].sort((a, b) => a.createdAt - b.createdAt);
-    return [defaultBot(this.persona.instructions), ...items];
-  }
-
-  private async requireBot(id: string): Promise<BotItem | undefined> {
-    const state = await this.harness.snapshot(BotsDoc, this.context);
-    return state?.items.find((item) => item.id === id);
+    return this.botService.bots();
   }
 
   async createBot(body: Record<string, unknown>): Promise<BotItem> {
-    const input = readBotInput(body);
-    if (input.provider && input.modelId) assertModel(this.setup, input.provider, input.modelId);
-    let created: BotItem | undefined;
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotsDoc);
-      if (doc.items.length >= MAX_BOTS) throw new HttpError(400, `At most ${MAX_BOTS} bots are allowed`);
-      const bot = newBot(input);
-      doc.items.push(bot);
-      created = { ...bot };
-    }, this.context);
-    if (!created) throw new Error("Bot was not created");
-    this.events.log("bot.created", { botId: created.id, name: created.name });
-    return created;
+    return this.botService.createBot(body);
   }
 
   async updateBot(rawId: string, body: Record<string, unknown>): Promise<BotItem> {
-    const input = readBotInput(body);
-    if (input.provider && input.modelId) assertModel(this.setup, input.provider, input.modelId);
-    let updated: BotItem | undefined;
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotsDoc);
-      const bot = doc.items.find((item) => item.id === rawId);
-      if (!bot) throw new NotFoundError("Unknown bot");
-      applyBotInput(bot, input);
-      updated = { ...bot };
-    }, this.context);
-    if (!updated) throw new Error("Bot was not updated");
-    this.events.log("bot.updated", { botId: rawId });
-    return updated;
+    return this.botService.updateBot(rawId, body);
   }
 
-  /**
-   * Deletes a bot and unbinds every conversation that pointed at it.
-   *
-   * Unbinding matters: a stale binding would silently fall back to the default
-   * persona, which looks like "my bot turned into nova" rather than an error.
-   * Group rosters are repaired in the same commit: a deleted member is dropped,
-   * a group left with no members is deleted along with its bindings, and a
-   * group whose default speaker disappeared falls back to its first member.
-   */
   async deleteBot(rawId: string): Promise<void> {
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotsDoc);
-      const index = doc.items.findIndex((item) => item.id === rawId);
-      if (index < 0) throw new NotFoundError("Unknown bot");
-      doc.items.splice(index, 1);
-      const bindings = await tx.doc(BotBindingsDoc);
-      bindings.items = bindings.items.filter((item) => item.botId !== rawId);
-
-      const groups = await tx.doc(BotGroupsDoc);
-      const emptied = new Set<string>();
-      groups.items = groups.items.filter((group) => {
-        if (!group.botIds.includes(rawId)) return true;
-        group.botIds = group.botIds.filter((id) => id !== rawId);
-        if (group.botIds.length === 0) {
-          emptied.add(group.id);
-          return false;
-        }
-        if (group.defaultBotId === rawId) group.defaultBotId = group.botIds[0];
-        return true;
-      });
-      if (emptied.size > 0) {
-        const groupBindings = await tx.doc(BotGroupBindingsDoc);
-        groupBindings.items = groupBindings.items.filter((item) => !emptied.has(item.groupId));
-      }
-    }, this.context);
-    this.events.log("bot.deleted", { botId: rawId });
+    return this.botService.deleteBot(rawId);
   }
 
-  /** The bot bound to a conversation, or `undefined` when it uses the persona. */
   async conversationBot(rawId: string): Promise<BotItem | undefined> {
-    const state = await this.harness.snapshot(BotBindingsDoc, this.context);
-    const binding = state?.items.find((item) => item.conversationId === String(rawId));
-    if (!binding) return undefined;
-    return this.requireBot(binding.botId);
+    return this.botService.conversationBot(rawId);
   }
 
-  /**
-   * Binds a conversation to a bot, or clears the binding.
-   *
-   * A bot with its own model also reconfigures the conversation, so picking a
-   * "fast" specialist actually runs on the model it advertises.
-   */
   async bindConversationBot(rawId: string, botId: string | undefined): Promise<void> {
-    const conv = await this.conversation(rawId);
-    void conv;
-    // The default assistant is synthesised from the persona rather than
-    // stored, so selecting it means "clear the binding".
-    if (botId === "default") botId = undefined;
-    let bot: BotItem | undefined;
-    if (botId) {
-      bot = await this.requireBot(botId);
-      if (!bot) throw new NotFoundError("Unknown bot");
-    }
-    await this.harness.commit(async (tx) => {
-      const groups = await tx.doc(BotGroupBindingsDoc);
-      groups.items = groups.items.filter((item) => item.conversationId !== String(rawId));
-      const doc = await tx.doc(BotBindingsDoc);
-      doc.items = doc.items.filter((item) => item.conversationId !== String(rawId));
-      if (bot) doc.items.push({ conversationId: String(rawId), botId: bot.id, updatedAt: Date.now() });
-    }, this.context);
-    if (bot?.provider && bot.modelId) {
-      await this.configure(rawId, { provider: bot.provider, modelId: bot.modelId });
-    }
-    this.events.log("bot.bound", { conversationId: String(rawId), botId: bot?.id ?? null });
+    return this.botService.bindConversationBot(rawId, botId);
   }
-
-  /** Clears a bot binding without touching the group binding. */
-  private async setSpeaker(rawId: string, botId: string): Promise<void> {
-    let bot: BotItem | undefined;
-    if (botId !== "default") {
-      bot = await this.requireBot(botId);
-      if (!bot) throw new NotFoundError("Unknown bot");
-    }
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotBindingsDoc);
-      doc.items = doc.items.filter((item) => item.conversationId !== String(rawId));
-      if (bot) doc.items.push({ conversationId: String(rawId), botId: bot.id, updatedAt: Date.now() });
-    }, this.context);
-    if (bot?.provider && bot.modelId) await this.configure(rawId, { provider: bot.provider, modelId: bot.modelId });
-  }
-
-  // ---- groups -------------------------------------------------------------
 
   async groups(): Promise<BotGroupItem[]> {
-    const state = await this.harness.snapshot(BotGroupsDoc, this.context);
-    return [...(state?.items ?? [])].sort((a, b) => a.createdAt - b.createdAt);
-  }
-
-  private async requireGroup(id: string): Promise<BotGroupItem | undefined> {
-    const state = await this.harness.snapshot(BotGroupsDoc, this.context);
-    return state?.items.find((item) => item.id === id);
-  }
-
-  /** Rejects a roster that names a bot this account does not own. */
-  private async validateMembers(botIds: string[]): Promise<void> {
-    const state = await this.harness.snapshot(BotsDoc, this.context);
-    const owned = new Set((state?.items ?? []).map((item) => item.id));
-    for (const id of botIds) {
-      if (!owned.has(id)) throw new HttpError(400, "a group may only contain this account's bots");
-    }
+    return this.botService.groups();
   }
 
   async createGroup(body: Record<string, unknown>): Promise<BotGroupItem> {
-    const input = readGroupInput(body);
-    await this.validateMembers(input.botIds);
-    let created: BotGroupItem | undefined;
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotGroupsDoc);
-      if (doc.items.length >= MAX_GROUPS) throw new HttpError(400, `At most ${MAX_GROUPS} groups are allowed`);
-      const group = newGroup(input);
-      doc.items.push(group);
-      created = { ...group, botIds: [...group.botIds] };
-    }, this.context);
-    if (!created) throw new Error("Group was not created");
-    this.events.log("group.created", { groupId: created.id, name: created.name });
-    return created;
+    return this.botService.createGroup(body);
   }
 
   async updateGroup(rawId: string, body: Record<string, unknown>): Promise<BotGroupItem> {
-    const input = readGroupInput(body);
-    await this.validateMembers(input.botIds);
-    let updated: BotGroupItem | undefined;
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotGroupsDoc);
-      const group = doc.items.find((item) => item.id === rawId);
-      if (!group) throw new NotFoundError("Unknown group");
-      applyGroupInput(group, input);
-      updated = { ...group, botIds: [...group.botIds] };
-    }, this.context);
-    if (!updated) throw new Error("Group was not updated");
-    this.events.log("group.updated", { groupId: rawId });
-    return updated;
+    return this.botService.updateGroup(rawId, body);
   }
 
-  /** Deleting a group unbinds every conversation that used it, like a bot. */
   async deleteGroup(rawId: string): Promise<void> {
-    await this.harness.commit(async (tx) => {
-      const doc = await tx.doc(BotGroupsDoc);
-      const index = doc.items.findIndex((item) => item.id === rawId);
-      if (index < 0) throw new NotFoundError("Unknown group");
-      doc.items.splice(index, 1);
-      const bindings = await tx.doc(BotGroupBindingsDoc);
-      bindings.items = bindings.items.filter((item) => item.groupId !== rawId);
-    }, this.context);
-    this.events.log("group.deleted", { groupId: rawId });
+    return this.botService.deleteGroup(rawId);
   }
 
   async conversationGroup(rawId: string): Promise<BotGroupItem | undefined> {
-    const state = await this.harness.snapshot(BotGroupBindingsDoc, this.context);
-    const binding = state?.items.find((item) => item.conversationId === String(rawId));
-    if (!binding) return undefined;
-    return this.requireGroup(binding.groupId);
+    return this.botService.conversationGroup(rawId);
   }
 
-  /**
-   * Resolves a channel's stored `agentId` ("bot:<id>" or "group:<id>").
-   *
-   * Returns `undefined` for a stale id rather than throwing: the channel keeps
-   * receiving, it just falls back to the default assistant, which is a better
-   * failure mode than a bot that silently stops answering.
-   */
+  /** Resolves a bot id, throwing when it is not this account's. */
+  async requireBot(rawId: string): Promise<BotItem> {
+    const bot = await this.botService.requireBot(rawId);
+    if (!bot) throw new NotFoundError("Unknown bot");
+    return bot;
+  }
+
   async resolveChannelAgent(agentId: string): Promise<{ kind: "bot" | "group"; id: string; name: string } | undefined> {
-    const separator = agentId.indexOf(":");
-    const kind = agentId.slice(0, separator);
-    const id = agentId.slice(separator + 1);
-    if (separator <= 0 || id.length === 0) return undefined;
-    if (kind === "bot") {
-      const bot = await this.requireBot(id);
-      return bot ? { kind: "bot", id: bot.id, name: bot.name } : undefined;
-    }
-    if (kind === "group") {
-      const group = await this.requireGroup(id);
-      return group ? { kind: "group", id: group.id, name: group.name } : undefined;
-    }
-    return undefined;
+    return this.botService.resolveChannelAgent(agentId);
   }
 
-  /** Applies a resolved channel agent to that channel's own conversation. */
   async applyChannelAgent(
     conversationId: string,
     agent: { kind: "bot" | "group"; id: string },
   ): Promise<void> {
-    if (agent.kind === "group") await this.bindConversationGroup(conversationId, agent.id);
-    else await this.bindConversationBot(conversationId, agent.id);
+    return this.botService.applyChannelAgent(conversationId, agent);
   }
 
-  /**
-   * Binds a conversation to a group and makes its current speaker the default.
-   *
-   * A group and a single bot are mutually exclusive bindings: the group owns
-   * the roster, and the bot binding becomes the *active speaker*. Writing both
-   * in one commit keeps a half-bound conversation from existing.
-   */
   async bindConversationGroup(rawId: string, groupId: string | undefined): Promise<void> {
-    await this.conversation(rawId);
-    let group: BotGroupItem | undefined;
-    if (groupId) {
-      group = await this.requireGroup(groupId);
-      if (!group) throw new NotFoundError("Unknown group");
-    }
-    await this.harness.commit(async (tx) => {
-      const groups = await tx.doc(BotGroupBindingsDoc);
-      groups.items = groups.items.filter((item) => item.conversationId !== String(rawId));
-      if (group) groups.items.push({ conversationId: String(rawId), groupId: group.id, updatedAt: Date.now() });
-      if (!group) return;
-      const bots = await tx.doc(BotBindingsDoc);
-      bots.items = bots.items.filter((item) => item.conversationId !== String(rawId));
-      bots.items.push({ conversationId: String(rawId), botId: group.defaultBotId, updatedAt: Date.now() });
-    }, this.context);
-    if (group) {
-      const bot = await this.requireBot(group.defaultBotId);
-      if (bot?.provider && bot.modelId) await this.configure(rawId, { provider: bot.provider, modelId: bot.modelId });
-    }
-    this.events.log("group.bound", { conversationId: String(rawId), groupId: group?.id ?? null });
+    return this.botService.bindConversationGroup(rawId, groupId);
   }
 
-  /**
-   * Routes a leading `@name` to a member before the turn starts.
-   *
-   * Returns the text the agent should actually receive. When no mention wins,
-   * the default speaker and the original text are kept. The active speaker is
-   * persisted, so the next turn in the same group stays with whoever spoke
-   * last unless a mention changes it.
-   */
   async routeGroupMessage(rawId: string, text: string): Promise<string> {
-    const group = await this.conversationGroup(rawId);
-    if (!group) return text;
-    const state = await this.harness.snapshot(BotsDoc, this.context);
-    const members = (state?.items ?? [])
-      .filter((item) => group.botIds.includes(item.id))
-      .map((item) => ({ id: item.id, name: item.name }));
-    const routed = routeMention(text, members);
-    if (!routed) return text;
-    await this.setSpeaker(rawId, routed.botId);
-    return routed.text;
+    return this.botService.routeGroupMessage(rawId, text);
   }
 
   // ---- goals -------------------------------------------------------------

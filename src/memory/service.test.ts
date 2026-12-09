@@ -9,6 +9,7 @@ import {
   rankMemoryItemsHybrid,
   searchTerms,
   scoreMemoryItem,
+  shouldAutoAccept,
 } from "./service.ts";
 import type { MemoryItem } from "./types.ts";
 
@@ -17,7 +18,7 @@ function item(overrides: Partial<MemoryItem> = {}): MemoryItem {
     id: "memory-1",
     text: "prefers concise Chinese answers",
     kind: "preference",
-    scope: "global",
+    scope: "account",
     tags: [],
     source: "user",
     confidence: 1,
@@ -84,7 +85,7 @@ test("legacy facts migrate into global structured facts", () => {
     updatedAt: 20,
   });
   assert.equal(migrated.kind, "fact");
-  assert.equal(migrated.scope, "global");
+  assert.equal(migrated.scope, "account");
   assert.equal(migrated.confidence, 1);
   assert.equal(migrated.revision, 1);
   assert.deepEqual(migrated.tags, ["drink"]);
@@ -148,4 +149,11 @@ test("a vector hit below the floor does not surface an unrelated memory", () => 
   const unrelated = item({ id: "unrelated", text: "dentist appointment", kind: "event" });
   const ranked = rankMemoryItemsHybrid([unrelated], "deploy", {}, new Map([["unrelated", 0.2]]));
   assert.deepEqual(ranked, []);
+});
+
+test("auto-accept fires at or above the threshold and never when it is disabled", () => {
+  assert.equal(shouldAutoAccept(0.8, 0.8), true);
+  assert.equal(shouldAutoAccept(0.79, 0.8), false);
+  assert.equal(shouldAutoAccept(1, 0), false);
+  assert.equal(shouldAutoAccept(1, 2), false);
 });

@@ -1,4 +1,4 @@
-import { MEMORY_KINDS, MEMORY_SCOPES, type MemoryItem, type MemoryKind, type MemoryScope, type MemorySource } from "./types.ts";
+import { MEMORY_KINDS, normalizeScope, type MemoryItem, type MemoryKind, type MemoryScope, type MemorySource } from "./types.ts";
 import { clampConfidence } from "./service.ts";
 
 /**
@@ -54,11 +54,12 @@ function kindOf(value: unknown): MemoryKind {
 }
 
 function scopeOf(value: unknown): MemoryScope {
-  return MEMORY_SCOPES.includes(value as MemoryScope) ? (value as MemoryScope) : "global";
+  // Imports from an older export say `global`; normalization maps it to account.
+  return normalizeScope(value);
 }
 
 function sourceOf(value: unknown): MemorySource {
-  return value === "agent" || value === "import" || value === "user" ? value : "import";
+  return value === "agent" || value === "import" || value === "user" || value === "import-legacy" ? value : "import";
 }
 
 export function exportMemory(items: readonly MemoryItem[], now = new Date()): MemoryExport {

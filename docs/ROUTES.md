@@ -1,9 +1,11 @@
 # HTTP Route Inventory
 
-Complete inventory of the HTTP surface exposed by `src/server.ts`. The route
-patterns and the access column are authoritative; the doc deliberately names
-the symbol that owns each behaviour instead of a line number, so it does not go
-stale when the file is edited.
+Complete inventory of the HTTP surface. The route patterns and the access
+column are authoritative; the doc deliberately names the symbol that owns each
+behaviour instead of a line number, so it does not go stale when the file is
+edited. The routes live in `src/routes/`, one module per resource, and
+`src/routes/index.ts` is the ordered dispatcher; `src/server.ts` only boots and
+gates.
 
 ## How routing works
 
@@ -13,15 +15,16 @@ stale when the file is edited.
 | Stage | Behaviour |
 | --- | --- |
 | Static files | `GET` requests outside `/api/` are offered to `serveStatic`. |
+| CSRF gate | An authenticated mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) must echo `nova_csrf` in `X-Nova-CSRF` and pass the HMAC check, else `403`. It runs before every handler, auth and admin included; `/api/auth/login` and `/api/auth/register` are exempt because no session exists yet to bind a token. |
 | Auth routes | `/api/auth/*` and `/api/admin/*` go to `handleAuthRoutes`; login, register and `/api/health` are reachable without a session. |
 | Session gate | Every other `/api/*` path needs a valid `nova_session` cookie, else `401`. |
-| CSRF gate | A mutating request (`POST`/`PUT`/`PATCH`/`DELETE`) must echo `nova_csrf` in `X-Nova-CSRF` and pass the HMAC check, else `403`. |
 | Shard dispatch | `registry.acquire(userId)` opens that account's `AgentHost`, then `handleApi` runs against it. |
 | Fallback | Anything else returns `404 {"error":"Not found"}`. |
 
-Inside `handleApi` a request is matched by a linear chain of `if` statements and
-regular expressions. Unmatched API paths fall through to the tail of `handleApi`
-and throw `HttpError(404, "Unknown API route")`. Errors are translated centrally
+Inside `handleApiRoutes` a request runs the module list in `src/routes/index.ts`
+in order, and the first module that claims it ends the response. Unmatched API
+paths fall through every module and the dispatcher throws `HttpError(404,
+"Unknown API route")`. Errors are translated centrally
 in the `catch` block of the request handler in `startServer`: `NotFoundError`
 becomes `404`, `HttpError` keeps its status, anything else becomes `500`.
 
@@ -144,8 +147,26 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 66 | PUT | `/api/workspace/file` | yes | `host.writeWorkspaceFile` | no | no | account |
 | 67 | POST | `/api/workspace/move` | yes | `host.renameWorkspaceEntry` | no | no | account |
 | 68 | DELETE | `/api/workspace/file` | yes | `host.deleteWorkspaceEntry` | no | no | account |
+| 69 | POST | `/api/workspace/upload` | yes | `host.uploadWorkspaceFile` | no | no | account |
 
-Totals: 79 shard-scoped API routes, of which 47 are mutating and 2 are SSE
+## Routes added with P1
+
+| # | Method | Path pattern | Mutating | Host method(s) | URL id | SSE | Access |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 69 | GET | `/api/memory/export` | no | `host.exportMemory` | no | no | account |
+| 70 | POST | `/api/memory/import` | yes | `host.importMemory` | no | no | account |
+| 71 | GET | `/api/memory/about` | no | `host.memoryAbout` | no | no | account |
+| 72 | POST | `/api/memory/:id/accept` | yes | `host.decideMemoryProposal` | memory id | no | account |
+| 73 | POST | `/api/memory/:id/reject` | yes | `host.decideMemoryProposal` | memory id | no | account |
+| 74 | GET | `/api/inbox` | no | `host.inbox` | no | no | account |
+| 75 | POST | `/api/inbox/:id/done` | yes | `host.decideInbox` | inbox item id | no | account |
+| 76 | POST | `/api/inbox/:id/snooze` | yes | `host.decideInbox` | inbox item id | no | account |
+| 77 | GET | `/api/heartbeat` | no | `host.heartbeatStatus` | no | no | account |
+| 78 | POST | `/api/heartbeat` | yes | `host.heartbeat` | no | no | account |
+| 79 | GET | `/api/canvases` | no | `listCanvases` over `host.config.workspaceDir` | no | no | account |
+| 80 | GET | `/api/canvases/preview` | no | `readCanvas` over `host.config.workspaceDir` | canvas id (query) | no | account |
+
+Totals: 91 shard-scoped API routes, of which 53 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -170,6 +191,11 @@ Notes on individual handlers:
 - `/api/workspace/search` and the agent's `search_files` tool call the same
   walker in `src/workspace/search.ts`, so both apply the same skip list, file
   size cap and result limit.
+- `/api/canvases/preview` is the only route that answers `text/html`. It sends
+  `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; …`, so
+  the page gets an opaque origin and no network access even when opened in its
+  own tab. An invalid id is `400`; an unknown one is `404`; another account's id
+  is also `404` because the workspace is a different shard.
 
 ## Static routes
 
@@ -222,6 +248,10 @@ the CSRF header.
 | PUT | `/api/admin/model` | yes | admin | Save the instance model settings; audited, then idle shards reopen with them. |
 | DELETE | `/api/admin/model` | yes | admin | Clear the stored settings and fall back to environment or pi config. |
 | POST | `/api/admin/model/test` | yes | admin | Send one minimal completion using the stored settings or the unsaved draft in the body; `200` when the provider answers, `502` with its message when it does not. |
+| GET | `/api/admin/runtime` | no | admin | The live data directory and workspace, the external settings file, and the saved draft. |
+| PUT | `/api/admin/runtime` | yes | admin | Save absolute data-directory and workspace paths to the external runtime file; takes effect on restart. |
+| POST | `/api/admin/restart` | yes | admin | Ask the process to exit so the desktop supervisor or process manager starts it again. |
+| GET | `/api/handoffs` | no | account | The delegation audit rows, newest first: from/to bot, grant, depth and result. |
 
 `/api/admin/model` is instance-level, not per account: the model choice lives in
 `auth.sqlite` and every shard uses it. Saving while a shard is mid-turn leaves

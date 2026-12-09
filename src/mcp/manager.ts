@@ -20,9 +20,7 @@ import {
   type McpLoopbackCallback,
   type McpOAuthSettings,
   type OAuthChallenge,
-  type OAuthTokens,
   type McpAuthorizationResponse,
-  type McpSignInRedirect,
 } from "@earendil-works/pi-mcp/oauth";
 import { McpAuthRequiredError } from "@earendil-works/pi-mcp";
 import { NotFoundError } from "../errors.ts";

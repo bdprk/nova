@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -20,7 +20,7 @@ async function policyWith(rules: Parameters<PolicyEngine["save"]>[0]): Promise<P
   return engine;
 }
 
-type BeforeTool = (call: unknown) => { block?: string; arguments?: Record<string, unknown> } | undefined;
+type BeforeTool = (call: unknown, api?: unknown) => { block?: string; arguments?: Record<string, unknown> } | undefined | Promise<{ block?: string; arguments?: Record<string, unknown> } | undefined>;
 type AfterTool = (call: unknown, result: unknown) => unknown;
 
 function hooksOf(extension: ReturnType<typeof createGuardExtension>): {
@@ -55,16 +55,16 @@ test("a deny rule blocks the call before it runs", async () => {
     rules: [{ id: "deny-secrets", match: { tool: "read_file", pathPrefix: "secrets" }, action: "deny" }],
   });
   const { beforeTool } = hooksOf(createGuardExtension(policy));
-  const blocked = beforeTool({ name: "read_file", arguments: { path: "secrets/key.txt" } });
+  const blocked = await beforeTool({ name: "read_file", arguments: { path: "secrets/key.txt" } });
   assert.match(blocked?.block ?? "", /denied by policy/);
   assert.match(blocked?.block ?? "", /deny-secrets/);
-  assert.equal(beforeTool({ name: "read_file", arguments: { path: "notes.md" } }), undefined);
+  assert.equal(await beforeTool({ name: "read_file", arguments: { path: "notes.md" } }), undefined);
 });
 
 test("defaultAction deny blocks tools no rule mentions", async () => {
   const policy = await policyWith({ version: 1, defaultAction: "deny", rules: [] });
   const { beforeTool } = hooksOf(createGuardExtension(policy));
-  assert.match(beforeTool({ name: "web_search", arguments: {} })?.block ?? "", /denied by policy/);
+  assert.match((await beforeTool({ name: "web_search", arguments: {} }))?.block ?? "", /denied by policy/);
 });
 
 test("ask blocks a tool that cannot ask, but not one that gates itself", async () => {
@@ -77,9 +77,9 @@ test("ask blocks a tool that cannot ask, but not one that gates itself", async (
     ],
   });
   const { beforeTool } = hooksOf(createGuardExtension(policy));
-  assert.match(beforeTool({ name: "mcp_call", arguments: {} })?.block ?? "", /requires approval/);
+  assert.match((await beforeTool({ name: "mcp_call", arguments: {} }))?.block ?? "", /requires approval/);
   // write_file shows its own approval card, so the guard must step aside.
-  assert.equal(beforeTool({ name: "write_file", arguments: { path: "a.md" } }), undefined);
+  assert.equal(await beforeTool({ name: "write_file", arguments: { path: "a.md" } }), undefined);
 });
 
 test("a policy that cannot be evaluated fails closed", async () => {
@@ -88,7 +88,7 @@ test("a policy that cannot be evaluated fails closed", async () => {
     throw new Error("broken rule");
   };
   const { beforeTool } = hooksOf(createGuardExtension(policy));
-  assert.match(beforeTool({ name: "read_file", arguments: { path: "a.md" } })?.block ?? "", /policy evaluation failed/);
+  assert.match((await beforeTool({ name: "read_file", arguments: { path: "a.md" } }))?.block ?? "", /policy evaluation failed/);
 });
 
 test("oversized results are cut with a marker the model can see", () => {

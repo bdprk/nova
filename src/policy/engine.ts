@@ -177,7 +177,54 @@ export class PolicyEngine {
     return structuredClone(this.config);
   }
 
+  /**
+   * Tools the owner allowed for the rest of this process.
+   *
+   * The trust ladder's middle rung: a decision holds for the session without
+   * writing a permanent rule, so it survives neither a restart nor a reload of
+   * the policy file. That is deliberate — "allow for now" must not accumulate
+   * into an unexamined allowlist.
+   */
+  private readonly sessionAllows = new Set<string>();
+
+  /** Allows one tool until the process exits. */
+  allowForSession(tool: string): void {
+    this.sessionAllows.add(tool);
+  }
+
+  /** Tools allowed for this session, for the UI to show and revoke. */
+  sessionAllowlist(): string[] {
+    return [...this.sessionAllows];
+  }
+
+  /**
+   * Appends a permanent allow rule for one tool.
+   *
+   * `createdBy` is kept so the audit trail can say which approval created it; a
+   * rule a person did not write should be identifiable as such. An existing
+   * allow rule for the same tool is reused rather than duplicated.
+   */
+  async allowAlways(tool: string, createdBy?: string): Promise<PolicyRule> {
+    const id = `allow-${tool}`.replace(/[^a-zA-Z0-9_.-]/g, "-");
+    const existing = this.config.rules.find((rule) => rule.id === id);
+    if (existing) return existing;
+    const rule: PolicyRule = {
+      id,
+      match: { tool },
+      action: "allow",
+      reason: createdBy ? `approved by ${createdBy}` : "approved by the user",
+    };
+    const next: PolicyConfig = { ...this.config, rules: [rule, ...this.config.rules] };
+    await this.save(next);
+    return rule;
+  }
+
   evaluate(context: PolicyContext): PolicyDecision {
+    // A session allow outranks the rule list: the owner just answered for this
+    // tool, and asking again in the same sitting would be noise.
+    if (this.sessionAllows.has(context.tool)) {
+      return { action: "allow", ruleId: "session-allow", reason: "allowed for this session" };
+    }
     for (const rule of this.config.rules) {
       if (!this.matches(rule, context)) continue;
       return {

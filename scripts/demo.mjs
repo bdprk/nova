@@ -21,6 +21,9 @@ const env = {
   ...process.env,
   NOVA_PORT: String(port),
   NOVA_DATA_DIR: dataDir,
+    // Tests must not read the operator runtime file; its paths would win over
+    // the throwaway directory this script chose.
+    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
   NOVA_CHANNELS_AUTOSTART: "false",
   NOVA_SANDBOX: "none",
   NOVA_MEMORY_VECTORS: "lexical",
@@ -177,6 +180,14 @@ try {
     "transcript search scanned every conversation",
     `${search.scanned} conversation(s), ${search.hits.length} hit(s) for "demo"`,
   );
+
+  const inbox = await call("/api/inbox");
+  if (typeof inbox.count !== "number" || !inbox.brief) throw new Error("inbox returned an unexpected shape");
+  step(16, "inbox projects what needs the owner", `${inbox.count} waiting · ${inbox.brief.waiting.approvals} approval(s)`);
+
+  const heartbeat = await call("/api/heartbeat");
+  if (typeof heartbeat.enabled !== "boolean") throw new Error("heartbeat status returned an unexpected shape");
+  step(17, "heartbeat reports its decision", `${heartbeat.enabled ? "on" : "off"} · ${heartbeat.decision.reason}`);
 
   console.log("\nDemo complete. The instance was temporary and has been removed.");
 } catch (error) {

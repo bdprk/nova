@@ -29,6 +29,8 @@ export class ShardScheduler {
   private running = false;
   private closed = false;
   private readonly wokenAt = new Map<string, number>();
+  /** When each shard last ran a heartbeat, so it fires on its own cadence. */
+  private readonly heartbeatAt = new Map<string, number>();
 
   constructor(config: NovaConfig, registry: HostRegistry, options: SchedulerOptions = {}) {
     this.config = config;
@@ -58,6 +60,9 @@ export class ShardScheduler {
       const ids = await this.shardIds();
       for (const id of ids) {
         if (this.closed) return;
+        // The heartbeat runs whether or not there is queued work: its job is to
+        // notice things the owner has not asked about yet.
+        await this.maybeHeartbeat(id);
         const due = await this.hasDueWork(id);
         if (due) {
           await this.registry.acquire(id).catch((error) => {
@@ -70,6 +75,26 @@ export class ShardScheduler {
       }
     } finally {
       this.running = false;
+    }
+  }
+
+  /**
+   * Runs one shard's heartbeat when its interval has elapsed.
+   *
+   * Failures are reported and swallowed: a heartbeat must never take the
+   * scheduler down, and the next tick tries again.
+   */
+  private async maybeHeartbeat(id: string): Promise<void> {
+    if (!this.config.heartbeatEnabled) return;
+    const last = this.heartbeatAt.get(id) ?? 0;
+    const now = Date.now();
+    if (now - last < this.config.heartbeatIntervalMs) return;
+    this.heartbeatAt.set(id, now);
+    try {
+      const host = await this.registry.acquire(id);
+      await host.heartbeat(now);
+    } catch (error) {
+      console.warn(`[nova] heartbeat failed for shard ${id}`, error);
     }
   }
 

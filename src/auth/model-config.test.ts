@@ -63,6 +63,27 @@ test("saving without a key keeps the key already stored", () => {
   }
 });
 
+test("an explicit wire is stored and shown, and an unknown wire is refused", () => {
+  const { store, dir } = tempStore();
+  try {
+    writeModelConfig(store, {
+      provider: "gateway",
+      model: "claude-sonnet",
+      baseUrl: "https://gateway.example/v1",
+      wire: "anthropic",
+    });
+    assert.equal(readModelConfig(store)?.wire, "anthropic");
+    assert.equal(publicModelConfig(store)?.wire, "anthropic");
+    assert.throws(
+      () => writeModelConfig(store, { provider: "gateway", model: "x", wire: "soap" }),
+      (error: unknown) => error instanceof HttpError && error.status === 400,
+    );
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("clearing removes every stored field", () => {
   const { store, dir } = tempStore();
   try {
