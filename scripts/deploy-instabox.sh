@@ -26,8 +26,8 @@ fi
 
 echo "==> packaging ${root} (${RELEASE})"
 tar --exclude=./node_modules --exclude=./data --exclude=./.git --exclude=./.env \
-    --exclude=./nova.config.json --exclude=./agent-failure-log --exclude=./desktop/build \
-    --exclude=./desktop/resources --exclude=./docs/screenshots \
+    --exclude=./nova.config.json --exclude=./agent-failure-log --exclude=./.tinycode \
+    --exclude=./desktop/build --exclude=./desktop/resources --exclude=./docs/screenshots \
     -czf - -C "$root" . | ssh "${SSH_ARGS[@]}" "$SSH_ALIAS" \
   "set -e; app=\"\$HOME/${APP_DIR}\"; prev=\"\$HOME/${APP_DIR}.prev\"; rm -rf \"\$prev\"; if [ -d \"\$app\" ]; then mv \"\$app\" \"\$prev\"; fi; mkdir -p \"\$app\"; tar xzf - -C \"\$app\"; printf '%s\n' '${RELEASE}' > \"\$app/.release\""
 
