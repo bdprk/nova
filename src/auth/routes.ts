@@ -243,6 +243,7 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/runtime" && method === "GET") {
     if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
     sendJson(res, 200, {
       dataDir: service.config.dataDir,
       workspaceDir: service.config.workspaceDir,
@@ -254,6 +255,7 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/runtime" && method === "PUT") {
     if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
     const body = await readJson(req);
     const saved = writeRuntimeSettings(body);
     service.store.audit(principal.user.id, "runtime_config", null, JSON.stringify(saved));

@@ -4863,7 +4863,7 @@
         ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
       </div>
       <div id="modelPanel"></div>
-      <div id="runtimePanel"></div>
+      ${user?.role === "admin" ? '<div id="runtimePanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
       <div id="personaPanel"></div>
@@ -4881,11 +4881,13 @@
         </select>
       </div>
       <div class="section-title">服务</div>
-      <div class="kv"><span>模型来源</span><span>${escapeHtml(health.source || "")}</span></div>
       <div class="kv"><span>Provider</span><span>${escapeHtml(health.provider || "")}</span></div>
       <div class="kv"><span>默认模型</span><span>${escapeHtml(health.modelName || "")}</span></div>
+      ${user?.role === "admin" ? `
+      <div class="kv"><span>模型来源</span><span>${escapeHtml(health.source || "")}</span></div>
       <div class="kv"><span>数据目录</span><span title="${escapeHtml(health.storage || "")}">${escapeHtml(health.storage || "")}</span></div>
       <div class="kv"><span>工作区</span><span title="${escapeHtml(health.workspace || "")}">${escapeHtml(health.workspace || "")}</span></div>
+      ` : ""}
       <div class="kv"><span>命令执行</span><span><span class="sandbox-badge${
         sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn"
       }">${escapeHtml(sandboxSummary(sandbox))}</span></span></div>
@@ -5026,7 +5028,7 @@
       void loadAuditPanel();
     }
     void loadModelPanel();
-    void loadRuntimePanel();
+    if (user?.role === "admin") void loadRuntimePanel();
     void loadPersonaPanel();
     void loadPolicyPanel();
   }
