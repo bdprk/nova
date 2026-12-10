@@ -604,6 +604,13 @@ try {
   await sleep(300);
   await evaluate(cdp, `document.querySelector("#drawerClose")?.click()`);
   await sleep(200);
+  // The desktop webview at the size a 125% laptop grants it: one page-drawn
+// title row, compact rail, conversation list still readable, composer in view.
+await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1266, height: 620, deviceScaleFactor: 1, mobile: false });
+  await evaluate(cdp, `document.body.classList.add("desktop-shell")`);
+  await sleep(350);
+  await shot(cdp, "desktop", { width: 1266, height: 620 });
+  await evaluate(cdp, `document.body.classList.remove("desktop-shell")`);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true });
   await sleep(400);
   await evaluate(cdp, `document.querySelector("#menuBtn")?.click()`);

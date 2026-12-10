@@ -1257,6 +1257,7 @@
     const group = activeGroup();
     const label = group ? group.name : active.name;
     els.botSwitchLabel.textContent = label;
+    els.botSwitchAvatar.classList.toggle("group", Boolean(group));
     if (group) {
       els.botSwitchAvatar.innerHTML = groupFaces(group);
       els.botSwitchAvatar.style.setProperty("--bot-color", "#0f766e");
@@ -2068,6 +2069,31 @@
       if (!files || files.length === 0) return;
       void uploadDroppedFiles(files);
     });
+  }
+
+  // The desktop hides the system caption buttons and draws its own, so the
+  // strip above the app belongs to nova alone. The MyGo bridge is the only
+  // window API here; in a browser these controls never render.
+  function bindWindowControls() {
+    const controls = window.mygo?.window;
+    if (!document.body.classList.contains("desktop-shell") || !controls) return;
+    const maxButton = $("#winMax");
+    const syncMaximized = async () => {
+      if (!maxButton) return;
+      try {
+        maxButton.dataset.maximized = String(await controls.isMaximized());
+      } catch {
+        delete maxButton.dataset.maximized;
+      }
+    };
+    $("#winMin")?.addEventListener("click", () => void controls.minimize());
+    maxButton?.addEventListener("click", async () => {
+      await controls.toggleMaximize();
+      await syncMaximized();
+    });
+    $("#winClose")?.addEventListener("click", () => void controls.close());
+    window.addEventListener("resize", () => void syncMaximized());
+    void syncMaximized();
   }
 
   function bindComposerAttach() {
@@ -5505,6 +5531,7 @@
   els.sendBtn.addEventListener("click", () => void sendMessage(els.input.value));
   bindComposerDrop();
   bindComposerAttach();
+  bindWindowControls();
   els.input.addEventListener("input", resizeInput);
   els.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
