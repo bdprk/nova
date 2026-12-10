@@ -307,7 +307,8 @@ export async function handleAuthRoutes(
     upsertModelProfile(service.store, saved, principal.user.id);
     if (principal.user.role === "admin") writeModelConfig(service.store, body);
     service.store.audit(principal.user.id, "model_config", null, "updated");
-    const busy = await service.reloadModel();
+    const reloaded = await service.registry.reloadUser(principal.user.id);
+    const busy = principal.user.role === "admin" ? await service.reloadModel() : (reloaded ? [] : [principal.user.id]);
     sendJson(res, 200, {
       model: publicModelConfig(service.store, principal.user.id) ?? null,
       profiles: publicModelProfiles(service.store, principal.user.id),
@@ -324,7 +325,8 @@ export async function handleAuthRoutes(
     const selected = selectModelProfile(service.store, id, principal.user.id);
     if (!selected) throw new HttpError(404, "model profile not found");
     if (principal.user.role === "admin") writeModelConfig(service.store, selected);
-    const busy = await service.reloadModel();
+    const reloaded = await service.registry.reloadUser(principal.user.id);
+    const busy = principal.user.role === "admin" ? await service.reloadModel() : (reloaded ? [] : [principal.user.id]);
     sendJson(res, 200, {
       model: publicModelConfig(service.store, principal.user.id) ?? null,
       profiles: publicModelProfiles(service.store, principal.user.id),
@@ -350,7 +352,8 @@ export async function handleAuthRoutes(
     clearModelConfig(service.store, principal.user.id);
     if (principal.user.role === "admin") clearModelConfig(service.store);
     service.store.audit(principal.user.id, "model_config", null, "cleared");
-    const busy = await service.reloadModel();
+    const reloaded = await service.registry.reloadUser(principal.user.id);
+    const busy = principal.user.role === "admin" ? await service.reloadModel() : (reloaded ? [] : [principal.user.id]);
     sendJson(res, 200, { model: null, ready: service.modelStatus().ready, busy });
     return true;
   }

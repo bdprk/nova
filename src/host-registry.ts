@@ -13,6 +13,8 @@ export type HostRegistryOptions = {
   maxHosts?: number;
   /** How often the idle sweeper runs. */
   sweepMs?: number;
+  /** Optional per-user config overlay (e.g. per-account model & API key). */
+  resolveUserConfig?: (userId: string, config: NovaConfig) => NovaConfig;
 };
 
 type Entry = {
@@ -39,6 +41,7 @@ export class HostRegistry {
   private base: NovaConfig;
   private readonly idleMs: number;
   private readonly maxHosts: number;
+  private readonly resolveUserConfig?: (userId: string, config: NovaConfig) => NovaConfig;
   private readonly entries = new Map<string, Entry>();
   private readonly opening = new Map<string, Promise<AgentHost>>();
   private readonly sweeper: NodeJS.Timeout;
@@ -48,6 +51,7 @@ export class HostRegistry {
     this.base = base;
     this.idleMs = options.idleMs ?? 30 * 60_000;
     this.maxHosts = Math.max(1, options.maxHosts ?? 20);
+    this.resolveUserConfig = options.resolveUserConfig;
     const sweepMs = options.sweepMs ?? 60_000;
     this.sweeper = setInterval(() => void this.sweep(), sweepMs);
     this.sweeper.unref?.();
@@ -95,10 +99,21 @@ export class HostRegistry {
   private async openShard(userId: string): Promise<AgentHost> {
     await this.evictIfNeeded();
     HostRegistry.ensureShard(this.base, userId);
-    const config = HostRegistry.shardConfig(this.base, userId);
+    const baseShard = HostRegistry.shardConfig(this.base, userId);
+    const config = this.resolveUserConfig ? this.resolveUserConfig(userId, baseShard) : baseShard;
     const host = await AgentHost.open(config);
     this.entries.set(userId, { host, lastUsed: Date.now(), config });
     return host;
+  }
+
+  /** Reloads a single user's shard if idle so per-user model changes take effect immediately. */
+  async reloadUser(userId: string): Promise<boolean> {
+    const entry = this.entries.get(userId);
+    if (!entry) return true;
+    if (await entry.host.hasLiveWork()) return false;
+    this.entries.delete(userId);
+    await entry.host.close();
+    return true;
   }
 
   /** Number of open shards. */
