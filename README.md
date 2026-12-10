@@ -537,6 +537,19 @@ on the same data directory, the approval is decided in the new process, and the
 resumed run must write the file, record its memory and charge the ledger.
 Without the `NOVA_LIVE_*` variables both scripts print `SKIP`.
 
+A project-local verification skill lives at
+[`.cursor/skills/verify-nova/`](.cursor/skills/verify-nova/SKILL.md). It launches
+a disposable instance with a loopback stub model, drives one feature through
+headless Chrome, and writes a screenshot plus evidence under its `artifacts/`
+directory:
+
+```bash
+node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=workspace
+node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=canvas
+node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=chat
+node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=memory
+```
+
 `npm run test:telegram` closes the loop that no other check touches: a local
 Telegram Bot API stand-in long-polls, nova's real adapter receives the update,
 claims the sender as the channel owner, runs an agent turn against a stub model,
