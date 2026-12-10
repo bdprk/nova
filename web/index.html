@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light" />
-    <meta name="theme-color" content="#f6f7f9" />
+    <meta name="theme-color" content="#fcfcfc" />
     <title>nova</title>
     <link rel="icon" href="/icon.png" type="image/png" />
     <link rel="manifest" href="/manifest.webmanifest" />
@@ -17,9 +17,12 @@
   </head>
   <body>
     <div class="app" id="app">
+      <div class="app-titlebar" id="appTitlebar" aria-hidden="true">
+        <span class="app-titlebar-brand"><img src="/brand.svg" alt="" /><span>nova</span></span>
+      </div>
       <aside class="sidebar" id="sidebar">
         <div class="brand">
-          <span class="brand-mark" aria-hidden="true">n</span>
+          <span class="brand-mark" aria-hidden="true"><img src="/brand.svg" alt="" /></span>
           <h1>nova</h1>
           <button class="icon-btn sidebar-close" id="sidebarClose" title="收起侧栏" aria-label="收起侧栏">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
@@ -171,7 +174,10 @@
         <section class="messages" id="messages" aria-live="polite">
           <div class="message-column" id="messageList"></div>
           <div class="empty-state" id="emptyState" hidden>
-            <div class="empty-wordmark" id="emptyWordmark"><span>nova</span><i></i></div>
+            <div class="empty-hero">
+              <img class="empty-robot" src="/nova-bot.svg" alt="" />
+              <div class="empty-wordmark" id="emptyWordmark"><span>nova</span><i></i></div>
+            </div>
             <div class="prompt-list">
               <button class="prompt-line" data-prompt="记住：我偏好简洁的中文回答，重要结论放在最前面。">记住一条偏好</button>
               <button class="prompt-line" data-prompt="10 分钟后提醒我喝杯水。">设一个十分钟的提醒</button>
@@ -187,6 +193,10 @@
           <div class="composer-members" id="composerMembers" hidden></div>
           <div class="composer-box" id="composerBox" data-drop="1">
             <div class="composer-drop" id="composerDrop" hidden>松开，把文件放进工作区</div>
+            <button class="attach-btn" id="attachBtn" title="添加文件到工作区" aria-label="添加文件">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.3-8.3"/></svg>
+            </button>
+            <input id="attachInput" type="file" multiple hidden />
             <textarea id="input" rows="1" placeholder="给 nova 发消息" aria-label="消息"></textarea>
             <button class="send-btn" id="sendBtn" title="发送" aria-label="发送" disabled>
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
@@ -229,7 +239,7 @@
 <div class="auth-gate" id="authGate" hidden>
       <div class="auth-card">
         <div class="auth-brand">
-          <span class="auth-mark" aria-hidden="true">n</span>
+          <span class="auth-mark" aria-hidden="true"><img src="/brand.svg" alt="" /></span>
           <h1>nova</h1>
           <p id="authSubtitle">登录你的工作台</p>
         </div>

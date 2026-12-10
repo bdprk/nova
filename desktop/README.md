@@ -10,6 +10,8 @@ A native Windows desktop app that wraps the nova web UI and manages its local ba
 - System tray: left-click shows/hides the window; right-click opens a menu with a quit item.
 - Closing the window hides it to the tray; "Quit" in the tray menu really exits.
 - Sets itself to start when you log in (`mygo.App.SetOpenAtLogin(true)`).
+- Hides MyGo's native title strip and draws one brand row in the page, so the
+  desktop window does not show “nova” twice.
 - Optional remote tunnel: when `NOVA_REMOTE=1`, a Go-managed `ssh -R 127.0.0.1:13425:127.0.0.1:3425` keeps the Huawei VPS connection alive (replaces the old PowerShell/Startup script).
 - Exposes MyGo bindings `Control.Status`, `Control.RestartBackend`, `Control.Quit`, `Control.TunnelStatus`, `Control.StartTunnel`, `Control.StopTunnel` to the trusted page, plus a `status` event.
 
@@ -88,5 +90,5 @@ The username/password for the HTTPS site are the same as before and are stored o
 - `tunnel.go` — optional reverse SSH tunnel manager
 - `mygo.json` — app identity/icon/packaging
 - `resources/app/` — bundled Node backend
-- `resources/icon.png` — app/installer icon (dark tile, Geist "n", single blue accent)
+- `resources/icon.png` — app/installer icon (dark tile, robot face, single blue accent)
 - `../integrations/magpie-agent` — Magpie agent plugin (nova row + model picker)

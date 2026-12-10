@@ -24,6 +24,8 @@ function serveStatic(res: ServerResponse, pathname: string): boolean {
     "/index.html": "index.html",
     "/app.js": "app.js",
     "/bot-faces.js": "bot-faces.js",
+    "/brand.svg": "brand.svg",
+    "/nova-bot.svg": "nova-bot.svg",
     "/styles.css": "styles.css",
     "/favicon.svg": "favicon.svg",
     "/icon.png": "icon.png",

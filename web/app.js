@@ -2,6 +2,13 @@
 (() => {
   "use strict";
 
+  // MyGo injects this before the page scripts; the desktop draws a single
+  // brand row and hides the duplicate sidebar brand. `window.mygo` is the
+  // bridge itself, kept as a fallback if the preload flag is stripped.
+  if (window.__novaDesktop === true || window.mygo) {
+    document.body.classList.add("desktop-shell");
+  }
+
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -1173,6 +1180,9 @@
 
   function botAvatar(bot, size = "") {
     const color = /^#[0-9a-f]{6}$/i.test(bot.color || "") ? bot.color : "#111827";
+    if (bot.isDefault) {
+      return `<span class="bot-avatar brand-face ${size}" aria-hidden="true"><img src="/brand.svg" alt="" /></span>`;
+    }
     const shape = faceOf(bot);
     if (shape) {
       return `<span class="bot-avatar face ${size}" style="--bot-color:${color}" data-face="${escapeHtml(shape)}" aria-hidden="true">${(window.NovaFaces?.faceSvg?.(shape, color) ?? "")}</span>`;
@@ -2057,6 +2067,18 @@
       const files = event.dataTransfer?.files;
       if (!files || files.length === 0) return;
       void uploadDroppedFiles(files);
+    });
+  }
+
+  function bindComposerAttach() {
+    const button = $("#attachBtn");
+    const input = $("#attachInput");
+    if (!button || !input) return;
+    button.addEventListener("click", () => input.click());
+    input.addEventListener("change", () => {
+      const files = input.files;
+      if (files && files.length > 0) void uploadDroppedFiles(files);
+      input.value = "";
     });
   }
 
@@ -5156,6 +5178,14 @@
     // need one key and nothing else. Anything else stays reachable by typing.
     const presets = [
       { id: "openai", label: "OpenAI", model: "gpt-5.1", baseUrl: "https://api.openai.com/v1", wire: "openai" },
+      {
+        id: "openai-compatible",
+        label: "OpenAI 兼容（自定义 URL）",
+        provider: "openai",
+        model: "",
+        baseUrl: "",
+        wire: "openai",
+      },
       { id: "anthropic", label: "Anthropic", model: "claude-sonnet-4-5", baseUrl: "", wire: "anthropic" },
       { id: "deepseek", label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com" },
       { id: "openrouter", label: "OpenRouter", model: "deepseek/deepseek-chat", baseUrl: "https://openrouter.ai/api/v1" },
@@ -5210,7 +5240,7 @@
     $("#modelPreset", panel)?.addEventListener("change", (event) => {
       const preset = presets.find((entry) => entry.id === event.target.value);
       if (!preset) return;
-      $("#modelProvider", panel).value = preset.id;
+      $("#modelProvider", panel).value = preset.provider || preset.id;
       $("#modelBaseUrl", panel).value = preset.baseUrl;
       $("#modelWire", panel).value = preset.wire || "";
       // Do not overwrite a model the operator already typed.
@@ -5474,6 +5504,7 @@
   els.stopBtn.addEventListener("click", () => void stopRun());
   els.sendBtn.addEventListener("click", () => void sendMessage(els.input.value));
   bindComposerDrop();
+  bindComposerAttach();
   els.input.addEventListener("input", resizeInput);
   els.input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {

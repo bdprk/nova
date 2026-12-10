@@ -406,12 +406,17 @@ func main() {
 		win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     "nova",
 			URL:       backendURL,
-			Page:      mygo.PageOptions{TrustedOrigins: []string{backendURL}},
+			Page:      mygo.PageOptions{TrustedOrigins: []string{backendURL}, PreloadScript: "window.__novaDesktop = true;"},
 			Width:     1280,
 			Height:    820,
 			MinWidth:  860,
 			MinHeight: 600,
 			StateKey:  "nova-main",
+			// The page draws the single brand row; the native title strip would
+			// repeat "nova" directly above it.
+			TitleBarStyle:   mygo.TitleBarHidden,
+			TitleBarHeight:  44,
+			BackgroundColor: "#fcfcfc",
 		})
 
 		win.OnClose(func(e *mygo.CloseEvent) {

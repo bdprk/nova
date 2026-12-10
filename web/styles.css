@@ -23,20 +23,21 @@
 }
 
 :root {
-  --canvas: #f6f7f9;
-  --surface: #ffffff;
-  --sunken: #f0f2f5;
-  --ink: #181818;
-  --muted: #6a6a6a;
-  --muted-dim: #9a9ea6;
-  --hairline: #e4e6ea;
-  --hairline-strong: #d2d6dc;
-  --accent: #1d4ed8;
-  --accent-action: #2563eb;
-  --accent-soft: #e8efff;
-  --success: #15803d;
-  --danger: #b91c1c;
-  --bubble: #eceef0;
+  --canvas: #fcfcfc;
+  --surface: #fcfcfc;
+  --surface-muted: #f7f7f7;
+  --sunken: #f0f0f0;
+  --ink: #141414;
+  --muted: #6b6b6b;
+  --muted-dim: #8a8a8a;
+  --hairline: #e8e8e8;
+  --hairline-strong: #d8d8d8;
+  --accent: #1084fe;
+  --accent-action: #0c64c1;
+  --accent-soft: #e8f3ff;
+  --success: #009957;
+  --danger: #c21d2e;
+  --bubble: #f0f0f0;
   --radius-control: 10px;
   --radius-row: 12px;
   --radius-panel: 20px;
@@ -145,7 +146,7 @@ summary:focus-visible {
   flex-direction: column;
   min-height: 0;
   padding: 24px 16px 16px;
-  background: var(--surface);
+  background: var(--surface-muted);
   border-right: 1px solid var(--hairline);
 }
 
@@ -159,15 +160,18 @@ summary:focus-visible {
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 9px;
-  background: var(--ink);
-  color: var(--surface);
-  font-family: var(--font);
-  font-size: 18px;
-  font-weight: 600;
-  line-height: 1;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: transparent;
+  box-shadow: 0 4px 12px rgba(17, 24, 39, 0.14);
+}
+
+.brand-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .brand h1 {
@@ -1226,9 +1230,11 @@ summary:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 64px;
-  padding: 0 32px;
-  background: var(--canvas);
+  min-height: 56px;
+  padding: 0 28px;
+  background: rgba(252, 252, 252, 0.88);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
 }
 
 .topbar::after {
@@ -1344,7 +1350,7 @@ summary:focus-visible {
 
 .message-column {
   width: 100%;
-  max-width: 760px;
+  max-width: 690px;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
@@ -4211,13 +4217,17 @@ html.vt-drawer::view-transition-new(root) {
 .auth-mark {
   display: grid;
   place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 14px;
-  background: var(--ink, #111);
-  color: #fff;
-  font-size: 20px;
-  font-weight: 600;
+  width: 52px;
+  height: 52px;
+  overflow: hidden;
+  border-radius: 16px;
+  background: transparent;
+}
+
+.auth-mark img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 .auth-brand h1 {
@@ -4335,4 +4345,191 @@ html.vt-drawer::view-transition-new(root) {
   filter: blur(6px);
   pointer-events: none;
   user-select: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Quiet UI pass: one neutral canvas, one accent, a robot identity, and no
+   decorative chrome. Based on the local Nova/Grok Bot design contract.
+   --------------------------------------------------------------------------- */
+
+.topbar {
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+
+.topbar::after {
+  background: var(--hairline);
+}
+
+.nav-pill {
+  background: var(--accent-soft);
+}
+
+.message.user .bubble {
+  background: var(--ink);
+  color: #ffffff;
+  border-radius: 20px 20px 6px 20px;
+}
+
+.empty-state {
+  gap: 24px;
+  padding-bottom: 96px;
+}
+
+.empty-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.empty-robot {
+  width: 104px;
+  height: 104px;
+  filter: drop-shadow(0 18px 30px rgba(17, 24, 39, 0.08));
+}
+
+.empty-wordmark {
+  font-size: 24px;
+}
+
+.prompt-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  width: min(560px, 100%);
+}
+
+.prompt-line {
+  padding: 14px 16px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: transparent;
+  text-align: left;
+  font-size: 14px;
+}
+
+.prompt-line:hover {
+  border-color: transparent;
+  background: var(--surface-muted);
+}
+
+.composer-box {
+  gap: 8px;
+  max-width: 690px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 24px;
+  box-shadow: none;
+}
+
+.composer-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+
+.composer-box textarea {
+  padding: 8px 2px;
+}
+
+.attach-btn {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.attach-btn:hover,
+.attach-btn:focus-visible {
+  background: var(--surface-muted);
+  color: var(--ink);
+}
+
+.bot-avatar.brand-face {
+  overflow: hidden;
+  padding: 0;
+  border-radius: 9px;
+  background: transparent;
+}
+
+.bot-avatar.brand-face img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Functional warnings and empty states stay; explanatory prose is removed from
+   drawers so the controls are the interface. */
+#drawerBody .note {
+  display: none;
+}
+
+/* MyGo fills a hidden system title bar with the page. The page draws one brand
+   row, so the desktop no longer shows “nova” twice. */
+body.desktop-shell .app {
+  height: 100dvh;
+  padding-top: var(--mygo-titlebar-height, 44px);
+}
+
+body.desktop-shell .sidebar .brand {
+  display: none;
+}
+
+body.desktop-shell .app-titlebar {
+  display: flex;
+}
+
+.app-titlebar {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: none;
+  height: var(--mygo-titlebar-height, 44px);
+  align-items: center;
+  gap: 8px;
+  padding-left: calc(var(--mygo-titlebar-inset-left, 0px) + 16px);
+  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 12px);
+  border-bottom: 1px solid var(--hairline);
+  background: var(--surface-muted);
+  -webkit-app-region: drag;
+  app-region: drag;
+  user-select: none;
+}
+
+.app-titlebar-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.app-titlebar-brand img {
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+}
+
+.auth-brand p {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .prompt-list {
+    grid-template-columns: 1fr;
+  }
+
+  .empty-robot {
+    width: 88px;
+    height: 88px;
+  }
 }
