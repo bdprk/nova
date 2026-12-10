@@ -19,7 +19,11 @@
 
   async function authRequest(path, options = {}) {
     const headers = { ...(options.headers || {}) };
-    if (options.body !== undefined) headers["content-type"] = "application/json";
+    // FormData must keep the browser's multipart boundary; forcing JSON here
+    // makes the server reject a valid drop with "No file was dropped".
+    if (options.body !== undefined && !(options.body instanceof FormData)) {
+      headers["content-type"] = "application/json";
+    }
     const csrf = auth.csrf || csrfCookie();
     if (csrf) headers["x-nova-csrf"] = csrf;
     const response = await fetch(path, { ...options, headers, credentials: "same-origin" });
@@ -2015,7 +2019,7 @@
       form.append("file", file, file.name);
       try {
         const result = await api("/api/workspace/upload", { method: "POST", body: form });
-        paths.push(result.file);
+        paths.push(result.path);
         toast("已放入工作区", `${result.name} · ${result.path}`);
       } catch (error) {
         toast("上传失败", error.message, "error");
@@ -2586,6 +2590,8 @@
       });
       if (state.drawer !== "workspace") return;
       state.workspace.file = { path: saved.file.path, text: area.value, bytes: saved.file.bytes, truncated: false };
+      const row = state.workspace.entries.find((entry) => entry.path === saved.file.path);
+      if (row) row.size = saved.file.bytes;
       state.workspace.editing = false;
       state.workspace.draft = "";
       state.workspace.preview = isMarkdownPath(saved.file.path);
@@ -2997,7 +3003,10 @@
         kind: $("#memoryKind", els.drawerBody).value,
         scope: $("#memoryScope", els.drawerBody).value,
       };
+      const conversation = activeConversation();
       if (body.scope === "conversation") body.conversationId = state.activeId;
+      if (body.scope === "bot" && conversation?.bot?.id) body.botId = conversation.bot.id;
+      if (body.scope === "group" && conversation?.group?.id) body.groupId = conversation.group.id;
       try {
         const data = await api("/api/memory", { method: "POST", body: JSON.stringify(body) });
         state.memory.items = state.memory.items || [];

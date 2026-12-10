@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { createServer as createTcpServer } from "node:net";
 import { existsSync } from "node:fs";
 import WebSocket from "ws";
 
@@ -36,8 +37,19 @@ mkdirSync(outDir, { recursive: true });
 const dataDir = mkdtempSync(join(tmpdir(), "nova-shot-"));
 const piDir = mkdtempSync(join(tmpdir(), "nova-shot-pi-"));
 const profileDir = mkdtempSync(join(tmpdir(), "nova-shot-chrome-"));
-const port = 4800 + Math.floor(Math.random() * 90);
-const debugPort = port + 200;
+const freePort = () =>
+  new Promise((resolve) => {
+    const probe = createTcpServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const chosen = probe.address().port;
+      probe.close(() => resolve(chosen));
+    });
+  });
+
+// Windows excludes whole TCP ranges (Hyper-V), so arithmetic like
+// `port + 200` can land on a port Chrome cannot use. Let the OS choose both.
+const port = await freePort();
+const debugPort = await freePort();
 const base = `http://127.0.0.1:${port}`;
 const password = "{{SECRET_shot5r2m8x}}";
 

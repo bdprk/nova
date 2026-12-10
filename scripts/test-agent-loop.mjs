@@ -9,10 +9,20 @@
  * streaming) fails here rather than in production.
  */
 import { createServer } from "node:http";
+import { createServer as createTcpServer } from "node:net";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+
+const freePort = () =>
+  new Promise((resolve) => {
+    const probe = createTcpServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const chosen = probe.address().port;
+      probe.close(() => resolve(chosen));
+    });
+  });
 
 const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-loop-"));
@@ -20,8 +30,8 @@ const piDir = mkdtempSync(join(tmpdir(), "nova-loop-pi-"));
 mkdirSync(piDir, { recursive: true });
 
 const MEMORY_TEXT = "The user still deploys to a VPS on Fridays.";
-const modelPort = 4780 + Math.floor(Math.random() * 20);
-const appPort = 4800 + Math.floor(Math.random() * 90);
+const modelPort = await freePort();
+const appPort = await freePort();
 const base = `http://127.0.0.1:${appPort}`;
 const password = "{{SECRET_loop7pw3x}}";
 

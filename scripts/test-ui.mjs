@@ -14,6 +14,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { createServer as createTcpServer } from "node:net";
 import { existsSync } from "node:fs";
 import WebSocket from "ws";
 
@@ -39,8 +40,19 @@ const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-ui-"));
 const piDir = mkdtempSync(join(tmpdir(), "nova-ui-pi-"));
 const profileDir = mkdtempSync(join(tmpdir(), "nova-ui-chrome-"));
-const port = 4700 + Math.floor(Math.random() * 90);
-const debugPort = port + 200;
+const freePort = () =>
+  new Promise((resolve) => {
+    const probe = createTcpServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const chosen = probe.address().port;
+      probe.close(() => resolve(chosen));
+    });
+  });
+
+// Windows excludes whole TCP ranges (Hyper-V), so arithmetic like
+// `port + 200` can land on a port Chrome cannot use. Let the OS choose both.
+const port = await freePort();
+const debugPort = await freePort();
 const base = `http://127.0.0.1:${port}`;
 const password = "{{SECRET_ui9x4t7b}}";
 
@@ -362,6 +374,29 @@ try {
   );
   check("a file can be deleted in the drawer", deleted, 0);
 
+  const dropped = await evaluate(
+    cdp,
+    `(async () => {
+      const file = new File(["drop proof"], "drop.txt", { type: "text/plain" });
+      const data = new DataTransfer();
+      data.items.add(file);
+      const box = document.querySelector("#composerBox");
+      box.dispatchEvent(new DragEvent("drop", { bubbles: true, cancelable: true, dataTransfer: data }));
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      const value = document.querySelector("#input").value;
+      const match = value.match(/@(uploads\\/[^\\s]+)/);
+      const path = match ? match[1] : "";
+      const body = path
+        ? await fetch("/api/workspace/file?path=" + encodeURIComponent(path))
+            .then((response) => response.json())
+            .catch(() => null)
+        : null;
+      return { path, text: body?.text || "" };
+    })()`,
+  );
+  check("a dropped file lands under uploads/", dropped.path.startsWith("uploads/"), true);
+  check("a dropped file uploads and is referenced", dropped.text, "drop proof");
+
   const canvasUi = await evaluate(
     cdp,
     `(async () => {
@@ -454,11 +489,32 @@ try {
   );
   check("a bot can be created and bound", botSwitched.created && botSwitched.name, "Sable");
   check("a group binds every member", botSwitched.group, "Desk");
+
   await cdp.send("Page.reload", { ignoreCache: true });
   await waitFor(
     () => evaluate(cdp, "document.querySelector('#botSwitchLabel')?.textContent === 'Desk'"),
     "the reloaded bot state",
   );
+
+  const groupScopedMemory = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector('[data-drawer="memory"]').click();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      const text = document.querySelector("#memoryText");
+      if (!text) return { scope: "", groupId: "" };
+      text.value = "Group scoped proof";
+      text.dispatchEvent(new Event("input", { bubbles: true }));
+      document.querySelector("#memoryScope").value = "group";
+      document.querySelector("#addMemory").click();
+      await new Promise((resolve) => setTimeout(resolve, 700));
+      const body = await fetch("/api/memory").then((response) => response.json());
+      const item = (body.items || []).find((entry) => entry.text === "Group scoped proof");
+      return { scope: item?.scope || "", groupId: item?.groupId || "" };
+    })()`,
+  );
+  check("the memory drawer writes the active group scope", groupScopedMemory.scope, "group");
+
   const rail = await evaluate(
     cdp,
     `(() => ({

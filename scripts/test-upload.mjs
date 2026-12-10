@@ -9,14 +9,24 @@
  * Run:  node --import tsx scripts/test-upload.mjs
  */
 import { mkdtempSync, rmSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
+const freePort = () =>
+  new Promise((resolve) => {
+    const probe = createServer();
+    probe.listen(0, "127.0.0.1", () => {
+      const chosen = probe.address().port;
+      probe.close(() => resolve(chosen));
+    });
+  });
+
 const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-upload-"));
 const piDir = mkdtempSync(join(tmpdir(), "nova-upload-pi-"));
-const port = 4800 + Math.floor(Math.random() * 90);
+const port = await freePort();
 const base = `http://127.0.0.1:${port}`;
 
 const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
