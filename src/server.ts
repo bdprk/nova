@@ -9,6 +9,7 @@ import { HostRegistry } from "./host-registry.ts";
 import { handleAuthRoutes, authErrorToHttp, type AuthContext } from "./auth/routes.ts";
 import { parseCookies, SESSION_COOKIE, CSRF_HEADER } from "./auth/session.ts";
 import { AuthStore } from "./auth/store.ts";
+import { readModelConfig } from "./auth/model-config.ts";
 import { CSRF_COOKIE } from "./auth/csrf.ts";
 import { ShardScheduler } from "./scheduler.ts";
 import { ModelNotConfiguredError } from "./models.ts";
@@ -100,7 +101,20 @@ export type NovaServer = {
  */
 export async function startServer(config: NovaConfig): Promise<NovaServer> {
   const store = AuthStore.open(config.dataDir);
-  const registry = new HostRegistry(config);
+  const registry = new HostRegistry(config, {
+    resolveUserConfig: (userId, shardConfig) => {
+      const userModel = readModelConfig(store, userId);
+      if (!userModel) return shardConfig;
+      return {
+        ...shardConfig,
+        providerId: userModel.provider,
+        modelId: userModel.model,
+        baseUrl: userModel.baseUrl,
+        apiKey: userModel.apiKey,
+        modelWire: userModel.wire,
+      };
+    },
+  });
   const auth = new AuthService({ store, registry, config });
   const authContext: AuthContext = { service: auth, trustProxy: config.trustProxy };
 

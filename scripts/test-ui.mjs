@@ -621,7 +621,7 @@ try {
     })()`,
   );
   check("a short desktop keeps a readable conversation list", shortDesktop.chat >= 64, true);
-  check("a short desktop keeps bot rows at their full height", shortDesktop.botRow, 40);
+  check("a short desktop hides the retired bot rail", shortDesktop.botRow, 0);
   check("a short desktop keeps the nav and footer on screen", shortDesktop.navFits && shortDesktop.footerFits, true);
   check("a short desktop keeps the composer on screen", shortDesktop.composerFits, true);
   await cdp.send("Emulation.clearDeviceMetricsOverride");

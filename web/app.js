@@ -5731,6 +5731,20 @@
     renderArchived();
   });
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
+  {
+    const applyTheme = (theme) => {
+      document.documentElement.dataset.theme = theme;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", theme === "dark" ? "#0a0b0f" : "#fcfcfc");
+    };
+    const saved = localStorage.getItem("nova-theme");
+    if (saved === "dark" || saved === "light") applyTheme(saved);
+    $("#themeToggle")?.addEventListener("click", () => {
+      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      applyTheme(next);
+      try { localStorage.setItem("nova-theme", next); } catch {}
+    });
+  }
   els.chatSearch?.addEventListener("click", (event) => openDrawer("search", event.currentTarget));
   $("#inboxBtn")?.addEventListener("click", (event) => openDrawer("inbox", event.currentTarget));
   $$("[data-drawer]").forEach((button) => {
