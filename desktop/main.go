@@ -177,10 +177,19 @@ func findNode() string {
 	if path, err := exec.LookPath("node"); err == nil {
 		return path
 	}
-	for _, candidate := range []string{
-		"D:\\安装\\node.exe",
-		"C:\\Program Files\\nodejs\\node.exe",
-	} {
+	// Node's MSI and the official zip both land in one of these; the app does
+	// not bundle a runtime, so a machine without Node needs the documented
+	// install or NOVA_NODE. No developer-machine path is special-cased.
+	var candidates []string
+	for _, dir := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+		if dir != "" {
+			candidates = append(candidates, filepath.Join(dir, "nodejs", "node.exe"))
+		}
+	}
+	if local := os.Getenv("LOCALAPPDATA"); local != "" {
+		candidates = append(candidates, filepath.Join(local, "Programs", "nodejs", "node.exe"))
+	}
+	for _, candidate := range candidates {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
