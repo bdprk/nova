@@ -539,6 +539,10 @@ on the same data directory, the approval is decided in the new process, and the
 resumed run must write the file, record its memory and charge the ledger.
 Without the `NOVA_LIVE_*` variables both scripts print `SKIP`.
 
+`npm run test:generic` starts a loopback OpenAI-compatible stub and saves it
+through the same admin API a self-hoster uses, proving that a non-Magpie
+endpoint works end to end.
+
 The HTTP integration tests share `scripts/lib/nova-harness.mjs`: it owns the
 disposable server, free port, cookie jar, JSON call helper, check recorder and
 cleanup, so a test keeps only its scenario and assertions.

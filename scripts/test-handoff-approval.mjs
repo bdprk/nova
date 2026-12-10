@@ -212,7 +212,7 @@ try {
   const sable = await call(owner, "/api/bots", {
     method: "POST",
     csrf,
-    body: JSON.stringify({ name: "Sable", identity: "editor", color: "#7c3aed", delegate: true }),
+    body: JSON.stringify({ name: "Sable", identity: "editor", color: "#7c3aed", delegate: true, delegateTools: ["write_file"] }),
   });
   const atlas = await call(owner, "/api/bots", {
     method: "POST",
