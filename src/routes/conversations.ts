@@ -117,6 +117,12 @@ export const handleConversations: RouteHandler = async (request: RouteRequest, d
       sendJson(res, 200, { ok: true });
       return true;
     }
+
+    if (action === undefined && method === "DELETE") {
+      await host.deleteConversation(id);
+      sendJson(res, 200, { ok: true });
+      return true;
+    }
   }
 
   const botBindMatch = path.match(/^\/api\/conversations\/([^/]+)\/bot$/);

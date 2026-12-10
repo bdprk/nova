@@ -1147,8 +1147,31 @@
         event.stopPropagation();
         void restoreConversation(conversation.id);
       });
-      row.append(avatar, title, restore);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "chat-delete";
+      del.textContent = "删除";
+      del.title = "彻底删除这条归档对话";
+      del.addEventListener("click", (event) => {
+        event.stopPropagation();
+        void deleteConversation(conversation.id);
+      });
+      row.append(avatar, title, restore, del);
       els.archivedList.append(row);
+    }
+  }
+
+  async function deleteConversation(id) {
+    const conversation = state.conversations.find((entry) => entry.id === id);
+    if (!conversation) return;
+    if (!window.confirm(`彻底删除「${conversation.title || "未命名对话"}」？删除后无法恢复。`)) return;
+    try {
+      await api(`/api/conversations/${encodeURIComponent(id)}`, { method: "DELETE" });
+      state.conversations = state.conversations.filter((entry) => entry.id !== id);
+      renderSidebar();
+      toast("已彻底删除", conversation.title || "未命名对话");
+    } catch (error) {
+      toast("删除失败", error.message, "error");
     }
   }
 
@@ -4839,10 +4862,10 @@
         <button class="btn" id="logoutBtn">退出登录</button>
         ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
       </div>
+      <div id="modelPanel"></div>
+      <div id="runtimePanel"></div>
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
-      ${user?.role === "admin" ? '<div id="modelPanel"></div>' : ""}
-      ${user?.role === "admin" ? '<div id="runtimePanel"></div>' : ""}
       <div id="personaPanel"></div>
       <div id="policyPanel"></div>
       <div class="section-title">当前对话</div>
@@ -5002,8 +5025,8 @@
       void loadAdminPanel();
       void loadAuditPanel();
     }
-    if (user?.role === "admin") void loadModelPanel();
-    if (user?.role === "admin") void loadRuntimePanel();
+    void loadModelPanel();
+    void loadRuntimePanel();
     void loadPersonaPanel();
     void loadPolicyPanel();
   }

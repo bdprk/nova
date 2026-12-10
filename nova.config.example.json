@@ -1,6 +1,6 @@
 {
-  "provider": "magpie",
-  "model": "codearts/deepseek-v4.1-flash-1017",
+  "provider": "openrouter",
+  "model": "deepseek/deepseek-chat",
   "thinking": "medium",
   "displayName": "there",
   "persona": "Prefer Chinese. Put the conclusion first, then the details.",

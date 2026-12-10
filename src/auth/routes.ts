@@ -243,7 +243,6 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/runtime" && method === "GET") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
     sendJson(res, 200, {
       dataDir: service.config.dataDir,
       workspaceDir: service.config.workspaceDir,
@@ -255,7 +254,6 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/runtime" && method === "PUT") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
     const body = await readJson(req);
     const saved = writeRuntimeSettings(body);
     service.store.audit(principal.user.id, "runtime_config", null, JSON.stringify(saved));
@@ -283,10 +281,8 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model" && method === "GET") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
     sendJson(res, 200, {
-      model: publicModelConfig(service.store) ?? null,
-      // Why the agent cannot start yet, or null when a model is resolvable.
+      model: publicModelConfig(service.store, principal.user.id) ?? publicModelConfig(service.store) ?? null,
       ready: service.modelStatus().ready,
       detail: service.modelStatus().detail,
     });
@@ -295,15 +291,14 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model" && method === "PUT") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
     const body = await readJson(req);
-    writeModelConfig(service.store, body);
+    writeModelConfig(service.store, body, principal.user.id);
+    if (principal.user.role === "admin") writeModelConfig(service.store, body);
     service.store.audit(principal.user.id, "model_config", null, "updated");
     const busy = await service.reloadModel();
     sendJson(res, 200, {
-      model: publicModelConfig(service.store) ?? null,
+      model: publicModelConfig(service.store, principal.user.id) ?? null,
       ready: service.modelStatus().ready,
-      // Shards that kept the old model because a turn was in flight.
       busy,
     });
     return true;
@@ -311,8 +306,8 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model" && method === "DELETE") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
-    clearModelConfig(service.store);
+    clearModelConfig(service.store, principal.user.id);
+    if (principal.user.role === "admin") clearModelConfig(service.store);
     service.store.audit(principal.user.id, "model_config", null, "cleared");
     const busy = await service.reloadModel();
     sendJson(res, 200, { model: null, ready: service.modelStatus().ready, busy });
@@ -321,12 +316,9 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model/test" && method === "POST") {
     if (!principal) throw new HttpError(401, "not signed in");
-    requireAdmin(principal);
-    // An empty body tests what is stored; the panel sends its unsaved draft so
-    // the operator can verify a key before committing it.
     const body = await readJson(req);
     const hasDraft = ["provider", "model", "baseUrl", "apiKey", "wire"].some((key) => body[key] !== undefined);
-    const current = readModelConfig(service.store);
+    const current = readModelConfig(service.store, principal.user.id) ?? readModelConfig(service.store);
     const config = hasDraft
       ? parseModelConfigInput(body, current)
       : current;
