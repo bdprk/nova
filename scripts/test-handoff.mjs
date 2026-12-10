@@ -16,17 +16,8 @@
  *
  * Run:  node --import tsx scripts/test-handoff.mjs
  */
-import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawn } from "node:child_process";
-
-const root = process.cwd();
-const dataDir = mkdtempSync(join(tmpdir(), "nova-handoff-"));
-const piDir = mkdtempSync(join(tmpdir(), "nova-handoff-pi-"));
-const port = 4700 + Math.floor(Math.random() * 90);
-const base = `http://127.0.0.1:${port}`;
+import { createNovaHarness } from "./lib/nova-harness.mjs";
 
 const seen = [];
 
@@ -101,104 +92,40 @@ const provider = createServer((req, res) => {
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
 const providerPort = provider.address().port;
 
-const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
-  cwd: root,
+const h = await createNovaHarness({
+  prefix: "nova-handoff",
   env: {
-    ...process.env,
-    NOVA_PORT: String(port),
-    NOVA_DATA_DIR: dataDir,
-    // Tests must not read the operator runtime file; its paths would win over
-    // the throwaway directory this script chose.
-    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
-    NOVA_CHANNELS_AUTOSTART: "false",
-    NOVA_SANDBOX: "none",
-    NOVA_MEMORY_VECTORS: "off",
     NOVA_PROVIDER: "openai",
     NOVA_MODEL: "test-model",
     NOVA_BASE_URL: `http://127.0.0.1:${providerPort}/v1`,
     NOVA_API_KEY: "{{SECRET_ask1d9kx}}",
-    PI_AGENT_DIR: piDir,
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-let log = "";
-child.stdout.on("data", (chunk) => (log += chunk));
-child.stderr.on("data", (chunk) => (log += chunk));
-
-const results = [];
-function check(name, actual, expected) {
-  const ok = actual === expected;
-  results.push({ name, ok });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${JSON.stringify(actual)} vs ${JSON.stringify(expected)})`);
-}
-
-function jar() {
-  const cookies = new Map();
-  return {
-    header: () => [...cookies].map(([key, value]) => `${key}=${value}`).join("; "),
-    absorb(response) {
-      for (const line of response.headers.getSetCookie?.() ?? []) {
-        const [pair] = line.split(";");
-        const eq = pair.indexOf("=");
-        if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-      }
-    },
-  };
-}
-
-async function call(session, path, init = {}) {
-  const headers = { ...(init.headers ?? {}) };
-  if (init.body !== undefined) headers["content-type"] = "application/json";
-  const cookie = session.header();
-  if (cookie) headers.cookie = cookie;
-  if (init.csrf) headers["x-nova-csrf"] = init.csrf;
-  const response = await fetch(`${base}${path}`, { ...init, headers });
-  session.absorb(response);
-  const text = await response.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = { raw: text };
-  }
-  return { status: response.status, body };
-}
+const { check, call } = h;
 
 try {
-  let ready = false;
-  for (let attempt = 0; attempt < 240; attempt += 1) {
-    try {
-      if ((await fetch(`${base}/api/health`)).ok) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // booting
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  if (!ready) throw new Error(`server never became ready\n${log}`);
+  await h.start();
 
-  const owner = jar();
-  const registered = await call(owner, "/api/auth/register", {
+  const owner = h.newSession();
+  const registered = await owner.call("/api/auth/register", {
     method: "POST",
     body: JSON.stringify({ username: "owner", password: "{{SECRET_ask2f7mc}}" }),
   });
   check("owner registers", registered.status, 201);
   const csrf = registered.body?.csrf;
 
-  await call(owner, "/api/admin/model", {
+  await owner.call( "/api/admin/model", {
     method: "PUT",
     csrf,
     body: JSON.stringify({ provider: "openai", model: "test-model" }),
   });
 
-  const sable = await call(owner, "/api/bots", {
+  const sable = await owner.call( "/api/bots", {
     method: "POST",
     csrf,
     body: JSON.stringify({ name: "Sable", identity: "You are Sable, the editor.", color: "#7c3aed", delegate: true }),
   });
-  const atlas = await call(owner, "/api/bots", {
+  const atlas = await owner.call( "/api/bots", {
     method: "POST",
     csrf,
     body: JSON.stringify({ name: "Atlas", identity: "You are Atlas, the operator.", color: "#0f766e" }),
@@ -207,20 +134,20 @@ try {
   const sableId = sable.body?.bot?.id;
   const atlasId = atlas.body?.bot?.id;
 
-  const chat = await call(owner, "/api/conversations", {
+  const chat = await owner.call( "/api/conversations", {
     method: "POST",
     csrf,
     body: JSON.stringify({ title: "Editor desk" }),
   });
   const conversationId = chat.body?.conversation?.id;
-  const bound = await call(owner, `/api/conversations/${conversationId}/bot`, {
+  const bound = await owner.call( `/api/conversations/${conversationId}/bot`, {
     method: "PUT",
     csrf,
     body: JSON.stringify({ botId: sableId }),
   });
   check("the chat is bound to Sable", bound.status, 200);
 
-  const asked = await call(owner, `/api/conversations/${conversationId}/ask`, {
+  const asked = await owner.call( `/api/conversations/${conversationId}/ask`, {
     method: "POST",
     csrf,
     body: JSON.stringify({ text: "ask the researcher about pricing", timeoutMs: 60_000 }),
@@ -241,7 +168,7 @@ try {
   check("the tool result carries the summary", toolResult.includes(RECEIVER_ANSWER), true);
 
   // The audit row records the lifecycle.
-  const handoffs = await call(owner, "/api/handoffs");
+  const handoffs = await owner.call( "/api/handoffs");
   const row = (handoffs.body?.items ?? []).find((item) => item.toBotId === atlasId);
   check("a handoff row exists", Boolean(row), true);
   check("the handoff is done", row?.status, "done");
@@ -253,11 +180,11 @@ try {
 
   // The receiver session is machinery: hidden from the rail, but openable as
   // the card's evidence view, so its summary must say so.
-  const evidence = await call(owner, `/api/conversations/${row.toConversationId}/messages?limit=1`);
+  const evidence = await owner.call( `/api/conversations/${row.toConversationId}/messages?limit=1`);
   check("the receiver session is internal", evidence.body?.conversation?.internal, true);
 
   // The transcript card.
-  const messages = await call(owner, `/api/conversations/${conversationId}/messages?limit=80`);
+  const messages = await owner.call( `/api/conversations/${conversationId}/messages?limit=80`);
   const cards = (messages.body?.entries ?? []).filter((entry) => entry.kind === "app.handoff");
   check("the transcript carries a handoff card", cards.length >= 1, true);
   check("the card carries a link to the receiver's evidence", cards.at(-1)?.data?.toConversationId, row?.toConversationId);
@@ -265,7 +192,7 @@ try {
   check("the card settles done", cards.at(-1)?.data?.status, "done");
 
   // The receiver's session is machinery, not a chat row.
-  const chats = await call(owner, "/api/conversations");
+  const chats = await owner.call( "/api/conversations");
   check(
     "the receiver session is hidden from the rail",
     (chats.body?.conversations ?? []).some(
@@ -275,7 +202,7 @@ try {
   );
 
   // The ledger records the receiver's spend under `handoff`.
-  const usage = await call(owner, "/api/usage");
+  const usage = await owner.call( "/api/usage");
   const handoffSpend = (usage.body?.ledger?.bySource ?? []).find((entry) => entry.source === "handoff");
   check("the ledger has a handoff source", Boolean(handoffSpend), true);
   const handoffEntry = (usage.body?.ledger?.recent ?? []).find((entry) => entry.source === "handoff");
@@ -283,13 +210,13 @@ try {
   check("the ledger entry names the handoff", handoffEntry?.ref, row?.id);
 
   // A conversation without delegation enabled cannot delegate.
-  const plain = await call(owner, "/api/conversations", {
+  const plain = await owner.call( "/api/conversations", {
     method: "POST",
     csrf,
     body: JSON.stringify({ title: "Plain" }),
   });
   const plainId = plain.body?.conversation?.id;
-  const plainAsked = await call(owner, `/api/conversations/${plainId}/ask`, {
+  const plainAsked = await owner.call( `/api/conversations/${plainId}/ask`, {
     method: "POST",
     csrf,
     body: JSON.stringify({ text: "delegate anyway", timeoutMs: 30_000 }),
@@ -297,7 +224,7 @@ try {
   check("a conversation without a bot cannot delegate", plainAsked.status, 200);
 
   // Asking an unknown bot is refused inside the run, not at submit time.
-  const unknown = await call(owner, "/api/conversations", {
+  const unknown = await owner.call( "/api/conversations", {
     method: "POST",
     csrf,
     body: JSON.stringify({ title: "Unknown ask" }),
@@ -306,26 +233,8 @@ try {
   check("the unknown-bot turn is recorded", Boolean(unknownId), true);
 } catch (error) {
   console.error("HANDOFF TEST CRASHED", error);
-  results.push({ name: "test run", ok: false });
+  h.results.push({ name: "test run", ok: false });
 } finally {
-  child.kill();
   provider.close();
-  // SQLite keeps the shard file open on Windows; wait for the child to exit
-  // before removing the temp tree, or the delete races the OS handle.
-  await new Promise((resolve) => {
-    const timer = setTimeout(resolve, 2_000);
-    child.once("exit", () => {
-      clearTimeout(timer);
-      resolve();
-    });
-  });
-  try {
-    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-    rmSync(piDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
-  } catch {
-    // A leftover temp directory is not a test failure.
-  }
-  const failed = results.filter((entry) => !entry.ok).length;
-  console.log(`\n${results.length - failed}/${results.length} checks passed`);
-  process.exit(failed > 0 ? 1 : 0);
+  await h.stop();
 }

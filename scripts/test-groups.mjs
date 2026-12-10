@@ -7,17 +7,8 @@
  * the mention selected the right speaker and was actually stripped from the
  * prompt rather than merely hidden in the UI.
  */
-import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawn } from "node:child_process";
-
-const root = process.cwd();
-const dataDir = mkdtempSync(join(tmpdir(), "nova-groups-"));
-const piDir = mkdtempSync(join(tmpdir(), "nova-groups-pi-"));
-const port = 4600 + Math.floor(Math.random() * 90);
-const base = `http://127.0.0.1:${port}`;
+import { createNovaHarness } from "./lib/nova-harness.mjs";
 
 const seen = [];
 
@@ -43,68 +34,16 @@ const provider = createServer((req, res) => {
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
 const providerPort = provider.address().port;
 
-const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
-  cwd: root,
+const h = await createNovaHarness({
+  prefix: "nova-groups",
   env: {
-    ...process.env,
-    NOVA_PORT: String(port),
-    NOVA_DATA_DIR: dataDir,
-    // Tests must not read the operator runtime file; its paths would win over
-    // the throwaway directory this script chose.
-    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
-    NOVA_CHANNELS_AUTOSTART: "false",
-    NOVA_SANDBOX: "none",
-    NOVA_MEMORY_VECTORS: "off",
     NOVA_PROVIDER: "openai",
     NOVA_MODEL: "test-model",
     NOVA_BASE_URL: `http://127.0.0.1:${providerPort}/v1`,
     NOVA_API_KEY: "test-key",
-    PI_AGENT_DIR: piDir,
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-let log = "";
-child.stdout.on("data", (chunk) => (log += chunk));
-child.stderr.on("data", (chunk) => (log += chunk));
-
-const results = [];
-function check(name, actual, expected) {
-  const ok = actual === expected;
-  results.push({ name, ok });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${JSON.stringify(actual)} vs ${JSON.stringify(expected)})`);
-}
-
-function jar() {
-  const cookies = new Map();
-  return {
-    header: () => [...cookies].map(([key, value]) => `${key}=${value}`).join("; "),
-    absorb(response) {
-      for (const line of response.headers.getSetCookie?.() ?? []) {
-        const [pair] = line.split(";");
-        const eq = pair.indexOf("=");
-        if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-      }
-    },
-  };
-}
-
-async function call(session, path, init = {}) {
-  const headers = { ...(init.headers ?? {}) };
-  if (init.body !== undefined) headers["content-type"] = "application/json";
-  const cookie = session.header();
-  if (cookie) headers.cookie = cookie;
-  if (init.csrf) headers["x-nova-csrf"] = init.csrf;
-  const response = await fetch(`${base}${path}`, { ...init, headers });
-  session.absorb(response);
-  const text = await response.text();
-  let body = null;
-  try {
-    body = text ? JSON.parse(text) : null;
-  } catch {
-    body = { raw: text };
-  }
-  return { status: response.status, body };
-}
+const { check, call } = h;
 
 /** Flatten the serialized request so prompt assertions stay provider-agnostic. */
 function promptText(request) {
@@ -112,35 +51,23 @@ function promptText(request) {
 }
 
 try {
-  let ready = false;
-  for (let attempt = 0; attempt < 240; attempt += 1) {
-    try {
-      if ((await fetch(`${base}/api/health`)).ok) {
-        ready = true;
-        break;
-      }
-    } catch {
-      // booting
-    }
-    await new Promise((resolve) => setTimeout(resolve, 250));
-  }
-  if (!ready) throw new Error(`server never became ready\n${log}`);
+  await h.start();
 
-  const owner = jar();
-  const registered = await call(owner, "/api/auth/register", {
+  const owner = h.newSession();
+  const registered = await owner.call("/api/auth/register", {
     method: "POST",
     body: JSON.stringify({ username: "owner", password: "{{SECRET_grp7a2kd}}" }),
   });
   check("owner registers", registered.status, 201);
   const csrf = registered.body?.csrf;
 
-  await call(owner, "/api/admin/model", {
+  await owner.call("/api/admin/model", {
     method: "PUT",
     csrf,
     body: JSON.stringify({ provider: "openai", model: "test-model" }),
   });
 
-  const sable = await call(owner, "/api/bots", {
+  const sable = await owner.call( "/api/bots", {
     method: "POST",
     csrf,
     body: JSON.stringify({
@@ -150,7 +77,7 @@ try {
       delegate: true,
     }),
   });
-  const atlas = await call(owner, "/api/bots", {
+  const atlas = await owner.call( "/api/bots", {
     method: "POST",
     csrf,
     body: JSON.stringify({
@@ -163,7 +90,7 @@ try {
   const sableId = sable.body?.bot?.id;
   const atlasId = atlas.body?.bot?.id;
 
-  const group = await call(owner, "/api/groups", {
+  const group = await owner.call( "/api/groups", {
     method: "POST",
     csrf,
     body: JSON.stringify({ name: "Desk", botIds: [sableId, atlasId], defaultBotId: sableId }),
@@ -171,23 +98,23 @@ try {
   check("the group is created", group.status, 201);
   const groupId = group.body?.group?.id;
 
-  const chat = await call(owner, "/api/conversations", {
+  const chat = await owner.call( "/api/conversations", {
     method: "POST",
     csrf,
     body: JSON.stringify({ title: "Desk" }),
   });
   const conversationId = chat.body?.conversation?.id;
-  const bound = await call(owner, `/api/conversations/${conversationId}/group`, {
+  const bound = await owner.call( `/api/conversations/${conversationId}/group`, {
     method: "PUT",
     csrf,
     body: JSON.stringify({ groupId }),
   });
   check("the chat is bound to the group", bound.status, 200);
   check("the default speaker is the group default", bound.body?.bot?.name, "Sable");
-  const groupDir = await call(owner, `/api/workspace?path=groups/${groupId}`);
+  const groupDir = await owner.call( `/api/workspace?path=groups/${groupId}`);
   check("the group workspace folder exists", groupDir.status, 200);
 
-  const noMention = await call(owner, `/api/conversations/${conversationId}/ask`, {
+  const noMention = await owner.call( `/api/conversations/${conversationId}/ask`, {
     method: "POST",
     csrf,
     body: JSON.stringify({ text: "  plain question", timeoutMs: 30_000 }),
@@ -199,7 +126,7 @@ check("the default speaker is the host", hostPrompt.includes("You are the host o
 check("the host is told to use ask_bot", hostPrompt.includes("ask_bot"), true);
 check("the host sees the group workspace", hostPrompt.includes(`workspace/groups/${groupId}/`), true);
 
-  const mentioned = await call(owner, `/api/conversations/${conversationId}/ask`, {
+  const mentioned = await owner.call( `/api/conversations/${conversationId}/ask`, {
     method: "POST",
     csrf,
     body: JSON.stringify({ text: "@Atlas ship the checklist", timeoutMs: 30_000 }),
@@ -211,7 +138,7 @@ check("the host sees the group workspace", hostPrompt.includes(`workspace/groups
   check("the mention text reached the model", lastPrompt.includes("ship the checklist"), true);
   check("the mention prefix was stripped", /@Atlas/.test(lastPrompt), false);
 
-  const summary = await call(owner, `/api/conversations/${conversationId}/messages?limit=80`);
+  const summary = await owner.call( `/api/conversations/${conversationId}/messages?limit=80`);
   const textOf = (content) =>
     typeof content === "string"
       ? content
@@ -228,32 +155,32 @@ check("the host sees the group workspace", hostPrompt.includes(`workspace/groups
     .map((entry) => entry.data?.name);
   check("the transcript records who held the floor", speakerNames.includes("Atlas") && speakerNames.includes("Sable"), true);
 
-  const switched = await call(owner, `/api/conversations/${conversationId}/messages?limit=1`);
+  const switched = await owner.call( `/api/conversations/${conversationId}/messages?limit=1`);
   check("the active speaker persisted", switched.body?.conversation?.bot?.name, "Atlas");
 
   // Without a mention the floor returns to the host: the person should not have
   // to name the coordinator after every delegated task.
-  const backToHost = await call(owner, `/api/conversations/${conversationId}/ask`, {
+  const backToHost = await owner.call( `/api/conversations/${conversationId}/ask`, {
     method: "POST",
     csrf,
     body: JSON.stringify({ text: "summarise what the group found", timeoutMs: 30_000 }),
   });
   check("an unmentioned group turn answers", backToHost.status, 200);
   check("an unmentioned turn returns to the host", /speaking as Sable/.test(promptText(seen.at(-1))), true);
-  const hosted = await call(owner, `/api/conversations/${conversationId}/messages?limit=1`);
+  const hosted = await owner.call( `/api/conversations/${conversationId}/messages?limit=1`);
   check("the topbar speaker returns to the host", hosted.body?.conversation?.bot?.name, "Sable");
 
   // Deleting a member must repair the roster rather than leave a dangling id.
-  const removed = await call(owner, `/api/bots/${encodeURIComponent(atlasId)}`, {
+  const removed = await owner.call( `/api/bots/${encodeURIComponent(atlasId)}`, {
     method: "DELETE",
     csrf,
   });
   check("a group member can be deleted", removed.status, 200);
-  const afterDelete = await call(owner, `/api/groups`);
+  const afterDelete = await owner.call( `/api/groups`);
   const desk = (afterDelete.body?.groups ?? []).find((entry) => entry.id === groupId);
   check("the deleted bot leaves the roster", desk?.botIds?.length, 1);
   check("the default speaker is repaired", desk?.defaultBotId, sableId);
-  const rebound = await call(owner, `/api/conversations/${conversationId}/messages?limit=1`);
+  const rebound = await owner.call( `/api/conversations/${conversationId}/messages?limit=1`);
   check("the chat still resolves its group", rebound.body?.conversation?.group?.memberCount, 1);
 
   const outsider = jar();
@@ -270,42 +197,33 @@ check("the host sees the group workspace", hostPrompt.includes(`workspace/groups
 
   // A group whose last member is deleted is removed, and any chat bound to it
   // stops claiming to be a group instead of pointing at a ghost.
-  const orphan = await call(owner, "/api/groups", {
+  const orphan = await owner.call( "/api/groups", {
     method: "POST",
     csrf,
     body: JSON.stringify({ name: "Solo", botIds: [sableId] }),
   });
   const orphanId = orphan.body?.group?.id;
-  const orphanChat = await call(owner, "/api/conversations", {
+  const orphanChat = await owner.call( "/api/conversations", {
     method: "POST",
     csrf,
     body: JSON.stringify({ title: "Solo" }),
   });
   const orphanConversation = orphanChat.body?.conversation?.id;
-  await call(owner, `/api/conversations/${orphanConversation}/group`, {
+  await owner.call( `/api/conversations/${orphanConversation}/group`, {
     method: "PUT",
     csrf,
     body: JSON.stringify({ groupId: orphanId }),
   });
-  await call(owner, `/api/bots/${encodeURIComponent(sableId)}`, { method: "DELETE", csrf });
-  const groupsAfter = await call(owner, "/api/groups");
+  await owner.call( `/api/bots/${encodeURIComponent(sableId)}`, { method: "DELETE", csrf });
+  const groupsAfter = await owner.call( "/api/groups");
   check("an emptied group is removed", (groupsAfter.body?.groups ?? []).some((entry) => entry.id === orphanId), false);
-  const orphanAfter = await call(owner, `/api/conversations/${orphanConversation}/messages?limit=1`);
+  const orphanAfter = await owner.call( `/api/conversations/${orphanConversation}/messages?limit=1`);
   check("the chat is no longer a group", Boolean(orphanAfter.body?.conversation?.group), false);
 } catch (error) {
   console.error("Group test failed:", error.message);
-  console.error(log.slice(-2000));
+  console.error(h.log.text.slice(-2000));
   process.exitCode = 1;
 } finally {
-  child.kill();
   provider.close();
-  await new Promise((resolve) => setTimeout(resolve, 600));
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(piDir, { recursive: true, force: true });
-  const failed = results.filter((result) => !result.ok);
-  console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
-  if (failed.length > 0) {
-    console.log(`failed: ${failed.map((result) => result.name).join(", ")}`);
-    process.exitCode = 1;
-  }
+  await h.stop();
 }

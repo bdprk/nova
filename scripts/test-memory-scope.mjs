@@ -9,83 +9,22 @@
  *
  * No model is called: every step here is memory, bots and groups over HTTP.
  */
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { createNovaHarness } from "./lib/nova-harness.mjs";
 
-const root = process.cwd();
-const dataDir = mkdtempSync(join(tmpdir(), "nova-mem-scope-"));
-const piDir = mkdtempSync(join(tmpdir(), "nova-mem-scope-pi-"));
-const port = 4900 + Math.floor(Math.random() * 80);
-const base = `http://127.0.0.1:${port}`;
 const password = "{{SECRET_scopepw71}}";
-
-const results = [];
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  results.push({ name, ok });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${JSON.stringify(actual)} vs ${JSON.stringify(expected)})`);
-}
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
-  cwd: root,
+const h = await createNovaHarness({
+  prefix: "nova-mem-scope",
   env: {
-    ...process.env,
-    NOVA_PORT: String(port),
-    NOVA_DATA_DIR: dataDir,
-    // Tests must not read the operator runtime file; its paths would win over
-    // the throwaway directory this script chose.
-    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
-    NOVA_CHANNELS_AUTOSTART: "false",
-    NOVA_SANDBOX: "none",
-    NOVA_MEMORY_VECTORS: "off",
     NOVA_PROVIDER: "openai",
     NOVA_MODEL: "stub-model",
     NOVA_BASE_URL: "http://127.0.0.1:9/v1",
     NOVA_API_KEY: "{{SECRET_stubmemkey}}",
-    PI_AGENT_DIR: piDir,
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-let log = "";
-child.stdout.on("data", (chunk) => (log += chunk));
-child.stderr.on("data", (chunk) => (log += chunk));
-
-const cookies = new Map();
-function cookieHeader() {
-  return [...cookies].map(([key, value]) => `${key}=${value}`).join("; ");
-}
-function absorb(response) {
-  for (const line of response.headers.getSetCookie?.() ?? []) {
-    const [pair] = line.split(";");
-    const eq = pair.indexOf("=");
-    if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-  }
-}
-async function call(path, init = {}, csrf) {
-  const headers = { ...(init.headers ?? {}) };
-  if (init.body !== undefined) headers["content-type"] = "application/json";
-  const cookie = cookieHeader();
-  if (cookie) headers.cookie = cookie;
-  if (csrf) headers["x-nova-csrf"] = csrf;
-  const response = await fetch(`${base}${path}`, { ...init, headers });
-  absorb(response);
-  const text = await response.text();
-  return { status: response.status, body: text ? JSON.parse(text) : null };
-}
+const { call, check } = h;
 
 try {
-  let healthy = false;
-  for (let attempt = 0; attempt < 240; attempt += 1) {
-    try {
-      healthy = (await fetch(`${base}/api/health`)).ok;
-      if (healthy) break;
-    } catch {}
-    await sleep(250);
-  }
-  if (!healthy) throw new Error(`server did not boot\n${log}`);
+  await h.start();
 
   const reg = await call("/api/auth/register", {
     method: "POST",
@@ -245,14 +184,8 @@ try {
   );
 } catch (error) {
   console.error("FATAL", error);
-  console.error(log.slice(-2500));
+  console.error(h.log.text.slice(-2500));
   process.exitCode = 1;
 } finally {
-  child.kill();
-  await sleep(600);
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(piDir, { recursive: true, force: true });
-  const failed = results.filter((entry) => !entry.ok).length;
-  if (failed > 0 && process.exitCode === undefined) process.exitCode = 1;
-  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  await h.stop();
 }
