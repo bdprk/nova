@@ -151,3 +151,53 @@ export function clearModelConfig(store: AuthStore, userId?: string): void {
   const k = keysFor(userId);
   for (const key of Object.values(k)) store.deleteSetting(key);
 }
+
+export type SavedModelProfile = ModelConfig & { id: string };
+export type PublicModelProfile = Omit<SavedModelProfile, "apiKey"> & { hasApiKey: boolean };
+
+function profilesKey(userId?: string): string {
+  return userId ? `user.${userId}.model.profiles` : "model.profiles";
+}
+
+export function readModelProfiles(store: AuthStore, userId?: string): SavedModelProfile[] {
+  const raw = store.getSetting(profilesKey(userId));
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function publicModelProfiles(store: AuthStore, userId?: string): PublicModelProfile[] {
+  return readModelProfiles(store, userId).map(({ apiKey, ...rest }) => ({
+    ...rest,
+    hasApiKey: Boolean(apiKey),
+  }));
+}
+
+export function upsertModelProfile(store: AuthStore, config: ModelConfig, userId?: string): SavedModelProfile[] {
+  const list = readModelProfiles(store, userId);
+  const sig = `${config.provider}|${config.model}|${config.baseUrl ?? ""}`;
+  const idx = list.findIndex((item) => `${item.provider}|${item.model}|${item.baseUrl ?? ""}` === sig);
+  if (idx >= 0) {
+    list[idx] = { ...list[idx], ...config, apiKey: config.apiKey ?? list[idx].apiKey };
+  } else {
+    list.unshift({ ...config, id: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}` });
+  }
+  store.setSetting(profilesKey(userId), JSON.stringify(list.slice(0, 20)));
+  return list;
+}
+
+export function selectModelProfile(store: AuthStore, profileId: string, userId?: string): ModelConfig | undefined {
+  const found = readModelProfiles(store, userId).find((item) => item.id === profileId);
+  if (!found) return undefined;
+  return writeModelConfig(store, found, userId);
+}
+
+export function deleteModelProfile(store: AuthStore, profileId: string, userId?: string): SavedModelProfile[] {
+  const next = readModelProfiles(store, userId).filter((item) => item.id !== profileId);
+  store.setSetting(profilesKey(userId), JSON.stringify(next));
+  return next;
+}

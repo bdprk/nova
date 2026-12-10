@@ -8,10 +8,14 @@ import { validatePassword } from "./policy.ts";
 import type { UserRow } from "./store.ts";
 import {
   publicModelConfig,
+  publicModelProfiles,
   writeModelConfig,
   clearModelConfig,
   readModelConfig,
   parseModelConfigInput,
+  upsertModelProfile,
+  selectModelProfile,
+  deleteModelProfile,
 } from "./model-config.ts";
 import { probeModel } from "../models.ts";
 import { readRuntimeSettings, writeRuntimeSettings, runtimeSettingsPath } from "../runtime/settings.ts";
@@ -283,10 +287,15 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model" && method === "GET") {
     if (!principal) throw new HttpError(401, "not signed in");
+    const status = service.modelStatus();
+    const safeDetail = principal.user.role === "admin"
+      ? status.detail
+      : (status.detail ?? "").replace(/\s*\([^)]*[\\/][^)]*\)/g, "");
     sendJson(res, 200, {
       model: publicModelConfig(service.store, principal.user.id) ?? publicModelConfig(service.store) ?? null,
-      ready: service.modelStatus().ready,
-      detail: service.modelStatus().detail,
+      profiles: publicModelProfiles(service.store, principal.user.id),
+      ready: status.ready,
+      detail: safeDetail,
     });
     return true;
   }
@@ -294,14 +303,44 @@ export async function handleAuthRoutes(
   if (path === "/api/admin/model" && method === "PUT") {
     if (!principal) throw new HttpError(401, "not signed in");
     const body = await readJson(req);
-    writeModelConfig(service.store, body, principal.user.id);
+    const saved = writeModelConfig(service.store, body, principal.user.id);
+    upsertModelProfile(service.store, saved, principal.user.id);
     if (principal.user.role === "admin") writeModelConfig(service.store, body);
     service.store.audit(principal.user.id, "model_config", null, "updated");
     const busy = await service.reloadModel();
     sendJson(res, 200, {
       model: publicModelConfig(service.store, principal.user.id) ?? null,
+      profiles: publicModelProfiles(service.store, principal.user.id),
       ready: service.modelStatus().ready,
       busy,
+    });
+    return true;
+  }
+
+  if (path === "/api/admin/model/select" && method === "POST") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    const body = await readJson(req);
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+    const selected = selectModelProfile(service.store, id, principal.user.id);
+    if (!selected) throw new HttpError(404, "model profile not found");
+    if (principal.user.role === "admin") writeModelConfig(service.store, selected);
+    const busy = await service.reloadModel();
+    sendJson(res, 200, {
+      model: publicModelConfig(service.store, principal.user.id) ?? null,
+      profiles: publicModelProfiles(service.store, principal.user.id),
+      ready: service.modelStatus().ready,
+      busy,
+    });
+    return true;
+  }
+
+  const profileDeleteMatch = path.match(/^\/api\/admin\/model\/profiles\/([^/]+)$/);
+  if (profileDeleteMatch && method === "DELETE") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    const id = decodeURIComponent(profileDeleteMatch[1] ?? "");
+    deleteModelProfile(service.store, id, principal.user.id);
+    sendJson(res, 200, {
+      profiles: publicModelProfiles(service.store, principal.user.id),
     });
     return true;
   }

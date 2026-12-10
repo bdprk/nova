@@ -5272,14 +5272,35 @@
       { id: "ollama", label: "Ollama（本地）", model: "qwen3:8b", baseUrl: "http://127.0.0.1:11434/v1" },
       { id: "lmstudio", label: "LM Studio（本地）", model: "qwen2.5-7b-instruct", baseUrl: "http://127.0.0.1:1234/v1" },
       { id: "vllm", label: "vLLM（本地）", model: "qwen2.5-7b-instruct", baseUrl: "http://127.0.0.1:8000/v1" },
+      { id: "magpie", label: "Magpie（本地网关）", provider: "magpie", model: "", baseUrl: "http://127.0.0.1:8317/v1", wire: "openai" },
     ];
     const model = data.model;
+    const profiles = Array.isArray(data.profiles) ? data.profiles : [];
+    const activeSig = model ? `${model.provider}|${model.model}|${model.baseUrl || ""}` : "";
     panel.innerHTML = `
       <div class="section-title">模型</div>
       ${
         data.ready
           ? `<div class="notice ok">可用：${escapeHtml(data.detail || "")}</div>`
           : `<div class="notice warn">尚未配置可用模型，所有对话都会失败。请填写下面三项。</div>`
+      }
+      ${
+        profiles.length > 0
+          ? `<div class="saved-models">
+              <div class="saved-models-title">已保存的配置（点击切换）</div>
+              ${profiles.map((p) => {
+                const isCur = `${p.provider}|${p.model}|${p.baseUrl || ""}` === activeSig;
+                return `<div class="saved-model-row${isCur ? " active" : ""}">
+                  <button type="button" class="saved-model-pick" data-model-select="${escapeHtml(p.id)}">
+                    <strong>${escapeHtml(p.model)}</strong>
+                    <span>${escapeHtml(p.provider)}${p.baseUrl ? ` · ${escapeHtml(p.baseUrl)}` : ""}</span>
+                  </button>
+                  ${isCur ? '<span class="saved-model-tag">当前</span>' : ""}
+                  <button type="button" class="saved-model-del" data-model-del="${escapeHtml(p.id)}" title="删除">×</button>
+                </div>`;
+              }).join("")}
+            </div>`
+          : ""
       }
       <div class="field"><label for="modelPreset">常用提供方</label>
         <select id="modelPreset">
@@ -5313,6 +5334,30 @@
         <button class="btn" id="modelTest">测试</button>
       </div>`;
 
+    $$("[data-model-select]", panel).forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.getAttribute("data-model-select");
+        try {
+          await api("/api/admin/model/select", { method: "POST", body: JSON.stringify({ id }) });
+          toast("已切换模型", "新对话将使用该配置");
+          await loadModelPanel();
+          await bootstrap();
+        } catch (error) {
+          toast("切换失败", error.message, "error");
+        }
+      });
+    });
+    $$("[data-model-del]", panel).forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const id = btn.getAttribute("data-model-del");
+        try {
+          await api(`/api/admin/model/profiles/${encodeURIComponent(id)}`, { method: "DELETE" });
+          await loadModelPanel();
+        } catch (error) {
+          toast("删除失败", error.message, "error");
+        }
+      });
+    });
     $("#modelPreset", panel)?.addEventListener("change", (event) => {
       const preset = presets.find((entry) => entry.id === event.target.value);
       if (!preset) return;
