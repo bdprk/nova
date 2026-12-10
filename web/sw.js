@@ -1,6 +1,6 @@
 /* nova service worker: app-shell cache only. API and SSE are never cached. */
-const CACHE = "nova-shell-v2";
-const SHELL = ["/", "/app.js", "/styles.css", "/favicon.svg", "/icon.png", "/manifest.webmanifest"];
+const CACHE = "nova-shell-v3";
+const SHELL = ["/", "/app.js", "/styles.css", "/brand.svg", "/nova-bot.svg", "/favicon.svg", "/icon.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

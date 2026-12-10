@@ -254,7 +254,9 @@ fresh install never dead-ends on a raw environment-variable error.
 
 The browser path covers OpenAI-compatible providers (OpenRouter, OpenAI,
 DeepSeek, Groq, Together, Moonshot, Mistral, xAI, Z.AI, MiniMax). For a provider
-that needs another wire protocol, configure it in pi and pick it there.
+that needs another wire protocol, configure it in pi and pick it there. Magpie is
+not required: the model panel’s **OpenAI 兼容（自定义 URL）** preset takes any
+base URL and key.
 
 ### CLI
 

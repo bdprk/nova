@@ -561,6 +561,18 @@ try {
   check("conversations are visible without scrolling", sidebarOrder.chatVisible, true);
   check("the nav is a compact icon grid", sidebarOrder.navColumns, 3);
   check("the nav keeps every drawer", sidebarOrder.navItems, 9);
+  const desktopChrome = await evaluate(
+    cdp,
+    `(() => {
+      document.body.classList.add("desktop-shell");
+      const bar = getComputedStyle(document.querySelector("#appTitlebar")).display;
+      const brand = getComputedStyle(document.querySelector(".sidebar .brand")).display;
+      document.body.classList.remove("desktop-shell");
+      return { bar, brand };
+    })()`,
+  );
+  check("the desktop shell draws a titlebar", desktopChrome.bar, "flex");
+  check("the desktop shell hides the sidebar brand", desktopChrome.brand, "none");
   // Rebinding the speaker through the rail must update the sidebar row in the
   // same interaction, not only after a reload: that row is the product's
   // answer to "who will reply".
@@ -645,6 +657,16 @@ try {
           document.querySelector("#modelProvider")?.value === "ollama" &&
           (document.querySelector("#modelBaseUrl")?.value || "").includes("127.0.0.1");
       }
+      // A plain OpenAI-compatible endpoint must remain first-class: no Magpie.
+      let generic = false;
+      if (select.querySelector('option[value="openai-compatible"]')) {
+        select.value = "openai-compatible";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+        generic =
+          document.querySelector("#modelProvider")?.value === "openai" &&
+          document.querySelector("#modelWire")?.value === "openai" &&
+          (document.querySelector("#modelBaseUrl")?.value || "") === "";
+      }
       for (let attempt = 0; attempt < 60; attempt += 1) {
         if (document.querySelector("#runtimeDataDir")) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
@@ -653,6 +675,7 @@ try {
         options,
         filled,
         local,
+        generic,
         wire: document.querySelector("#modelWire") !== null,
         runtime: Boolean(document.querySelector("#runtimeDataDir") && document.querySelector("#runtimeWorkspaceDir")),
       };
@@ -663,6 +686,7 @@ try {
   check("the model panel offers provider presets", modelPresets.options >= 7, true);
   check("a preset fills the provider and base URL", modelPresets.filled, true);
   check("a local runtime preset fills a loopback URL", modelPresets.local, true);
+  check("a generic OpenAI-compatible preset fills the wire", modelPresets.generic, true);
   check("the model panel offers a wire-protocol picker", modelPresets.wire, true);
   check("the runtime data directory and workspace are editable", modelPresets.runtime, true);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 720, deviceScaleFactor: 1, mobile: false });

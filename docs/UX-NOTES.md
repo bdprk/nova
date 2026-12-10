@@ -92,6 +92,22 @@ needs a token, revocation and a rate-limited unauthenticated route; a bot
 computer is a different security boundary. All of those are worth doing only
 after this one is boring.
 
+## Grok Bot 0.18 renderer (read 2026-12-10)
+
+The open-source reconstruction [`b-nnett/grok-bot-0.18-reconstructed`](https://github.com/b-nnett/grok-bot-0.18-reconstructed)
+was read for its shipped renderer CSS and theme tokens. It is a dark,
+low-chrome Electron UI: a 52px custom title bar, a `#f7f7f7` light sidebar (or
+`#111111` dark), a `#fcfcfc` editor surface, a 690px transcript column with 28px
+top padding, a 51px chat header, 34px agent avatars, 58px agent rows, and 18px
+message bubbles with 8px × 12px padding. The single accent is `#1084fe`; text is
+`#141414` with secondary/meta text at 60% and 40% alpha.
+
+What nova took: the robot app mark, the narrower 690px conversation column, the
+56px chat header, the single `#1084fe` accent, and the MyGo hidden title bar with
+one page-drawn brand row. What it did not take: the dark-only theme (nova keeps
+the local light design contract), Electron, the computer shell, or the plugin
+marketplace.
+
 ## Rules kept from the read
 
 - One accent colour, used only for current identity, primary action, focus and

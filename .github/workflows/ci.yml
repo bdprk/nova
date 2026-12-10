@@ -36,6 +36,9 @@ jobs:
       - name: Canvas tool and sandboxed preview
         run: node scripts/test-canvas.mjs
 
+      - name: Generic OpenAI-compatible provider
+        run: node scripts/test-generic-provider.mjs
+
       - name: Web client syntax
         run: node --check web/app.js
 
