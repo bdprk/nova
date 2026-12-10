@@ -1392,13 +1392,6 @@ summary:focus-visible {
   letter-spacing: -0.02em;
 }
 
-.empty-wordmark i {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-
 .prompt-list {
   display: flex;
   flex-direction: column;

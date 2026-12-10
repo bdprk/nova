@@ -12,10 +12,6 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 
-  // Per-browser, so dismissing onboarding on one device does not silence it on
-  // another. It is a hint, never a permission, so local storage is enough.
-  const ONBOARD_KEY = "nova.onboarded.channel";
-
   // Session lives in HttpOnly cookies; the CSRF token is the only secret in JS.
   const auth = { csrf: "", user: null };
 
@@ -893,21 +889,8 @@
     }
     els.stopBtn.hidden = !state.busy;
     els.emptyState.hidden = state.entries.length > 0 || state.busy;
-    updateOnboarding();
     els.activity.hidden = !state.busy;
     els.srStatus.textContent = state.busy ? `${activeBot().name} 正在处理` : "";
-  }
-
-  /**
-   * Once per browser, offer the one setup step that turns a web-only assistant
-   * into one reachable from a phone. Hidden for accounts that already enabled a
-   * channel, and dismissible, because a second nag is worse than no onboarding.
-   */
-  function updateOnboarding() {
-    const button = $("#onboardChannel");
-    if (!button) return;
-    const anyEnabled = (state.channels || []).some((item) => item.enabled);
-    button.hidden = anyEnabled || localStorage.getItem(ONBOARD_KEY) === "done";
   }
 
   function renderMessages(forceFull = false) {
@@ -961,7 +944,6 @@
     renderCounts();
     renderStatus();
     renderApprovals();
-    updateOnboarding();
   }
 
   function renderApprovals() {
@@ -5759,11 +5741,6 @@
   els.canvasViewer?.addEventListener("click", (event) => {
     if (event.target === els.canvasViewer) closeCanvas();
   });
-  $("#onboardChannel")?.addEventListener("click", () => {
-    localStorage.setItem(ONBOARD_KEY, "done");
-    updateOnboarding();
-    openDrawer("channels");
-  });
   $("#compactBtn").addEventListener("click", () => void compactConversation());
   els.stopBtn.addEventListener("click", () => void stopRun());
   els.sendBtn.addEventListener("click", () => void sendMessage(els.input.value));
@@ -5797,12 +5774,6 @@
       return;
     }
     if (event.target.closest?.("#loadEarlier")) void loadEarlier();
-    const prompt = event.target.closest?.("[data-prompt]");
-    if (prompt) {
-      els.input.value = prompt.dataset.prompt || "";
-      resizeInput();
-      els.input.focus();
-    }
   });
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
