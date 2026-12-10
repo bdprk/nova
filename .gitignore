@@ -1,6 +1,7 @@
 node_modules/
 dist/
 data/
+.nova-verify-evidence/
 .env
 nova.config.json
 *.sqlite
@@ -13,7 +14,11 @@ work/
 desktop/nova.exe
 desktop/build/
 desktop/resources/app/
-data/channels/whatsapp-auth/
+data/
+.nova-verify-evidence/channels/whatsapp-auth/
 .cursor/skills/verify-nova/artifacts/
 
 /artifacts/
+
+# preview instance runtime data
+.nova-preview-data/

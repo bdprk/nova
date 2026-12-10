@@ -63,7 +63,9 @@ import { createAskBotExtension } from "./extensions/ask-bot.ts";
 import { HandoffService } from "./handoffs/service.ts";
 import { approvalsVisibleTo } from "./handoffs/rules.ts";
 import { SandboxManager } from "./sandbox/manager.ts";
+import { ExecutionRouter } from "./sandbox/execution-router.ts";
 import { createSandboxExtension } from "./extensions/sandbox.ts";
+import { createComputerExtension } from "./extensions/computer.ts";
 import { EventLog } from "./observability/event-log.ts";
 import { ChannelManager } from "./channels/manager.ts";
 import type { ChannelId } from "./channels/types.ts";
@@ -252,6 +254,7 @@ export class AgentHost {
   readonly mcp: McpManager;
   readonly policy: PolicyEngine;
   readonly sandbox: SandboxManager;
+  readonly executionRouter: ExecutionRouter;
   readonly events: EventLog;
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
@@ -275,6 +278,7 @@ export class AgentHost {
       mcp: McpManager;
       policy: PolicyEngine;
       sandbox: SandboxManager;
+      executionRouter: ExecutionRouter;
       events: EventLog;
       channels: ChannelManager;
       forge: SkillForge;
@@ -291,6 +295,7 @@ export class AgentHost {
     this.mcp = services.mcp;
     this.policy = services.policy;
     this.sandbox = services.sandbox;
+    this.executionRouter = services.executionRouter;
     this.events = services.events;
     this.channels = services.channels;
     this.forge = services.forge;
@@ -336,6 +341,11 @@ export class AgentHost {
         apiKey: config.sandboxApiKey,
       },
     });
+    const executionRouter = new ExecutionRouter({
+      dataDir: config.dataDir,
+      defaultWorkspaceDir: config.workspaceDir,
+      settings: sandbox.settings,
+    });
     const events = new EventLog({ dir: join(config.dataDir, "logs") });
     const memorySearch = createMemorySearch({
       mode: config.memoryVectors,
@@ -354,7 +364,20 @@ export class AgentHost {
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
-    registry.install(createSandboxExtension(sandbox, { evaluate: (input) => policy.evaluate(input) }));
+    const resolveProvider = async (conversationId?: string) => {
+      const bot = conversationId ? await hostRef?.conversationBot(conversationId).catch(() => undefined) : undefined;
+      return executionRouter.providerFor(bot?.id);
+    };
+    registry.install(
+      createSandboxExtension(sandbox, { evaluate: (input) => policy.evaluate(input) }, { resolveProvider }),
+    );
+    registry.install(
+      createComputerExtension(
+        sandbox,
+        { evaluate: (input) => policy.evaluate(input) },
+        { allowPrivateFetch: config.allowPrivateFetch, resolveProvider },
+      ),
+    );
     registry.install(createGuardExtension(policy, {
       handoffGrant: (conversationId) => hostRef?.handoffs.grantFor(conversationId),
     }));
@@ -457,6 +480,7 @@ export class AgentHost {
       mcp,
       policy,
       sandbox,
+      executionRouter,
       events,
       channels,
       forge,
@@ -1849,7 +1873,12 @@ export class AgentHost {
   }
 
   async deleteBot(rawId: string): Promise<void> {
-    return this.botService.deleteBot(rawId);
+    await this.botService.deleteBot(rawId);
+    await this.executionRouter.destroyBot(rawId, { removeVolume: false }).catch(() => undefined);
+  }
+
+  botComputerStatus(botId?: string) {
+    return this.executionRouter.statusFor(botId);
   }
 
   async conversationBot(rawId: string): Promise<BotItem | undefined> {
@@ -2182,6 +2211,7 @@ export class AgentHost {
     await this.channels.stop().catch((error: unknown) => console.warn("[nova] channel shutdown failed", error));
     await this.mcp.close().catch((error: unknown) => console.warn("[nova] MCP shutdown failed", error));
     await this.sandbox.dispose().catch(() => undefined);
+    await this.executionRouter.disposeAll().catch(() => undefined);
     this.memorySearch.index?.close();
     await this.harness.close(this.context);
   }

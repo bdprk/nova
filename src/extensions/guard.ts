@@ -20,7 +20,7 @@ const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "list_files"
  * of being silently allowed: an "ask" rule that does nothing is worse than one
  * that says so.
  */
-const SELF_GATED = new Set(["write_file", "edit_file", "run_command", "delete_skill"]);
+const SELF_GATED = new Set(["write_file", "edit_file", "run_command", "delete_skill", "browser_open", "document_convert"]);
 
 function stringArg(args: Record<string, unknown>, key: string): string | undefined {
   const value = args[key];

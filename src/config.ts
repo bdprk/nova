@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readRuntimeSettings } from "./runtime/settings.ts";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
-export type SandboxMode = "none" | "local" | "microsandbox" | "opensandbox";
+export type SandboxMode = "none" | "local" | "docker" | "microsandbox" | "opensandbox";
 export type SandboxNetworkMode = "deny" | "allow";
 export type MemoryVectorMode = "off" | "lexical" | "remote";
 
@@ -101,7 +101,26 @@ type FileConfig = {
 };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const SANDBOX_MODES: readonly SandboxMode[] = ["none", "local", "microsandbox", "opensandbox"];
+const SANDBOX_MODES: readonly SandboxMode[] = ["none", "local", "docker", "microsandbox", "opensandbox"];
+
+export function isLoopbackHost(host: string): boolean {
+  const normalized = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return normalized === "127.0.0.1" || normalized === "localhost" || normalized === "::1";
+}
+
+export function assertSafeSandboxConfig(
+  host: string,
+  sandbox: SandboxMode,
+  allowLocal = process.env.NOVA_ALLOW_LOCAL === "1",
+): void {
+  if (sandbox === "local" && !allowLocal) {
+    throw new Error(
+      `Refusing to start with NOVA_SANDBOX=local (host "${host}"). ` +
+        `Local mode executes commands directly on the host without isolation (unsafe behind a reverse proxy or on multi-user servers). ` +
+        `Use NOVA_SANDBOX=docker (recommended) or NOVA_SANDBOX=none, or explicitly set NOVA_ALLOW_LOCAL=1 if you accept host-level command execution.`,
+    );
+  }
+}
 const SANDBOX_NETWORK_MODES: readonly SandboxNetworkMode[] = ["deny", "allow"];
 const MEMORY_VECTOR_MODES: readonly MemoryVectorMode[] = ["off", "lexical", "remote"];
 
@@ -280,7 +299,11 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     piAgentDir,
     sandbox: sandboxMode(process.env.NOVA_SANDBOX ?? file.sandbox, "none"),
     sandboxImage:
-      process.env.NOVA_SANDBOX_IMAGE ?? file.sandboxImage ?? "alpine:3.20",
+      process.env.NOVA_SANDBOX_IMAGE ??
+      file.sandboxImage ??
+      (sandboxMode(process.env.NOVA_SANDBOX ?? file.sandbox, "none") === "docker"
+        ? "nova-agent:latest"
+        : "alpine:3.20"),
     sandboxNetwork: sandboxNetworkMode(
       process.env.NOVA_SANDBOX_NETWORK ?? file.sandboxNetwork,
       "deny",
@@ -318,6 +341,7 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     memoryAutoAcceptConfidence: positiveNumber(process.env.NOVA_MEMORY_AUTO_ACCEPT ?? file.memoryAutoAcceptConfidence, 0),
   };
 
+  assertSafeSandboxConfig(config.host, config.sandbox);
   mkdirSync(config.dataDir, { recursive: true });
   mkdirSync(config.workspaceDir, { recursive: true });
   return config;

@@ -3936,6 +3936,7 @@
   function sandboxSummary(sandbox) {
     const mode = sandbox?.mode || "none";
     const labels = {
+      docker: "Docker 持久容器",
       microsandbox: "microVM 隔离",
       opensandbox: "远程容器隔离",
       local: "本地（非隔离）",
@@ -3954,7 +3955,7 @@
     const tone = sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn";
     const detail = unavailable && sandbox.detail ? ` title="${escapeHtml(sandbox.detail)}"` : "";
     const network =
-      sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
+      sandbox.mode === "docker" || sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
         ? ` · 网络${sandbox.network === "allow" ? "放行" : "拒绝"}`
         : "";
     return `<div class="kv"><span>命令沙箱</span><span><span class="sandbox-badge${tone}"${detail}>${escapeHtml(
@@ -4874,7 +4875,7 @@
         sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn"
       }">${escapeHtml(sandboxSummary(sandbox))}</span></span></div>
       ${
-        sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
+        sandbox.mode === "docker" || sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
           ? `<div class="kv"><span>沙箱镜像</span><span>${escapeHtml(sandbox.image || "")}</span></div>
              <div class="kv"><span>沙箱网络</span><span>${sandbox.network === "allow" ? "放行" : "拒绝（默认）"}</span></div>
              <div class="sandbox-actions"><button class="btn" id="sandboxProbe">检查沙箱</button><span class="sandbox-probe-result" id="sandboxProbeResult"></span></div>`

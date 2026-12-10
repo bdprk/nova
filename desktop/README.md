@@ -4,7 +4,7 @@ A native Windows desktop app that wraps the nova web UI and manages its local ba
 
 ## What the desktop app does
 
-- Opens a real WebView2 window at `http://127.0.0.1:4317` using the same web UI as the browser.
+- Opens a real WebView2 window at `http://127.0.0.1:4317` using the same web UI as the browser. If Windows has put 4317 in a Hyper-V/WSL excluded port range (binding fails with `EACCES`), the app falls back to a free loopback port instead of refusing to start.
 - Starts the Node/pi-durable backend automatically if it is not already running and waits for `/api/health`.
 - Single instance: launching a second copy focuses the first instead of starting a duplicate.
 - System tray: left-click shows/hides the window; right-click opens a menu with a quit item.

@@ -15,6 +15,12 @@ export const handleBots: RouteHandler = async (request: RouteRequest, deps: Rout
     sendJson(res, 201, { bot: await host.createBot(body) });
     return true;
   }
+  const botComputerMatch = path.match(/^\/api\/bots\/([^/]+)\/computer$/);
+  if (botComputerMatch && method === "GET") {
+    const id = decodeURIComponent(botComputerMatch[1] ?? "");
+    sendJson(res, 200, { computer: host.botComputerStatus(id) });
+    return true;
+  }
   const botMatch = path.match(/^\/api\/bots\/([^/]+)$/);
   if (botMatch) {
     const id = decodeURIComponent(botMatch[1] ?? "");

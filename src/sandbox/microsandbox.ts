@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { NetworkPolicy, Sandbox, isRuntimeInstalled, resolveRuntime } from "microsandbox";
 import type { ExecHandle } from "microsandbox";
 import type {
@@ -18,7 +20,14 @@ export const GUEST_WORKSPACE = "/workspace";
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 600_000;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
-const SANDBOX_NAME = "nova";
+/**
+ * Derive a deterministic, workspace-scoped VM name so multiple user shards or
+ * bots on the same host never collide on a shared `"nova"` microVM.
+ */
+export function deriveMicrosandboxName(workspaceDir: string): string {
+  const digest = createHash("sha256").update(resolve(workspaceDir)).digest("hex").slice(0, 12);
+  return `nova-${digest}`;
+}
 /**
  * The VM is reused across commands, so it must not be capped by wall-clock time
  * (that would kill it mid-session). It is stopped after being idle instead.
@@ -52,14 +61,16 @@ function isTimeoutError(error: unknown): boolean {
 
 export class MicrosandboxProvider implements SandboxProvider {
   readonly mode = "microsandbox" as const;
+  readonly sandboxName: string;
   private readonly workspaceDir: string;
   private readonly settings: SandboxSettings;
   private readonly unavailableReason?: string;
   private active?: Sandbox;
 
-  constructor(options: { workspaceDir: string; settings: SandboxSettings }) {
+  constructor(options: { workspaceDir: string; settings: SandboxSettings; sandboxName?: string }) {
     this.workspaceDir = options.workspaceDir;
     this.settings = options.settings;
+    this.sandboxName = options.sandboxName ?? deriveMicrosandboxName(options.workspaceDir);
     if (process.platform !== "win32" && process.platform !== "linux" && process.platform !== "darwin") {
       this.unavailableReason = `microsandbox does not support ${process.platform}.`;
       return;
@@ -171,7 +182,7 @@ export class MicrosandboxProvider implements SandboxProvider {
       await this.reset();
     }
 
-    const builder = Sandbox.builder(SANDBOX_NAME)
+    const builder = Sandbox.builder(this.sandboxName)
       .image(this.settings.image)
       .cpus(2)
       .memory(1024)

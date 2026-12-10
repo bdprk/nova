@@ -18,6 +18,7 @@ import {
   deleteModelProfile,
 } from "./model-config.ts";
 import { probeModel } from "../models.ts";
+import { assertAllowedUrl } from "../net/ssrf.ts";
 import { readRuntimeSettings, writeRuntimeSettings, runtimeSettingsPath } from "../runtime/settings.ts";
 
 export type AuthContext = {
@@ -303,6 +304,23 @@ export async function handleAuthRoutes(
   if (path === "/api/admin/model" && method === "PUT") {
     if (!principal) throw new HttpError(401, "not signed in");
     const body = await readJson(req);
+    const rawBaseUrl = typeof body.baseUrl === "string" ? body.baseUrl.trim() : "";
+    if (rawBaseUrl.length > 0) {
+      if (principal.user.role !== "admin") {
+        throw new HttpError(403, "custom baseUrl requires admin");
+      }
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(rawBaseUrl);
+      } catch {
+        throw new HttpError(400, "invalid baseUrl");
+      }
+      try {
+        await assertAllowedUrl(parsedUrl, service.registry.baseConfig().allowPrivateFetch);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : "blocked baseUrl");
+      }
+    }
     const saved = writeModelConfig(service.store, body, principal.user.id);
     upsertModelProfile(service.store, saved, principal.user.id);
     if (principal.user.role === "admin") writeModelConfig(service.store, body);
@@ -360,6 +378,7 @@ export async function handleAuthRoutes(
 
   if (path === "/api/admin/model/test" && method === "POST") {
     if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
     const body = await readJson(req);
     const hasDraft = ["provider", "model", "baseUrl", "apiKey", "wire"].some((key) => body[key] !== undefined);
     const current = readModelConfig(service.store, principal.user.id) ?? readModelConfig(service.store);
@@ -368,8 +387,23 @@ export async function handleAuthRoutes(
       : current;
     if (!config) throw new HttpError(400, "no model configured");
 
+    const baseConfig = service.registry.baseConfig();
+    if (config.baseUrl) {
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(config.baseUrl);
+      } catch {
+        throw new HttpError(400, "invalid baseUrl");
+      }
+      try {
+        await assertAllowedUrl(parsedUrl, baseConfig.allowPrivateFetch);
+      } catch (error) {
+        throw new HttpError(400, error instanceof Error ? error.message : "blocked baseUrl");
+      }
+    }
+
     const result = await probeModel({
-      ...service.registry.baseConfig(),
+      ...baseConfig,
       providerId: config.provider,
       modelId: config.model,
       baseUrl: config.baseUrl,

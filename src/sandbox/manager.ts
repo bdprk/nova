@@ -1,4 +1,5 @@
 import { resolve } from "node:path";
+import { DockerSandboxProvider } from "./docker.ts";
 import { LocalSandboxProvider } from "./local.ts";
 import { MicrosandboxProvider } from "./microsandbox.ts";
 import { OpenSandboxProvider } from "./opensandbox.ts";
@@ -25,7 +26,7 @@ class NoneSandboxProvider implements SandboxProvider {
       available: false,
       label: "No sandbox",
       detail:
-        "Command execution is disabled. Set NOVA_SANDBOX to microsandbox, opensandbox, or local to enable it.",
+        "Command execution is disabled. Set NOVA_SANDBOX to docker, microsandbox, opensandbox, or local to enable it.",
       workspace: this.workspaceDir,
       isolated: false,
     };
@@ -33,7 +34,7 @@ class NoneSandboxProvider implements SandboxProvider {
 
   async run(_request: SandboxRunRequest): Promise<SandboxRunResult> {
     throw new Error(
-      "Command execution is disabled. Set NOVA_SANDBOX to microsandbox, opensandbox, or local to enable it.",
+      "Command execution is disabled. Set NOVA_SANDBOX to docker, microsandbox, opensandbox, or local to enable it.",
     );
   }
 
@@ -87,9 +88,12 @@ function createProvider(settings: SandboxSettings, workspaceDir: string): Sandbo
   switch (settings.mode) {
     case "local":
       return new LocalSandboxProvider({ workspaceDir, enabled: true });
+    case "docker":
+      return new DockerSandboxProvider({ workspaceDir, settings });
     case "microsandbox":
       return new MicrosandboxProvider({ workspaceDir, settings });
     case "opensandbox":
+      // Deprecated: kept for backwards compatibility; prefer "docker".
       return new OpenSandboxProvider({ workspaceDir, settings });
     case "none":
     default:

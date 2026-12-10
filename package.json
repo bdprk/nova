@@ -51,6 +51,7 @@
     "check:brand": "node scripts/check-brand.mjs",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
+    "docker:build": "docker build -t nova-agent:latest deploy/docker",
     "test": "tsx --test src/**/*.test.ts",
     "migrate:nova": "node scripts/migrate-nova.mjs",
     "migrate:desktop": "node scripts/migrate-desktop-data.mjs"
