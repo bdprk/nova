@@ -332,8 +332,13 @@ func watchConfig() {
 
 func trayIcon() []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 16, 16))
-	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 24, G: 24, B: 24, A: 255}), image.Point{}, draw.Src)
-	draw.Draw(img, image.Rect(4, 4, 12, 12), image.NewUniform(color.RGBA{R: 126, G: 224, B: 195, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 17, G: 19, B: 23, A: 255}), image.Point{}, draw.Src)
+	// A tiny robot face: white head, blue eyes, antenna.
+	draw.Draw(img, image.Rect(3, 5, 13, 13), image.NewUniform(color.RGBA{R: 247, G: 249, B: 252, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(7, 2, 9, 5), image.NewUniform(color.RGBA{R: 107, G: 140, B: 255, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(5, 8, 7, 11), image.NewUniform(color.RGBA{R: 16, G: 132, B: 254, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(9, 8, 11, 11), image.NewUniform(color.RGBA{R: 16, G: 132, B: 254, A: 255}), image.Point{}, draw.Src)
+	draw.Draw(img, image.Rect(6, 11, 10, 12), image.NewUniform(color.RGBA{R: 17, G: 19, B: 23, A: 255}), image.Point{}, draw.Src)
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img)
 	return buf.Bytes()
