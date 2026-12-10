@@ -415,12 +415,15 @@ func main() {
 	var err error
 	backendRoot, nodeEntry, err = appPaths()
 	if err != nil {
+		alert("nova 无法启动", "找不到随应用安装的后端资源。\n\n"+err.Error())
 		log.Fatal(err)
 	}
 	backendMu.Lock()
 	backendCmd, err = startBackendLocked(backendRoot, nodeEntry)
 	backendMu.Unlock()
 	if err != nil {
+		alert("nova 后端未能启动", "nova 需要 Node.js 24 或更新版本。\n\n"+
+			"请安装 Node.js 后重新打开 nova；如果已安装，可以用 NOVA_NODE 指向 node.exe。\n\n"+err.Error())
 		log.Fatal(err)
 	}
 	tunnel.Start()

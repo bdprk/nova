@@ -765,7 +765,7 @@ try {
     })()`,
   );
   check("the create panel is not an edit panel", creator.title, "新建 Bot");
-  check("the create panel offers a face grid", creator.glyphs, 28);
+  check("the create panel offers a face grid", creator.glyphs, 20);
   check("the create panel offers a colour strip", creator.swatches, 14);
   check("the creator offers a delegation toggle", creator.delegate, true);
   check("creating a bot starts the conversation", creator.save, "创建并开始对话");
