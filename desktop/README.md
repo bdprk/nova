@@ -34,6 +34,10 @@ desktop/build/windows-amd64/nova-setup-0.1.0-amd64.exe
 
 It installs `nova.exe`, the icon, and an `app/` resource directory containing the Node backend and its complete production dependency closure. The installer is 57 MB (the executable is 11.5 MB); the uncompressed app folder is about 345 MB. After install the app starts from the Start menu and is registered for login startup.
 
+Node.js 24+ must already be installed on the machine: `nova.exe` looks for
+`NOVA_NODE`, then `node` on `PATH`, then the usual Windows install folders. The
+installer does not bundle a Node runtime; without one the backend cannot start.
+
 For development without installing:
 
 ```
