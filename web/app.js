@@ -123,6 +123,7 @@
     messageList: $("#messageList"),
     messages: $("#messages"),
     emptyState: $("#emptyState"),
+    emptyRobot: $("#emptyRobot"),
     emptyWordmark: $("#emptyWordmark"),
     input: $("#input"),
     composerMembers: $("#composerMembers"),
@@ -133,7 +134,8 @@
     modelSelect: $("#modelSelect"),
     compactBtn: $("#compactBtn"),
     statusDot: $("#statusDot"),
-    statusBtn: $("#statusBtn"),
+    statusLabel: $("#statusLabel"),
+    statusBtn: $("#settingsBtn"),
     memoryCount: $("#memoryCount"),
     reminderCount: $("#reminderCount"),
     routineCount: $("#routineCount"),
@@ -1042,7 +1044,7 @@
         color: /^#[0-9a-f]{6}$/i.test(bot.color || '') ? bot.color : '#111827',
       };
     }
-    return { kind: 'default', name: 'nova', glyph: 'n', color: '#111827' };
+    return { kind: 'default', name: 'nova', shape: 'nova', glyph: 'n', color: '#2563eb' };
   }
 
   function renderSidebar() {
@@ -1179,9 +1181,9 @@
   }
 
   function botAvatar(bot, size = "") {
-    const color = /^#[0-9a-f]{6}$/i.test(bot.color || "") ? bot.color : "#111827";
+    const color = /^#[0-9a-f]{6}$/i.test(bot.color || "") ? bot.color : (bot.isDefault ? "#2563eb" : "#111827");
     if (bot.isDefault) {
-      return `<span class="bot-avatar brand-face ${size}" aria-hidden="true"><img src="/brand.svg" alt="" /></span>`;
+      return `<span class="bot-avatar face brand-face ${size}" style="--bot-color:${color}" data-face="nova" aria-hidden="true">${(window.NovaFaces?.faceSvg?.("nova", color) ?? "")}</span>`;
     }
     const shape = faceOf(bot);
     if (shape) {
@@ -1259,14 +1261,15 @@
     els.botSwitchLabel.textContent = label;
     els.botSwitchAvatar.classList.toggle("group", Boolean(group));
     if (group) {
+      els.botSwitchAvatar.classList.remove("face");
       els.botSwitchAvatar.innerHTML = groupFaces(group);
       els.botSwitchAvatar.style.setProperty("--bot-color", "#0f766e");
     } else {
-      const shape = faceOf(active);
-      els.botSwitchAvatar.innerHTML = shape
-        ? (window.NovaFaces?.faceSvg?.(shape, /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827") ?? "")
-        : escapeHtml(active.avatarEmoji || (active.name || "n").trim().slice(0, 1).toUpperCase());
-      els.botSwitchAvatar.style.setProperty("--bot-color", /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#111827");
+      const shape = active.isDefault ? "nova" : (faceOf(active) || "nova");
+      const color = /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#2563eb";
+      els.botSwitchAvatar.classList.add("face");
+      els.botSwitchAvatar.innerHTML = window.NovaFaces?.faceSvg?.(shape, color) ?? "";
+      els.botSwitchAvatar.style.setProperty("--bot-color", color);
     }
     if (!els.botSwitchList) return;
     els.botSwitchList.innerHTML = (state.groups.length > 0 ? state.groups : [])
@@ -1453,6 +1456,9 @@
         els.composerMembers.replaceChildren();
       }
       if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = "证据";
+      if (els.emptyRobot) {
+        els.emptyRobot.innerHTML = window.NovaFaces?.faceSvg?.("zen", "#334155") ?? "";
+      }
     } else {
       els.input.disabled = false;
       if (els.composerBox) els.composerBox.classList.remove("evidence");
@@ -1461,10 +1467,24 @@
           .map((id) => state.bots.find((bot) => bot.id === id)?.name)
           .filter(Boolean);
         if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = group.name;
+        if (els.emptyRobot) {
+          const lead = state.bots.find((b) => b.id === group.defaultBotId) || state.bots[0];
+          const shape = lead?.isDefault ? "nova" : (faceOf(lead) || "nova");
+          const color = /^#[0-9a-f]{6}$/i.test(lead?.color || "") ? lead.color : "#2563eb";
+          els.emptyRobot.innerHTML = window.NovaFaces?.faceSvg?.(shape, color) ?? "";
+        }
         els.input.placeholder = members.length > 0 ? `在群里发消息，@${members[0]} 指定回答` : "在群里发消息";
         renderComposerMembers(group);
       } else {
         if (els.emptyWordmark) els.emptyWordmark.querySelector("span").textContent = name;
+        if (els.emptyRobot) {
+          const activeBot = conversation?.bot
+            ? (state.bots.find((b) => b.id === conversation.bot.id) || conversation.bot)
+            : (state.bots.find((b) => b.isDefault) || { isDefault: true, color: "#2563eb" });
+          const shape = activeBot.isDefault ? "nova" : (faceOf(activeBot) || "nova");
+          const color = /^#[0-9a-f]{6}$/i.test(activeBot.color || "") ? activeBot.color : "#2563eb";
+          els.emptyRobot.innerHTML = window.NovaFaces?.faceSvg?.(shape, color) ?? "";
+        }
         els.input.placeholder = `给 ${name} 发消息`;
         if (els.composerMembers) {
           els.composerMembers.hidden = true;
@@ -1509,22 +1529,27 @@
   }
 
   function renderStatus() {
+    document.body.dataset.agentState = state.busy ? "speaking" : "idle";
     if (!state.globalOpen) {
       els.statusDot.className = "status-dot offline";
+      if (els.statusLabel) els.statusLabel.textContent = "连接断开";
       els.statusBtn.title = "连接断开，正在重试";
       els.statusBtn.setAttribute("aria-label", "连接断开，正在重试");
       return;
     }
     if (state.busy) {
       els.statusDot.className = "status-dot busy";
+      if (els.statusLabel) els.statusLabel.textContent = "正在思考…";
       els.statusBtn.title = "正在处理";
       els.statusBtn.setAttribute("aria-label", "正在处理");
       return;
     }
     els.statusDot.className = "status-dot";
-    const label = state.health ? `在线 · ${state.health.modelName}` : "在线";
-    els.statusBtn.title = label;
-    els.statusBtn.setAttribute("aria-label", label);
+    const model = state.health?.modelName ? String(state.health.modelName) : "";
+    if (els.statusLabel) els.statusLabel.textContent = model || "在线";
+    const label = model ? `在线 · ${model}` : "在线";
+    els.statusBtn.title = `${label}（点击打开设置）`;
+    els.statusBtn.setAttribute("aria-label", `${label}，打开设置`);
   }
 
   const api = authRequest;
@@ -5487,11 +5512,138 @@
 
   // ---- events ----
 
-  $("#newChat").addEventListener("click", () => void createConversation());
+  function openNewChatPicker() {
+    const existing = document.getElementById("botPickerModal");
+    if (existing) {
+      existing.remove();
+      return;
+    }
+    const modal = document.createElement("div");
+    modal.id = "botPickerModal";
+    modal.className = "bot-picker-backdrop";
+
+    const close = () => modal.remove();
+
+    const renderPicker = () => {
+      const bots = state.bots.length > 0
+        ? state.bots
+        : [{ id: "default", name: "nova", isDefault: true, description: "默认助手", color: "#2563eb" }];
+      modal.innerHTML = `
+        <div class="bot-picker-card" role="dialog" aria-modal="true" aria-label="新对话与 Bot 管理">
+          <div class="bot-picker-head">
+            <div>
+              <h3>新对话 · Bot 中心</h3>
+              <p>选择机器人直接开聊，或新建与管理你的 Bot</p>
+            </div>
+            <div class="bot-picker-head-actions">
+              <button type="button" class="btn small" data-pick-group="1">新建群聊</button>
+              <button type="button" class="btn primary small" data-pick-new="1">+ 新建 Bot</button>
+              <button type="button" class="icon-btn bot-picker-close" aria-label="关闭">
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+              </button>
+            </div>
+          </div>
+          <div class="bot-picker-grid">
+            ${bots.map((bot) => `
+              <div class="bot-picker-tile">
+                <button type="button" class="bot-picker-item" data-pick-bot="${escapeHtml(bot.id)}">
+                  ${botAvatar(bot, "lg")}
+                  <span class="bot-picker-name">${escapeHtml(bot.name)}${bot.isDefault ? '<em class="bot-picker-badge">默认</em>' : ""}</span>
+                  <span class="bot-picker-desc">${escapeHtml(bot.description || (bot.isDefault ? "默认助手" : "自定义机器人"))}</span>
+                </button>
+                ${bot.isDefault ? "" : `
+                  <div class="bot-picker-manage">
+                    <button type="button" class="bot-picker-act" data-pick-edit="${escapeHtml(bot.id)}">编辑</button>
+                    <button type="button" class="bot-picker-act danger" data-pick-del="${escapeHtml(bot.id)}">删除</button>
+                  </div>
+                `}
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+
+      modal.querySelector(".bot-picker-close")?.addEventListener("click", close);
+      modal.querySelectorAll("[data-pick-bot]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const botId = btn.getAttribute("data-pick-bot");
+          close();
+          await startBotConversation(botId);
+          closeSidebar();
+        });
+      });
+      modal.querySelectorAll("[data-pick-new]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          close();
+          state.botEditing = "new";
+          openDrawer("bots");
+        });
+      });
+      modal.querySelector("[data-pick-group]")?.addEventListener("click", () => {
+        close();
+        state.groupEditing = "new";
+        openDrawer("bots");
+      });
+      modal.querySelectorAll("[data-pick-edit]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const id = btn.getAttribute("data-pick-edit");
+          close();
+          state.botEditing = id;
+          openDrawer("bots");
+        });
+      });
+      modal.querySelectorAll("[data-pick-del]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const id = btn.getAttribute("data-pick-del");
+          const bot = state.bots.find((item) => item.id === id);
+          if (!bot) return;
+          if (!window.confirm(`删除「${bot.name}」？绑定到它的对话会回到默认助手。`)) return;
+          try {
+            await api(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
+            state.bots = state.bots.filter((item) => item.id !== id);
+            state.conversations.forEach((conversation) => {
+              if (conversation.bot?.id === id) delete conversation.bot;
+            });
+            renderBots();
+            renderPicker();
+            toast("已删除", bot.name);
+          } catch (error) {
+            toast("删除失败", error.message, "error");
+          }
+        });
+      });
+    };
+
+    modal.addEventListener("click", (e) => {
+      if (e.target === modal) close();
+    });
+    renderPicker();
+    document.body.appendChild(modal);
+  }
+
+  $("#newChat").addEventListener("click", () => openNewChatPicker());
   $("#menuBtn").addEventListener("click", openSidebar);
   $("#sidebarClose").addEventListener("click", closeSidebar);
   $("#sidebarScrim").addEventListener("click", closeSidebar);
   $("#settingsBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  els.emptyRobot?.addEventListener("click", () => {
+    els.emptyRobot.classList.remove("robot-poke");
+    void els.emptyRobot.offsetWidth;
+    els.emptyRobot.classList.add("robot-poke");
+  });
+  {
+    let lookRaf = 0;
+    window.addEventListener("pointermove", (e) => {
+      if (lookRaf) return;
+      lookRaf = requestAnimationFrame(() => {
+        lookRaf = 0;
+        const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
+        const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
+        document.documentElement.style.setProperty("--look-x", `${(nx * 3.2).toFixed(2)}px`);
+        document.documentElement.style.setProperty("--look-y", `${(ny * 2.4).toFixed(2)}px`);
+      });
+    }, { passive: true });
+  }
   els.botManage?.addEventListener("click", (event) => {
     state.botEditing = null;
     openDrawer("bots", event.currentTarget);
@@ -5508,7 +5660,6 @@
     state.archivedOpen = state.archivedOpen !== true;
     renderArchived();
   });
-  $("#statusBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
   els.chatSearch?.addEventListener("click", (event) => openDrawer("search", event.currentTarget));
   $("#inboxBtn")?.addEventListener("click", (event) => openDrawer("inbox", event.currentTarget));

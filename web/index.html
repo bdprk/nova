@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#fcfcfc" />
     <title>nova</title>
-    <link rel="icon" href="/icon.png" type="image/png" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -142,11 +142,10 @@
         </nav>
 
         <div class="sidebar-footer">
-          <button class="status" id="statusBtn" title="状态" aria-label="状态">
+          <button class="footer-status-btn" id="settingsBtn" title="状态与设置" aria-label="状态与设置">
             <span class="status-dot" id="statusDot"></span>
-          </button>
-          <button class="icon-btn" id="settingsBtn" title="设置" aria-label="设置">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+            <span class="footer-status-text" id="statusLabel">在线</span>
+            <svg class="icon footer-settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
           </button>
         </div>
       </aside>
@@ -162,7 +161,7 @@
           <div class="topbar-actions">
             <div class="bot-switch" id="botSwitch">
               <button class="bot-switch-btn" id="botSwitchBtn" type="button" aria-haspopup="listbox" aria-expanded="false" title="切换这个对话的 Bot">
-                <span class="bot-switch-avatar" id="botSwitchAvatar" aria-hidden="true">n</span>
+                <span class="bot-switch-avatar face" id="botSwitchAvatar" aria-hidden="true"></span>
                 <span class="bot-switch-label" id="botSwitchLabel">nova</span>
                 <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
               </button>
@@ -173,7 +172,7 @@
               <select id="modelSelect"></select>
               <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
             </label>
-            <button class="icon-btn compact-btn" id="compactBtn" title="压缩上下文" aria-label="压缩上下文">
+            <button class="icon-btn compact-btn" id="compactBtn" title="压缩上下文" aria-label="压缩上下文" hidden>
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>
             </button>
             <button class="icon-btn recorder-btn" id="recorderBtn" title="飞行记录" aria-label="飞行记录">
@@ -187,7 +186,7 @@
           <div class="message-column" id="messageList"></div>
           <div class="empty-state" id="emptyState" hidden>
             <div class="empty-hero">
-              <img class="empty-robot" src="/nova-bot.svg" alt="" />
+              <div class="empty-robot" id="emptyRobot" role="img" aria-label="nova robot"></div>
               <div class="empty-wordmark" id="emptyWordmark"><span>nova</span><i></i></div>
             </div>
             <div class="prompt-list">
