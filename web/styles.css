@@ -4464,6 +4464,26 @@ html.vt-drawer::view-transition-new(root) {
   height: 100%;
 }
 
+/* Management rows read as rows, not a stack of cards. */
+.bot-card {
+  padding: 14px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  background: transparent;
+}
+
+.bot-card.active {
+  padding: 14px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.bot-card:last-child {
+  border-bottom: 0;
+}
+
 /* Functional warnings and empty states stay; explanatory prose is removed from
    drawers so the controls are the interface. */
 #drawerBody .note {
