@@ -5,13 +5,13 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/desktop/resources/app"
 
 rm -rf "$APP"
-mkdir -p "$APP/node_modules"
+mkdir -p "$APP"
 cp "$ROOT/package.json" "$ROOT/package-lock.json" "$ROOT/tsconfig.json" "$APP/"
 cp -r "$ROOT/src" "$ROOT/scripts" "$ROOT/web" "$APP/"
-cp -r "$ROOT/node_modules/@earendil-works" "$APP/node_modules/"
-cp -r "$ROOT/node_modules/tsx" "$APP/node_modules/"
-cp -r "$ROOT/node_modules/esbuild" "$APP/node_modules/"
-cp -r "$ROOT/node_modules/@esbuild" "$APP/node_modules/"
+
+# The lockfile's production closure, not a hand-picked subset: pi-ai loads
+# provider SDKs lazily, so missing them is only discovered on the first turn.
+node "$ROOT/desktop/copy-prod-modules.mjs" "$APP"
 
 echo "refreshed $APP"
 echo "now run: cd desktop && go tool mygo build"

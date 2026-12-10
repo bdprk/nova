@@ -32,7 +32,7 @@ The packaged installer is:
 desktop/build/windows-amd64/nova-setup-0.1.0-amd64.exe
 ```
 
-It installs `nova.exe`, the icon, and an `app/` resource directory containing the Node backend and its runtime dependencies. After install the app starts from the Start menu and is registered for login startup.
+It installs `nova.exe`, the icon, and an `app/` resource directory containing the Node backend and its complete production dependency closure. The installer is 57 MB (the executable is 11.5 MB); the uncompressed app folder is about 345 MB. After install the app starts from the Start menu and is registered for login startup.
 
 For development without installing:
 
@@ -40,7 +40,9 @@ For development without installing:
 desktop/build/windows-amd64/nova.exe
 ```
 
-The dev executable next to the repository uses the source tree's `node_modules`, `src`, and `web` directly.
+This executable also uses the `app/` folder beside it, not the repository's
+`node_modules`; that is deliberate, because it is the shape the installer
+ships. Run `desktop/sync-app.ps1` before building after any Node change.
 
 ### Coming from the old desktop build
 
@@ -74,7 +76,16 @@ The build bundles `resources/app/` next to the exe. To refresh that bundled back
 bash desktop/sync-app.sh   # described below; also run manually if needed
 ```
 
-Currently `resources/app` contains: `package.json`, `package-lock.json`, `tsconfig.json`, `src/`, `scripts/`, `web/`, `node_modules/{@earendil-works,tsx,esbuild,@esbuild}`. Packaged installs keep user data in `%LOCALAPPDATA%\nova\data` so updates do not replace the SQLite database or workspace.
+Currently `resources/app` contains `package.json`, `package-lock.json`,
+`tsconfig.json`, `src/`, `scripts/`, `web/`, and the full production dependency
+closure from the lockfile (`desktop/copy-prod-modules.mjs`, about 237 packages
+and 345 MB). Shipping the whole closure matters: pi-ai loads provider SDKs
+lazily, so a hand-picked subset used to boot only while Node could walk up into
+the repository's `node_modules`; an installed copy failed with
+`ERR_MODULE_NOT_FOUND` on provider modules and channel SDKs. The isolated
+bundle now boots with no repository parent and answers a stubbed model turn.
+Packaged installs keep user data in `%LOCALAPPDATA%\nova\data` so updates do
+not replace the SQLite database or workspace.
 
 ## Model access
 
