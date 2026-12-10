@@ -4484,6 +4484,18 @@ html.vt-drawer::view-transition-new(root) {
   border-bottom: 0;
 }
 
+/* Section labels are visual noise in a rail whose order already says what it
+   is; keep the controls and let the rows speak. */
+.bot-rail .rail-label,
+.chat-head .rail-label {
+  display: none;
+}
+
+.bot-rail .rail-head,
+.chat-head {
+  justify-content: flex-end;
+}
+
 /* Functional warnings and empty states stay; explanatory prose is removed from
    drawers so the controls are the interface. */
 #drawerBody .note {
