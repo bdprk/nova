@@ -4497,6 +4497,38 @@ html.vt-drawer::view-transition-new(root) {
   border-bottom: 0;
 }
 
+/* Management actions are text on the row, not another set of bordered pills
+   under every bot. The primary action keeps the accent; editing and deleting
+   stay quiet until hovered. */
+.bot-card-actions {
+  justify-content: flex-end;
+  gap: 2px;
+  margin-top: 6px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.bot-card-actions .btn.small {
+  min-height: 26px;
+  padding: 0 7px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+.bot-card-actions .btn.small:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.bot-card-actions [data-bot-start] {
+  color: var(--accent);
+}
+
+.bot-card-actions .btn.danger {
+  color: var(--danger);
+}
+
 /* Section labels are visual noise in a rail whose order already says what it
    is; keep the controls and let the rows speak. */
 .bot-rail .rail-label,
