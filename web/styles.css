@@ -5326,3 +5326,39 @@ body[data-agent-state="speaking"] .empty-robot::before {
 .message-column > .msg {
   animation: msg-in 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
+
+/* ---- Transparent Robot Silhouettes in Sidebar & Avatars ---- */
+
+.chat-agent.face,
+.bot-avatar.face,
+.bot-switch-avatar.face {
+  background: transparent !important;
+  overflow: visible !important;
+}
+
+.chat-agent.face {
+  width: 26px;
+  height: 26px;
+}
+
+.chat-agent.face svg,
+.bot-avatar.face svg,
+.bot-switch-avatar.face svg {
+  width: 100%;
+  height: 100%;
+}
+
+.bot-picker-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13.5px;
+}
+
+.bot-picker-empty p {
+  margin: 0;
+}

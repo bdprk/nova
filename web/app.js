@@ -1034,14 +1034,14 @@
       };
     }
     if (conversation?.bot) {
-      const bot = conversation.bot;
-      const shape = faceOf(bot);
+      const full = state.bots.find((b) => b.id === conversation.bot.id) || conversation.bot;
+      const shape = faceOf(full) || "nova";
       return {
         kind: 'bot',
-        name: bot.name,
-        glyph: bot.avatarEmoji || (bot.name || 'n').trim().slice(0, 1).toUpperCase(),
-        shape: shape ?? undefined,
-        color: /^#[0-9a-f]{6}$/i.test(bot.color || '') ? bot.color : '#111827',
+        name: full.name,
+        glyph: full.avatarEmoji || (full.name || 'n').trim().slice(0, 1).toUpperCase(),
+        shape,
+        color: /^#[0-9a-f]{6}$/i.test(full.color || '') ? full.color : '#2563eb',
       };
     }
     return { kind: 'default', name: 'nova', shape: 'nova', glyph: 'n', color: '#2563eb' };
@@ -5595,15 +5595,13 @@
     const close = () => modal.remove();
 
     const renderPicker = () => {
-      const bots = state.bots.length > 0
-        ? state.bots
-        : [{ id: "default", name: "nova", isDefault: true, description: "默认助手", color: "#2563eb" }];
+      const bots = state.bots.filter((b) => !b.isDefault);
       modal.innerHTML = `
         <div class="bot-picker-card" role="dialog" aria-modal="true" aria-label="新对话与 Bot 管理">
           <div class="bot-picker-head">
             <div>
-              <h3>新对话 · Bot 中心</h3>
-              <p>选择机器人直接开聊，或新建与管理你的 Bot</p>
+              <h3>新对话 · 选择机器人</h3>
+              <p>选择一位你的机器人开始对话，或新建与管理 Bot</p>
             </div>
             <div class="bot-picker-head-actions">
               <button type="button" class="btn small" data-pick-group="1">新建群聊</button>
@@ -5613,23 +5611,28 @@
               </button>
             </div>
           </div>
-          <div class="bot-picker-grid">
-            ${bots.map((bot) => `
-              <div class="bot-picker-tile">
-                <button type="button" class="bot-picker-item" data-pick-bot="${escapeHtml(bot.id)}">
-                  ${botAvatar(bot, "lg")}
-                  <span class="bot-picker-name">${escapeHtml(bot.name)}${bot.isDefault ? '<em class="bot-picker-badge">默认</em>' : ""}</span>
-                  <span class="bot-picker-desc">${escapeHtml(bot.description || (bot.isDefault ? "默认助手" : "自定义机器人"))}</span>
-                </button>
-                ${bot.isDefault ? "" : `
-                  <div class="bot-picker-manage">
-                    <button type="button" class="bot-picker-act" data-pick-edit="${escapeHtml(bot.id)}">编辑</button>
-                    <button type="button" class="bot-picker-act danger" data-pick-del="${escapeHtml(bot.id)}">删除</button>
-                  </div>
-                `}
-              </div>
-            `).join("")}
-          </div>
+          ${
+            bots.length === 0
+              ? `<div class="bot-picker-empty">
+                  <p>还没有创建机器人，先创建一个专属角色吧</p>
+                  <button type="button" class="btn primary" data-pick-new="1">+ 创建第一个 Bot</button>
+                </div>`
+              : `<div class="bot-picker-grid">
+                  ${bots.map((bot) => `
+                    <div class="bot-picker-tile">
+                      <button type="button" class="bot-picker-item" data-pick-bot="${escapeHtml(bot.id)}">
+                        ${botAvatar(bot, "lg")}
+                        <span class="bot-picker-name">${escapeHtml(bot.name)}</span>
+                        <span class="bot-picker-desc">${escapeHtml(bot.description || "自定义机器人")}</span>
+                      </button>
+                      <div class="bot-picker-manage">
+                        <button type="button" class="bot-picker-act" data-pick-edit="${escapeHtml(bot.id)}">编辑</button>
+                        <button type="button" class="bot-picker-act danger" data-pick-del="${escapeHtml(bot.id)}">删除</button>
+                      </div>
+                    </div>
+                  `).join("")}
+                </div>`
+          }
         </div>
       `;
 
