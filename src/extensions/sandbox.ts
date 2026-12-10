@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import type { SandboxManager } from "../sandbox/manager.ts";
+import type { SandboxProvider } from "../sandbox/types.ts";
 import { approvalGate } from "./approval.ts";
 
 const MAX_TEXT_CHARS = 12_000;
@@ -28,7 +29,20 @@ function errorResult(text: string, details?: Record<string, string | number | bo
   };
 }
 
-export function createSandboxExtension(manager: SandboxManager, policy: SandboxPolicy) {
+export type SandboxExtensionOptions = {
+  /** Resolve a per-bot/per-conversation SandboxProvider dynamically. */
+  resolveProvider?: (conversationId?: string) => Promise<SandboxProvider>;
+};
+
+export function createSandboxExtension(
+  manager: SandboxManager,
+  policy: SandboxPolicy,
+  options?: SandboxExtensionOptions,
+) {
+  const resolveTarget = async (conversationId?: string): Promise<Pick<SandboxProvider, "status" | "run">> => {
+    if (options?.resolveProvider) return options.resolveProvider(conversationId);
+    return manager;
+  };
   return defineExtension({
     name: "nova-sandbox",
     sections: [
@@ -54,8 +68,9 @@ export function createSandboxExtension(manager: SandboxManager, policy: SandboxP
         name: "sandbox_status",
         description: "Report how command execution is configured for this agent and whether it is available.",
         parameters: obj({}),
-        execute: async () => {
-          const status = manager.status();
+        execute: async (_args, api) => {
+          const target = await resolveTarget(api.conversationId ? String(api.conversationId) : undefined);
+          const status = target.status();
           const lines = [
             `Mode: ${status.mode}`,
             `Available: ${status.available ? "yes" : "no"}`,
@@ -93,7 +108,8 @@ export function createSandboxExtension(manager: SandboxManager, policy: SandboxP
           ),
         }),
         execute: async (args, api, context) => {
-          const status = manager.status();
+          const target = await resolveTarget(api.conversationId ? String(api.conversationId) : undefined);
+          const status = target.status();
           if (!status.available) {
             return errorResult(`Command execution is unavailable: ${status.detail ?? status.label}`, {
               available: false,
@@ -129,7 +145,7 @@ export function createSandboxExtension(manager: SandboxManager, policy: SandboxP
           }
 
           try {
-            const result = await manager.run({
+            const result = await target.run({
               command: args.command,
               cwd: args.cwd,
               timeoutMs: args.timeout_ms,

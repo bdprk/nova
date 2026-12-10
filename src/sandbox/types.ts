@@ -1,4 +1,4 @@
-export type SandboxMode = "none" | "local" | "microsandbox" | "opensandbox";
+export type SandboxMode = "none" | "local" | "docker" | "microsandbox" | "opensandbox";
 
 /** How the sandbox may reach the network. Deny is the default. */
 export type SandboxNetworkMode = "deny" | "allow";

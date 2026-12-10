@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,11 @@ import (
 	"github.com/egoist/mygo"
 )
 
-const (
+// The backend prefers the historical port, but Windows (Hyper-V/WSL) can
+// reserve 4317 in a dynamic-port exclusion range: binding then fails with
+// EACCES even though nothing is listening. In that case the app falls back to
+// an OS-assigned loopback port instead of refusing to open.
+var (
 	backendPort = "4317"
 	backendURL  = "http://127.0.0.1:4317"
 )
@@ -154,6 +159,37 @@ func portOpen(port string) bool {
 	return true
 }
 
+// canBind reports whether this process may actually listen on the port. A
+// plain dial cannot tell an EACCES reservation apart from "nothing there yet".
+func canBind(port string) bool {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+// chooseBackendPort keeps 4317 when it is either already serving a backend
+// (so a second launch reuses it) or free to bind. When Windows has excluded
+// it, ask the OS for a free loopback port so the app still opens.
+func chooseBackendPort() string {
+	if portOpen("4317") || canBind("4317") {
+		return "4317"
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "4317"
+	}
+	defer ln.Close()
+	if addr, ok := ln.Addr().(*net.TCPAddr); ok {
+		port := strconv.Itoa(addr.Port)
+		log.Printf("port 4317 is unavailable; using %s", port)
+		return port
+	}
+	return "4317"
+}
+
 func waitForBackend(timeout time.Duration) bool {
 	deadline := time.Now().Add(timeout)
 	client := &http.Client{Timeout: 700 * time.Millisecond}
@@ -207,7 +243,7 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 	}
 	cmd := exec.Command(findNode(), nodeEntry, "src/server.ts")
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "NODE_ENV=production")
+	cmd.Env = append(os.Environ(), "NODE_ENV=production", "NOVA_PORT="+backendPort)
 	if runtime.GOOS == "windows" {
 		dataDir := backendDataDir(root)
 		cmd.Env = append(cmd.Env, "NOVA_DATA_DIR="+dataDir)
@@ -411,6 +447,9 @@ func main() {
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
+
+	backendPort = chooseBackendPort()
+	backendURL = "http://127.0.0.1:" + backendPort
 
 	var err error
 	backendRoot, nodeEntry, err = appPaths()

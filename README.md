@@ -140,11 +140,15 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
   the account's own shard, never in the shared config.
 - **Policy engine** — first-match rules in `data/policy.json` for allow / ask /
   deny decisions on tools, paths, URLs, and commands.
-- **Command execution** — off by default. Three providers share one interface:
-  `microsandbox` boots a hardware-isolated Linux microVM on Windows/macOS/Linux
-  with only the workspace bind-mounted; `opensandbox` runs the command in a
-  container on a remote control plane (the VPS path); `local` is a
-  workspace-confined host runner. Only the first two are isolation.
+- **Command execution** — off by default. Four providers share one interface:
+  `docker` runs each bot in a persistent container on the host Docker daemon
+  (the recommended VPS path; build the rich tool image with
+  `npm run docker:build`), `microsandbox` boots a hardware-isolated Linux
+  microVM on Windows/macOS/Linux with only the workspace bind-mounted,
+  `opensandbox` runs the command in a container on a remote control plane
+  (deprecated; prefer `docker`), and `local` is a workspace-confined host
+  runner that needs explicit `NOVA_ALLOW_LOCAL=1`. Only the first three are
+  isolation.
 - **Seven IM channels** — Feishu/Lark, Telegram, Discord, DingTalk, QQ, WeChat
   (Tencent iLink), and WhatsApp. One owner per channel, deduplication, reply
   chunking, config UI, test send, and QR onboarding for WeChat and WhatsApp.
@@ -290,8 +294,9 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_DISPLAY_NAME` | `there` | How the agent addresses you. |
 | `NOVA_PERSONA` | unset | Extra standing instructions appended to the system prompt. |
 | `NOVA_ALLOW_PRIVATE_FETCH` | `false` | Allow `fetch_url` to reach loopback/private addresses. |
-| `NOVA_SANDBOX` | `none` | `none`, `local`, `microsandbox`, or `opensandbox`. Only the last two isolate. |
-| `NOVA_SANDBOX_IMAGE` | `alpine:3.20` | OCI image for the microVM / remote container. |
+| `NOVA_SANDBOX` | `none` | `none`, `docker`, `microsandbox`, `opensandbox`, or `local`. Only the first three isolate. |
+| `NOVA_SANDBOX_IMAGE` | `nova-agent:latest` when `docker`, else `alpine:3.20` | OCI image for the container / microVM / remote container. |
+| `NOVA_ALLOW_LOCAL` | unset | Required to start with `NOVA_SANDBOX=local`; local mode executes commands directly on the host. |
 | `NOVA_SANDBOX_NETWORK` | `deny` | `deny` or `allow` egress from the VM/container. |
 | `NOVA_SANDBOX_TIMEOUT_SECONDS` | `300` | Hard ceiling for one command (1–3600). |
 | `NOVA_SANDBOX_SERVER` | unset | OpenSandbox control plane, e.g. `sandbox.example.com:8080`. |
@@ -345,7 +350,7 @@ src/
   skills/              SKILL.md registry
   mcp/                 MCP server manager
   policy/              allow/ask/deny rule engine
-  sandbox/             SandboxProvider: none / local / microsandbox / opensandbox
+  sandbox/             SandboxProvider: none / docker / local / microsandbox / opensandbox
   usage/               per-run cost ledger and the hook that charges it
   observability/       JSONL event log
   channels/            channel types, manager, and 7 adapters
@@ -472,7 +477,8 @@ Request and response bodies are JSON. `/stream` and `/events` are `text/event-st
 - `fetch_url` blocks loopback, link-local, private, and multicast addresses unless `NOVA_ALLOW_PRIVATE_FETCH=true`.
 - Overwriting or editing an existing workspace file requires an explicit Allow from the UI. Creating a new file does not. The approval is a durable signal, so a restart does not lose the pending question.
 - The workspace is a folder boundary, not a security boundary. Use
-  `NOVA_SANDBOX=microsandbox` or `opensandbox` when commands must be contained.
+  `NOVA_SANDBOX=docker` (recommended on a VPS), `microsandbox`, or
+  `opensandbox` when commands must be contained.
 - Command execution is off by default. `NOVA_SANDBOX=local` runs commands on
   the host; it is not a container or VM. A configured but unavailable sandbox
   fails the tool call — it never falls back to host execution.
@@ -545,22 +551,9 @@ Without the `NOVA_LIVE_*` variables both scripts print `SKIP`.
 through the same admin API a self-hoster uses, proving that a non-Magpie
 endpoint works end to end.
 
-The HTTP integration tests share `scripts/lib/nova-harness.mjs`: it owns the
-disposable server, free port, cookie jar, JSON call helper, check recorder and
-cleanup, so a test keeps only its scenario and assertions.
-
-A project-local verification skill lives at
-[`.cursor/skills/verify-nova/`](.cursor/skills/verify-nova/SKILL.md). It launches
-a disposable instance with a loopback stub model, drives one feature through
-headless Chrome, and writes a screenshot plus evidence under its `artifacts/`
-directory:
-
-```bash
-node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=workspace
-node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=canvas
-node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=chat
-node .cursor/skills/verify-nova/scripts/verify.mjs run --feature=memory
-```
+The HTTP and browser integration tests share `scripts/lib/nova-harness.mjs`:
+it owns the disposable server, free port, cookie jar, JSON call helper, check
+recorder and cleanup, so a test keeps only its scenario and assertions.
 
 `npm run test:telegram` closes the loop that no other check touches: a local
 Telegram Bot API stand-in long-polls, nova's real adapter receives the update,
@@ -626,14 +619,14 @@ seven IM adapters, a dependency-free web client, and a CLI over the same API.
 - Memory ranking is keyword-first with an optional vector layer. Vectors are
   brute-force cosine over a capped in-memory map, not `sqlite-vec`; the index is
   derived state and can be deleted at any time.
-- `NOVA_SANDBOX=local` is not isolation. Use `microsandbox` (verified on
-  Windows) or `opensandbox` (needs a reachable control plane) for a real
+- `NOVA_SANDBOX=local` is not isolation. Use `docker` (needs a reachable Docker
+  daemon, verified on Linux) or `microsandbox` (verified on Windows) for a real
   boundary.
 - Channel adapters are implemented against the documented protocols but require
   real credentials and a live smoke test per platform before production use.
-- `NOVA_SANDBOX=local` is a host runner, not isolation. With `microsandbox` or
-  `opensandbox`, the guest only sees the bind-mounted workspace; the network is
-  denied unless `NOVA_SANDBOX_NETWORK=allow`.
+- `NOVA_SANDBOX=local` is a host runner, not isolation. With `docker`,
+  `microsandbox`, or `opensandbox`, the guest only sees the bind-mounted
+  workspace; the network is denied unless `NOVA_SANDBOX_NETWORK=allow`.
 - Streamed assistant text is persisted through pi-durable's progress commits; a power loss can lose the last second of a stream, not the answer entry.
 - Windows is the primary target. Paths and the CLI work on macOS/Linux, but the launcher is not packaged.
 

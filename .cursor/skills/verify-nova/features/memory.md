@@ -26,41 +26,16 @@ decision.
 - 关于我 rows expose an inline edit; saved cards expose a delete button.
 - The agent uses `remember`, `recall`, `update_memory`, and `forget` in chat.
 
-## Driving it with the CDP harness
+## Driving it
 
-Preconditions:
-
-- `run --feature=memory` has registered the `verify` account.
-- The memory drawer is closed and the store is empty.
-
-- **Open.** Click `[data-drawer="memory"]`. Wait for `#memoryText`.
-- **Add.** Set `#memoryText` to
-  `Verify memory: proof is kept in the artifacts directory.`, set
-  `#memoryKind` to `fact`, leave `#memoryScope` at `account`, click
-  `#addMemory`. Wait for `#memoryList .memory-card .memory-text` to contain
-  `Verify memory`.
-- **Confirm.** Fetch `/api/memory` from the page and require an item whose text
-  contains `Verify memory`, `scope === "account"`, and `pending !== true`. The
-  helper records `apiListed`.
-- **Scope.** Leave the drawer at `account` for this proof. The drawer sends
-  `conversationId` for `conversation` and the active conversation’s `botId` or
-  `groupId` for `bot`/`group`; an unbound chat has neither, so the server widens
-  to `account`. A narrow scope can also be set through `POST /api/memory` with
-  the explicit owner fields.
-- **About edit.** In `#memoryAbout`, click `[data-about-edit]` on the
-  `Verify memory` row, set the `.about-input` value, press Enter, and wait for
-  the row to re-render with the new text and a higher revision.
-- **Delete.** Click `[data-delete-memory]` on the card; the card disappears and
-  `/api/memory` no longer lists it.
-- **Proposal (separate).** Use a provider that calls `remember`, or
-  `npm run test:live:tools` with `NOVA_LIVE_*` set. The item lands in `pending`,
-  the inbox shows it, and `保留` moves it into recall. The helper’s memory
-  feature does not exercise this path.
+- `npm test` runs `src/memory/service.test.ts`, `src/memory/scope.test.ts`,
+  `src/memory/portable.test.ts`, and `src/memory/vector-index.test.ts`.
+- `npm run test:memory-scope` asserts account/group/bot/conversation scoping
+  over HTTP, including the widen-to-account behaviour for an unbound chat.
+- `npm run test:inbox` covers the proposal inbox (accept/reject/snooze).
 
 ## Gotchas
 
-- A fresh instance without a provider returns `503`; memory operations go
-  through the account host like every other route.
 - Owner-added items are accepted immediately. Agent `remember` calls are
   proposals unless `NOVA_MEMORY_AUTO_ACCEPT` is set at or below the item’s
   confidence. `update_memory` mutates an item without a review step.
