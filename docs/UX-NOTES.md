@@ -103,10 +103,17 @@ message bubbles with 8px × 12px padding. The single accent is `#1084fe`; text i
 `#141414` with secondary/meta text at 60% and 40% alpha.
 
 What nova took: the robot app mark, the narrower 690px conversation column, the
-56px chat header, the single `#1084fe` accent, and the MyGo hidden title bar with
-one page-drawn brand row. What it did not take: the dark-only theme (nova keeps
-the local light design contract), Electron, the computer shell, or the plugin
-marketplace.
+56px chat header, the single `#1084fe` accent, and the custom title bar. In the
+MyGo desktop the hidden system strip carries one page-drawn 44px row: the robot
+mark at the left and custom minimize/maximize/close at the right, with
+`HideWindowButtons` removing the native pair (clicking the three controls was
+verified in the live webview). The window also fits itself to the display's
+work area, because the old 1280×820 default was wider than a 125% laptop and put
+the left rail and the close buttons off screen. At short heights the rail trims
+its spacing and shows exactly two bot rows instead of shrinking row heights or
+letting a third peek through the scroll edge. What it did not take: the
+dark-only theme (nova keeps the local light design contract), Electron, the
+computer shell, or the plugin marketplace.
 
 ## Rules kept from the read
 

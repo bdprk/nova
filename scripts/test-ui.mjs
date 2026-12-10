@@ -10,7 +10,7 @@
  * Chrome is skipped (exit 0 with a notice) when it is not installed, so the
  * suite still runs on a machine without a browser.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
@@ -537,12 +537,17 @@ try {
       chips: document.querySelectorAll("#composerMembers .member-chip").length,
       speaking: document.querySelectorAll("#composerMembers .member-chip.speaking").length,
       chatAgent: document.querySelectorAll("#chatList .chat-item .chat-agent.group").length,
+      switchWidth: Math.round(document.querySelector("#botSwitchAvatar").getBoundingClientRect().width),
+      switchClear: document.querySelector("#botSwitchAvatar").getBoundingClientRect().right
+        <= document.querySelector("#botSwitchLabel").getBoundingClientRect().left,
     }))()`,
   );
   check("the rail shows the group", groupUi.groupRow, 1);
   check("the composer lists both members as chips", groupUi.chips, 2);
   check("the current speaker is marked", groupUi.speaking, 1);
   check("each conversation row shows its speaker", groupUi.chatAgent, 1);
+  check("the group switch avatar fits both stacked tiles", groupUi.switchWidth >= 34, true);
+  check("the group switch label clears the stacked tiles", groupUi.switchClear, true);
   const sidebarOrder = await evaluate(
     cdp,
     `(() => {
@@ -554,6 +559,7 @@ try {
         navColumns: getComputedStyle(document.querySelector("#nav")).gridTemplateColumns.split(" ").length,
         navItems: document.querySelectorAll("#nav .nav-item:not([hidden])").length,
         chatVisible: list < window.innerHeight,
+        archiveBorder: getComputedStyle(document.querySelector("#archivedToggle")).borderTopWidth,
       };
     })()`,
   );
@@ -561,18 +567,65 @@ try {
   check("conversations are visible without scrolling", sidebarOrder.chatVisible, true);
   check("the nav is a compact icon grid", sidebarOrder.navColumns, 3);
   check("the nav keeps every drawer", sidebarOrder.navItems, 9);
+  check("the archive control is a quiet row, not a boxed input", sidebarOrder.archiveBorder, "0px");
   const desktopChrome = await evaluate(
     cdp,
     `(() => {
       document.body.classList.add("desktop-shell");
       const bar = getComputedStyle(document.querySelector("#appTitlebar")).display;
       const brand = getComputedStyle(document.querySelector(".sidebar .brand")).display;
+      const controls = document.querySelector(".app-titlebar-controls");
+      const buttons = [...document.querySelectorAll(".app-window-btn")];
+      const result = {
+        bar,
+        brand,
+        buttons: buttons.map((button) => button.id),
+        controlsDrag: controls && getComputedStyle(controls).getPropertyValue("-webkit-app-region").trim(),
+        barHeight: getComputedStyle(document.querySelector("#appTitlebar")).height,
+      };
       document.body.classList.remove("desktop-shell");
-      return { bar, brand };
+      return result;
     })()`,
   );
   check("the desktop shell draws a titlebar", desktopChrome.bar, "flex");
   check("the desktop shell hides the sidebar brand", desktopChrome.brand, "none");
+  check("the desktop titlebar carries the window controls", desktopChrome.buttons.join(","), "winMin,winMax,winClose");
+  check("the window controls opt out of the drag region", desktopChrome.controlsDrag, "no-drag");
+  check("the desktop titlebar is one 44px row", desktopChrome.barHeight, "44px");
+  // The page controls are only safe when the native caption buttons are gone;
+  // otherwise two sets of minimize/maximize/close would stack.
+  const desktopMain = readFileSync(join(root, "desktop", "main.go"), "utf8");
+  check("the desktop hides the native caption buttons", /HideWindowButtons:\s*true/.test(desktopMain), true);
+  // A high-DPI laptop can give the window only ~620 CSS px of height. The
+  // fixed chrome must shrink so the conversation list is not a scrollbar.
+  await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1266, height: 620, deviceScaleFactor: 1, mobile: false });
+  await sleep(250);
+  const shortDesktop = await evaluate(
+    cdp,
+    `(() => {
+      document.body.classList.add("desktop-shell");
+      const chat = Math.round(document.querySelector("#chatList").getBoundingClientRect().height);
+      const footer = document.querySelector(".sidebar-footer").getBoundingClientRect();
+      const composer = document.querySelector(".composer").getBoundingClientRect();
+      const nav = document.querySelector("#nav").getBoundingClientRect();
+      const botRow = document.querySelector(".bot-row").getBoundingClientRect();
+      const result = {
+        chat,
+        botRow: Math.round(botRow.height),
+        navFits: nav.bottom <= innerHeight + 1,
+        footerFits: footer.bottom <= innerHeight + 1,
+        composerFits: composer.bottom <= innerHeight + 1,
+      };
+      document.body.classList.remove("desktop-shell");
+      return result;
+    })()`,
+  );
+  check("a short desktop keeps a readable conversation list", shortDesktop.chat >= 64, true);
+  check("a short desktop keeps bot rows at their full height", shortDesktop.botRow, 40);
+  check("a short desktop keeps the nav and footer on screen", shortDesktop.navFits && shortDesktop.footerFits, true);
+  check("a short desktop keeps the composer on screen", shortDesktop.composerFits, true);
+  await cdp.send("Emulation.clearDeviceMetricsOverride");
+  await sleep(250);
   // Rebinding the speaker through the rail must update the sidebar row in the
   // same interaction, not only after a reload: that row is the product's
   // answer to "who will reply".

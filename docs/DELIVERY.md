@@ -96,7 +96,8 @@ policy and channel bindings. The account model is specified in
 | Channel hardening | DingTalk token moved to `api.dingtalk.com/v1.0/oauth2/accessToken` with legacy fallback; QQ passive-reply context persisted with a 5-minute window; WhatsApp history-sync replay guarded and backoff jittered; `sendTest` starts stopped adapters and enforces `enabled` |
 | Channel test-send guard | unit test: a disabled channel is rejected before an adapter is created |
 | Channel attachments | file in/out on Telegram, Discord, Feishu, DingTalk, QQ and WhatsApp; sanitized names, 20 MB cap, five files per message, outbox archived after send |
-| Desktop installer | rebuilt with `go tool mygo build` against the current web client and backend; `nova.exe` launches, `/api/health` answers `ok`, and a `PrintWindow` capture of the live window (`desktop-live.png`) shows the bot rail, the conversation list above the nav, and the per-chat speaker marker |
+| Desktop installer | rebuilt with `go tool mygo build` against the current web client and backend; `nova.exe` launches, `/api/health` answers `ok`, and the live window shows one 44px page-drawn title row (robot mark, custom minimize/maximize/close), the bot rail, the conversation list above the nav, and the composer. The custom controls were clicked in the live webview: maximize toggled the restored state and its icon, and minimize became `IsIconic=true`. On this 125% laptop the saved 1280×820 window was larger than the work area; startup now clamps it to 1196×621 DIPs and re-centers it, fully on screen. `desktop.png` shows the same shell in the seeded capture. |
+| Desktop short-height layout | at a 1266×620 viewport, the conversation list keeps ≥64px, bot rows stay 40px (no flex shrink), the nav and footer stay on screen, and the composer is visible; 82 UI checks pass |
 
 ## Not verified here
 

@@ -438,13 +438,15 @@ summary:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  max-height: 168px;
+  /* Four 40px rows and their 2px gaps: no half-row peeking at the edge. */
+  max-height: 166px;
   overflow-y: auto;
   scrollbar-width: thin;
 }
 
 .bot-row {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -617,6 +619,7 @@ summary:focus-visible {
 .bot-switch-avatar {
   display: grid;
   place-items: center;
+  flex: none;
   width: 24px;
   height: 24px;
   border-radius: 8px;
@@ -624,6 +627,14 @@ summary:focus-visible {
   color: #fff;
   font-size: 11px;
   font-weight: 600;
+}
+
+/* A group is two or three overlapping tiles, which is wider than the single
+   24px tile box. Let the stack set its own width instead of spilling under
+   the label. */
+.bot-switch-avatar.group {
+  width: auto;
+  background: transparent;
 }
 
 .bot-switch-label {
@@ -844,10 +855,12 @@ summary:focus-visible {
   gap: 6px;
   margin: 0 -4px 6px;
   padding: 6px 8px;
+  border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--muted-dim);
   font-size: 11px;
+  cursor: pointer;
 }
 
 .archived-toggle:hover {
@@ -4502,11 +4515,16 @@ html.vt-drawer::view-transition-new(root) {
   display: none;
 }
 
-/* MyGo fills a hidden system title bar with the page. The page draws one brand
-   row, so the desktop no longer shows “nova” twice. */
+/* MyGo gives the page the whole window and, with HideWindowButtons, no system
+   controls. The page draws one brand row and its own controls, so “nova” is
+   never shown twice and the strip belongs to the app. */
+body.desktop-shell {
+  --nova-titlebar-height: 44px;
+}
+
 body.desktop-shell .app {
   height: 100dvh;
-  padding-top: var(--mygo-titlebar-height, 44px);
+  padding-top: var(--nova-titlebar-height);
 }
 
 body.desktop-shell .sidebar .brand {
@@ -4524,16 +4542,112 @@ body.desktop-shell .app-titlebar {
   left: 0;
   right: 0;
   display: none;
-  height: var(--mygo-titlebar-height, 44px);
+  height: var(--nova-titlebar-height, 44px);
   align-items: center;
   gap: 8px;
-  padding-left: calc(var(--mygo-titlebar-inset-left, 0px) + 16px);
-  padding-right: calc(var(--mygo-titlebar-inset-right, 0px) + 12px);
+  padding-left: 16px;
   border-bottom: 1px solid var(--hairline);
   background: var(--surface-muted);
   -webkit-app-region: drag;
   app-region: drag;
   user-select: none;
+}
+
+.app-titlebar-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  margin-left: auto;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.app-window-btn {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+  transition: background 100ms var(--ease-standard), color 100ms var(--ease-standard);
+}
+
+.app-window-btn:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.app-window-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.app-window-close:hover {
+  background: #c42b1c;
+  color: #fff;
+}
+
+.app-window-btn .icon {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.4;
+}
+
+.app-window-restore {
+  display: none;
+}
+
+.app-window-btn[data-maximized="true"] .app-window-max {
+  display: none;
+}
+
+.app-window-btn[data-maximized="true"] .app-window-restore {
+  display: block;
+}
+
+/* Short windows: the title strip, bot rail, nav and footer are fixed height,
+   so trim their spacing before the conversation list is squeezed to a
+   scrollbar. The list keeps at least a few readable rows. */
+@media (max-height: 720px) {
+  body.desktop-shell .sidebar {
+    padding-top: 16px;
+    padding-bottom: 12px;
+  }
+
+  body.desktop-shell .new-chat {
+    height: 40px;
+    margin-bottom: 12px;
+  }
+
+  body.desktop-shell .bot-rail {
+    margin-bottom: 10px;
+  }
+
+  body.desktop-shell .bot-list {
+    /* Exactly two rows, so a third cannot show as a clipped sliver. */
+    max-height: 82px;
+  }
+
+  body.desktop-shell .rail-head {
+    padding-bottom: 4px;
+  }
+
+  body.desktop-shell .nav {
+    padding-top: 6px;
+  }
+
+  body.desktop-shell .nav-item,
+  body.desktop-shell .nav-pill {
+    height: 48px;
+  }
+
+  body.desktop-shell .sidebar-footer {
+    padding-top: 6px;
+  }
 }
 
 .app-titlebar-brand {

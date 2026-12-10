@@ -344,6 +344,45 @@ func trayIcon() []byte {
 	return buf.Bytes()
 }
 
+// fitWindowBounds keeps a restored window inside the primary display's work
+// area. StateKey remembers a position that may no longer exist (a smaller
+// screen, or a monitor that is gone), and the default size can exceed a
+// high-DPI laptop, leaving the title strip or the composer off-screen.
+func fitWindowBounds(b mygo.Rectangle) mygo.Rectangle {
+	display := mygo.Screen.PrimaryDisplay()
+	area := display.WorkArea
+	if area.Width <= 0 || area.Height <= 0 {
+		return b
+	}
+	// MyGo's Windows display query reports physical pixels while Bounds is in
+	// DIPs. Convert the work area so a 125% laptop is not compared in two
+	// units. Other platforms already report DIPs.
+	if runtime.GOOS == "windows" && display.ScaleFactor > 1 {
+		area.X = int(float64(area.X) / display.ScaleFactor)
+		area.Y = int(float64(area.Y) / display.ScaleFactor)
+		area.Width = int(float64(area.Width) / display.ScaleFactor)
+		area.Height = int(float64(area.Height) / display.ScaleFactor)
+	}
+	const margin = 16
+	maxW := max(area.Width-margin*2, 640)
+	maxH := max(area.Height-margin*2, 560)
+	if b.Width > maxW {
+		b.Width = maxW
+	}
+	if b.Height > maxH {
+		b.Height = maxH
+	}
+	// A restored window can sit mostly on screen with its left edge under the
+	// bezel, as the old 1280x820 default did on this 125% laptop. If any edge
+	// falls outside the work area, put the whole window back in the middle.
+	if b.X < area.X || b.Y < area.Y ||
+		b.X+b.Width > area.X+area.Width || b.Y+b.Height > area.Y+area.Height {
+		b.X = area.X + (area.Width-b.Width)/2
+		b.Y = area.Y + (area.Height-b.Height)/2
+	}
+	return b
+}
+
 func toggleWindow() {
 	if win == nil {
 		return
@@ -417,12 +456,20 @@ func main() {
 			MinWidth:  860,
 			MinHeight: 600,
 			StateKey:  "nova-main",
-			// The page draws the single brand row; the native title strip would
-			// repeat "nova" directly above it.
-			TitleBarStyle:   mygo.TitleBarHidden,
-			TitleBarHeight:  44,
-			BackgroundColor: "#fcfcfc",
+			// The page draws the single brand row and its own window buttons; the
+			// native strip would repeat "nova" above it and waste a row.
+			TitleBarStyle:     mygo.TitleBarHidden,
+			TitleBarHeight:    44,
+			HideWindowButtons: true,
+			BackgroundColor:   "#fcfcfc",
 		})
+
+		if !win.IsMaximized() && !win.IsFullScreen() {
+			current := win.Bounds()
+			if fitted := fitWindowBounds(current); fitted != current {
+				win.SetBounds(fitted)
+			}
+		}
 
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting {

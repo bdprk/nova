@@ -29,6 +29,8 @@ its sandbox are in [`docs/CANVASES.md`](docs/CANVASES.md).
 
 ## Screenshots
 
+![Desktop shell: one page-drawn title row, the rail, and the composer](docs/screenshots/desktop.png)
+
 ![Bots: the rail, the switcher, and a bot profile with identity and voice](docs/screenshots/bots.png)
 
 ![Bot creator: a live avatar preview, a glyph grid, and a colour strip](docs/screenshots/bot-create.png)
@@ -49,7 +51,7 @@ its sandbox are in [`docs/CANVASES.md`](docs/CANVASES.md).
 
 ![Admin settings: member list with presence and a readable audit trail](docs/screenshots/admin.png)
 
-All ten images are captured from a seeded local instance with a headless
+All eleven images are captured from a seeded local instance with a headless
 browser, not mockups. Run `npm run screenshots` to regenerate them.
 
 ## What it does
