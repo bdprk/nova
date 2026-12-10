@@ -537,6 +537,10 @@ on the same data directory, the approval is decided in the new process, and the
 resumed run must write the file, record its memory and charge the ledger.
 Without the `NOVA_LIVE_*` variables both scripts print `SKIP`.
 
+The HTTP integration tests share `scripts/lib/nova-harness.mjs`: it owns the
+disposable server, free port, cookie jar, JSON call helper, check recorder and
+cleanup, so a test keeps only its scenario and assertions.
+
 A project-local verification skill lives at
 [`.cursor/skills/verify-nova/`](.cursor/skills/verify-nova/SKILL.md). It launches
 a disposable instance with a loopback stub model, drives one feature through

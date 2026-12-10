@@ -10,30 +10,14 @@
  * lands pending, which is the property the inbox exists for.
  */
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { spawn } from "node:child_process";
+import { createNovaHarness, freePort } from "./lib/nova-harness.mjs";
 
-const root = "D:/用户/trevv/桌面/nova";
-const dataDir = mkdtempSync(join(tmpdir(), "nova-inbox-"));
-const piDir = mkdtempSync(join(tmpdir(), "nova-inbox-pi-"));
-mkdirSync(piDir, { recursive: true });
-const modelPort = 5400 + Math.floor(Math.random() * 60);
-const port = 5600 + Math.floor(Math.random() * 60);
-const base = `http://127.0.0.1:${port}`;
+const modelPort = await freePort();
 const password = "{{SECRET_inboxpw9x}}";
 
 const MEMORY_TEXT = "The user likes dark mode.";
 const SECOND_TEXT = "The user deploys on Fridays.";
 
-const results = [];
-function check(name, actual, expected) {
-  const ok = JSON.stringify(actual) === JSON.stringify(expected);
-  results.push({ name, ok });
-  console.log(`${ok ? "PASS" : "FAIL"}  ${name}  (${JSON.stringify(actual)} vs ${JSON.stringify(expected)})`);
-}
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function frame(payload) {
   return `data: ${JSON.stringify(payload)}\n\n`;
 }
@@ -106,66 +90,21 @@ function startModel() {
 }
 
 const model = await startModel();
-const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
-  cwd: root,
+const h = await createNovaHarness({
+  prefix: "nova-inbox",
   env: {
-    ...process.env,
-    NOVA_PORT: String(port),
-    NOVA_DATA_DIR: dataDir,
-    // Tests must not read the operator runtime file; its paths would win over
-    // the throwaway directory this script chose.
-    NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
-    NOVA_CHANNELS_AUTOSTART: "false",
-    NOVA_SANDBOX: "none",
-    NOVA_MEMORY_VECTORS: "off",
     NOVA_PROVIDER: "openai",
-    // A test cannot depend on the wall clock; equal start/end disables quiet hours.
     NOVA_QUIET_HOURS_START: "0",
     NOVA_QUIET_HOURS_END: "0",
     NOVA_MODEL: "stub-model",
     NOVA_BASE_URL: `http://127.0.0.1:${modelPort}/v1`,
     NOVA_API_KEY: "{{SECRET_stubk3yn}}",
-    PI_AGENT_DIR: piDir,
   },
-  stdio: ["ignore", "pipe", "pipe"],
 });
-let log = "";
-child.stdout.on("data", (chunk) => (log += chunk));
-child.stderr.on("data", (chunk) => (log += chunk));
-
-const cookies = new Map();
-function cookieHeader() {
-  return [...cookies].map(([key, value]) => `${key}=${value}`).join("; ");
-}
-function absorb(response) {
-  for (const line of response.headers.getSetCookie?.() ?? []) {
-    const [pair] = line.split(";");
-    const eq = pair.indexOf("=");
-    if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-  }
-}
-async function call(path, init = {}, csrf) {
-  const headers = { ...(init.headers ?? {}) };
-  if (init.body !== undefined) headers["content-type"] = "application/json";
-  const cookie = cookieHeader();
-  if (cookie) headers.cookie = cookie;
-  if (csrf) headers["x-nova-csrf"] = csrf;
-  const response = await fetch(`${base}${path}`, { ...init, headers });
-  absorb(response);
-  const text = await response.text();
-  return { status: response.status, body: text ? JSON.parse(text) : null };
-}
+const { check, call } = h;
 
 try {
-  let healthy = false;
-  for (let attempt = 0; attempt < 240; attempt += 1) {
-    try {
-      healthy = (await fetch(`${base}/api/health`)).ok;
-      if (healthy) break;
-    } catch {}
-    await sleep(250);
-  }
-  if (!healthy) throw new Error(`server did not boot\n${log}`);
+  await h.start();
 
   const reg = await call("/api/auth/register", {
     method: "POST",
@@ -251,15 +190,9 @@ try {
   check("dismissing does not delete the proposal", (memory.body.pending ?? []).length, 2);
 } catch (error) {
   console.error("FATAL", error);
-  console.error(log.slice(-2500));
+  console.error(h.log.text.slice(-2500));
   process.exitCode = 1;
 } finally {
-  child.kill();
   model.close();
-  await sleep(500);
-  rmSync(dataDir, { recursive: true, force: true });
-  rmSync(piDir, { recursive: true, force: true });
-  const failed = results.filter((row) => !row.ok).length;
-  if (failed > 0 && process.exitCode === undefined) process.exitCode = 1;
-  console.log(`\n${results.length - failed}/${results.length} checks passed`);
+  await h.stop();
 }
