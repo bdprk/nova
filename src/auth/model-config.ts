@@ -44,23 +44,35 @@ function field(value: unknown, name: string, max = MAX_FIELD): string | undefine
   return trimmed;
 }
 
-/** Reads the stored model config, or undefined when the admin has not set one. */
-export function readModelConfig(store: AuthStore): ModelConfig | undefined {
-  const provider = store.getSetting(KEYS.provider);
-  const model = store.getSetting(KEYS.model);
+function keysFor(userId?: string) {
+  const prefix = userId ? `user.${userId}.` : "";
+  return {
+    provider: `${prefix}${KEYS.provider}`,
+    model: `${prefix}${KEYS.model}`,
+    baseUrl: `${prefix}${KEYS.baseUrl}`,
+    apiKey: `${prefix}${KEYS.apiKey}`,
+    wire: `${prefix}${KEYS.wire}`,
+  };
+}
+
+/** Reads the stored model config, or undefined when not set. */
+export function readModelConfig(store: AuthStore, userId?: string): ModelConfig | undefined {
+  const k = keysFor(userId);
+  const provider = store.getSetting(k.provider);
+  const model = store.getSetting(k.model);
   if (!provider || !model) return undefined;
   return {
     provider,
     model,
-    baseUrl: store.getSetting(KEYS.baseUrl),
-    apiKey: store.getSetting(KEYS.apiKey),
-    ...wireOf(store.getSetting(KEYS.wire)),
+    baseUrl: store.getSetting(k.baseUrl),
+    apiKey: store.getSetting(k.apiKey),
+    ...wireOf(store.getSetting(k.wire)),
   };
 }
 
 /** The shape sent to the browser: the API key is reduced to "is one set". */
-export function publicModelConfig(store: AuthStore): (Omit<ModelConfig, "apiKey"> & { hasApiKey: boolean }) | undefined {
-  const config = readModelConfig(store);
+export function publicModelConfig(store: AuthStore, userId?: string): (Omit<ModelConfig, "apiKey"> & { hasApiKey: boolean }) | undefined {
+  const config = readModelConfig(store, userId);
   if (!config) return undefined;
   return {
     provider: config.provider,
@@ -71,16 +83,17 @@ export function publicModelConfig(store: AuthStore): (Omit<ModelConfig, "apiKey"
   };
 }
 
-export function writeModelConfig(store: AuthStore, body: Record<string, unknown>): ModelConfig {
+export function writeModelConfig(store: AuthStore, body: Record<string, unknown>, userId?: string): ModelConfig {
   const config = parseModelConfigInput(body);
+  const k = keysFor(userId);
 
-  store.setSetting(KEYS.provider, config.provider);
-  store.setSetting(KEYS.model, config.model);
-  if (config.baseUrl) store.setSetting(KEYS.baseUrl, config.baseUrl);
-  else store.deleteSetting(KEYS.baseUrl);
-  if (config.apiKey) store.setSetting(KEYS.apiKey, config.apiKey);
-  if (config.wire) store.setSetting(KEYS.wire, config.wire);
-  else store.deleteSetting(KEYS.wire);
+  store.setSetting(k.provider, config.provider);
+  store.setSetting(k.model, config.model);
+  if (config.baseUrl) store.setSetting(k.baseUrl, config.baseUrl);
+  else store.deleteSetting(k.baseUrl);
+  if (config.apiKey) store.setSetting(k.apiKey, config.apiKey);
+  if (config.wire) store.setSetting(k.wire, config.wire);
+  else store.deleteSetting(k.wire);
 
   return config;
 }
@@ -134,6 +147,7 @@ function wireOf(value: string | undefined): { wire?: ModelWire } {
   return value === "openai" || value === "anthropic" || value === "google" ? { wire: value } : {};
 }
 
-export function clearModelConfig(store: AuthStore): void {
-  for (const key of Object.values(KEYS)) store.deleteSetting(key);
+export function clearModelConfig(store: AuthStore, userId?: string): void {
+  const k = keysFor(userId);
+  for (const key of Object.values(k)) store.deleteSetting(key);
 }

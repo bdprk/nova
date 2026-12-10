@@ -735,6 +735,18 @@ export class AgentHost {
     });
   }
 
+  async deleteConversation(rawId: string): Promise<void> {
+    const id = String(asConversationId(rawId));
+    await this.harness.commit(
+      async (tx) => {
+        const doc = await tx.doc(ChatsDoc);
+        doc.items = doc.items.filter((item) => item.id !== id);
+      },
+      this.context,
+    );
+    await this.bindConversationBot(rawId, undefined).catch(() => {});
+  }
+
   async messages(rawId: string, before?: number, limit = 60): Promise<MessagePage> {
     const conv = await this.conversation(rawId);
     const id = asConversationId(rawId);

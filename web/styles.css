@@ -5067,3 +5067,45 @@ body.desktop-shell .bot-picker-backdrop {
   color: #dc2626;
   background: rgba(239, 68, 68, 0.08);
 }
+
+/* ---- Clean Sidebar: Hide Redundant Bot Rail & Reveal All Action Icons ---- */
+
+.bot-rail {
+  display: none !important;
+}
+
+.chat-head .rail-label {
+  display: block !important;
+}
+
+.chat-head {
+  justify-content: space-between !important;
+}
+
+.chat-head .rail-add {
+  opacity: 0.78 !important;
+  color: var(--ink-soft);
+}
+
+.chat-head .rail-add:hover {
+  opacity: 1 !important;
+  color: var(--ink);
+}
+
+.chat-delete {
+  padding: 2px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #dc2626;
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.chat-delete:hover {
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.35);
+}
