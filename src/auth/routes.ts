@@ -133,6 +133,19 @@ export async function handleAuthRoutes(
 
   if (path === "/api/auth/me" && method === "GET") {
     if (!principal) {
+      if (process.env.NOVA_GUEST_MODE === "true") {
+        const result = await service.registerGuest({
+          ip: ipOf(req, context.trustProxy),
+          userAgent: req.headers["user-agent"],
+        });
+        setSessionCookies(res, req, result.token, result.csrf);
+        sendJson(res, 200, {
+          user: publicUser(result.user),
+          csrf: result.csrf,
+          registrationOpen: service.store.registrationOpen(),
+        });
+        return true;
+      }
       sendJson(res, 401, { error: "not signed in" });
       return true;
     }

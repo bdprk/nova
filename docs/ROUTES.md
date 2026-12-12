@@ -51,6 +51,8 @@ botMatch                /^\/api\/bots\/([^/]+)$/
 botBindMatch            /^\/api\/conversations\/([^/]+)\/bot$/
 groupMatch              /^\/api\/groups\/([^/]+)$/
 groupBindMatch          /^\/api\/conversations\/([^/]+)\/group$/
+feedbackListMatch       /^\/api\/conversations\/([^/]+)\/feedback$/
+feedbackVoteMatch       /^\/api\/conversations\/([^/]+)\/messages\/(\d+)\/feedback$/
 ```
 
 Every id segment is passed through `decodeURIComponent` before use.
@@ -98,6 +100,11 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 28 | GET | `/api/notifications` | no | `host.notifications` | no | no | account |
 | 29 | POST | `/api/notifications/read` | yes | `host.markNotificationsRead` | no | no | account |
 | 30 | GET | `/api/usage` | no | `host.usage` | no | no | account |
+| 30a | GET | `/api/feedback` | no | `host.feedbackItems`, `host.feedbackCounts` | no | no | account |
+| 30b | GET | `/api/feedback/export` | no | `host.feedbackItems` | no | no | account |
+| 30c | POST | `/api/feedback/retry` | yes | `host.retryFeedbackExport`, `host.feedbackCounts` | no | no | account |
+| 30d | GET | `/api/conversations/:id/feedback` | no | `host.feedbackForChat` | conversation id | no | account |
+| 30e | PUT | `/api/conversations/:id/messages/:entryId/feedback` | yes | `host.setMessageFeedback` | conversation id, entry id | no | account |
 | 31 | GET | `/api/skills` | no | `host.skills.list`, `host.skills.listErrors` | no | no | account |
 | 32 | POST | `/api/skills` | yes | `host.skills.create` | no | no | account |
 | 33 | GET | `/api/skills/:id` | no | `host.skills.get`, `host.skills.read` | skill id | no | account |
@@ -148,6 +155,7 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 67 | POST | `/api/workspace/move` | yes | `host.renameWorkspaceEntry` | no | no | account |
 | 68 | DELETE | `/api/workspace/file` | yes | `host.deleteWorkspaceEntry` | no | no | account |
 | 69 | POST | `/api/workspace/upload` | yes | `host.uploadWorkspaceFile` | no | no | account |
+| 69a | GET | `/api/workspace/download` | no | `host.locateWorkspaceFile` | no | no | account |
 
 ## Routes added with P1
 
@@ -166,7 +174,7 @@ Every id segment is passed through `decodeURIComponent` before use.
 | 79 | GET | `/api/canvases` | no | `listCanvases` over `host.config.workspaceDir` | no | no | account |
 | 80 | GET | `/api/canvases/preview` | no | `readCanvas` over `host.config.workspaceDir` | canvas id (query) | no | account |
 
-Totals: 91 shard-scoped API routes, of which 53 are mutating and 2 are SSE
+Totals: 92 shard-scoped API routes, of which 53 are mutating and 2 are SSE
 (`/api/conversations/:id/stream`, `/api/events`).
 
 Notes on individual handlers:
@@ -188,6 +196,9 @@ Notes on individual handlers:
   for a missing entry, and `413` for a write over 2 MB. A `DELETE` on a populated
   folder needs `recursive=true`; a `POST` to `/api/workspace/move` refuses to
   overwrite an existing destination.
+- `/api/workspace/download` streams the file with its byte length and an
+  attachment disposition; the 256 KB text-viewer limit does not apply, and a
+  folder is `400`.
 - `/api/workspace/search` and the agent's `search_files` tool call the same
   walker in `src/workspace/search.ts`, so both apply the same skip list, file
   size cap and result limit.

@@ -45,8 +45,13 @@ const provider = createServer((req, res) => {
     const messages = JSON.parse(raw).messages ?? [];
     const text = JSON.stringify(messages);
     const isReceiver = text.includes("You were asked by");
+    const isSummary = text.includes("context summarization assistant");
     const hasToolResult = messages.some((message) => message.role === "tool");
     res.writeHead(200, { "content-type": "text/event-stream" });
+    if (isSummary) {
+      res.end(completion("## Goal\nContinue the handoff chain.\n\n## Constraints & Preferences\n- (none)\n\n## Progress\n### Done\n- [x] Started.\n\n### In Progress\n- [ ] Continue.\n\n### Blocked\n- (none)\n\n## Key Decisions\n- **Chain**: keep depth bounded.\n\n## Next Steps\n1. Continue the chain.\n\n## Critical Context\n- (none)"));
+      return;
+    }
     if (!isReceiver) {
       if (text.includes("ask_bot → Atlas")) res.end(completion("done"));
       else res.end(toolCall("ask_bot", { bot: "Atlas", instruction: "chain two", tools: ["ask_bot"] }));
@@ -79,8 +84,11 @@ const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server
     ...process.env,
     NOVA_PORT: String(port),
     NOVA_DATA_DIR: dataDir,
+    HOME: dataDir,
+    USERPROFILE: dataDir,
     NOVA_RUNTIME_SETTINGS_PATH: `${dataDir}/runtime.json`,
     NOVA_CHANNELS_AUTOSTART: "false",
+    NOVA_ALLOW_PRIVATE_FETCH: "true",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "off",
     NOVA_PROVIDER: "openai",
@@ -149,7 +157,7 @@ try {
   await call(owner, "/api/admin/model", {
     method: "PUT",
     csrf,
-    body: JSON.stringify({ provider: "openai", model: "test-model" }),
+    body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }),
   });
   const makeBot = async (name) =>
     (await call(owner, "/api/bots", {
@@ -192,6 +200,7 @@ try {
   check("the receiver kept its own turn", Boolean(nonaTurn), true);
 } catch (error) {
   console.error("DEPTH TEST CRASHED", error);
+  console.error(log.slice(-3000));
   results.push({ name: "test run", ok: false });
 } finally {
   child.kill();

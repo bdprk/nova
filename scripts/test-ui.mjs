@@ -14,6 +14,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { createServer as createTcpServer } from "node:net";
 import { existsSync } from "node:fs";
 import WebSocket from "ws";
@@ -33,8 +34,23 @@ const CHROME_CANDIDATES = [
 const chrome = CHROME_CANDIDATES.find((path) => existsSync(path));
 if (!chrome) {
   console.log("SKIP  Chrome is not installed; browser smoke test not run.");
-  process.exit(0);
+  process.exit(process.env.NOVA_REQUIRE_BROWSER === "1" ? 1 : 0);
 }
+
+const uiBase = { id: "chatcmpl-ui", object: "chat.completion.chunk", created: 0, model: "ui-model" };
+const uiProvider = createServer((req, res) => {
+  req.on("data", () => {});
+  req.on("end", () => {
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write(`data: ${JSON.stringify({ ...uiBase, choices: [{ index: 0, delta: { role: "assistant", content: "UI feedback fixture." }, finish_reason: null }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...uiBase, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] })}\n\n`);
+    res.write(`data: ${JSON.stringify({ ...uiBase, choices: [], usage: { prompt_tokens: 3, completion_tokens: 3, total_tokens: 6 } })}\n\n`);
+    res.end("data: [DONE]\n\n");
+  });
+});
+await new Promise((resolve) => uiProvider.listen(0, "127.0.0.1", resolve));
+const uiProviderPort = uiProvider.address().port;
+const uiBaseUrl = `http://127.0.0.1:${uiProviderPort}/v1`;
 
 const root = process.cwd();
 const dataDir = mkdtempSync(join(tmpdir(), "nova-ui-"));
@@ -68,8 +84,10 @@ const server = spawn(process.execPath, ["--import", "tsx", join(root, "src/serve
     NOVA_CHANNELS_AUTOSTART: "false",
     NOVA_SANDBOX: "none",
     NOVA_MEMORY_VECTORS: "off",
+    NOVA_ALLOW_PRIVATE_FETCH: "true",
     NOVA_PROVIDER: "openai",
     NOVA_MODEL: "test-model",
+    NOVA_BASE_URL: uiBaseUrl,
     NOVA_API_KEY: "test-key",
     PI_AGENT_DIR: piDir,
   },
@@ -187,10 +205,26 @@ try {
       method: "PUT",
       headers: { "content-type": "application/json", "x-nova-csrf": ${JSON.stringify(csrf)} },
       credentials: "same-origin",
-      body: JSON.stringify({ provider: "openai", model: "test-model", apiKey: "test-key" }),
+      body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: ${JSON.stringify(uiBaseUrl)}, apiKey: "test-key" }),
     }).then(async (response) => ({ status: response.status, body: (await response.text()).slice(0, 300) }))`,
   );
   check("the model can be configured", configured.status, 200);
+
+  const asked = await evaluate(
+    cdp,
+    `(async () => {
+      const list = await fetch("/api/conversations").then((response) => response.json());
+      const id = list.conversations?.[0]?.id;
+      const response = await fetch("/api/conversations/" + encodeURIComponent(id) + "/ask", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-nova-csrf": ${JSON.stringify(csrf)} },
+        credentials: "same-origin",
+        body: JSON.stringify({ text: "UI feedback fixture", timeoutMs: 30000 }),
+      });
+      return { status: response.status, id };
+    })()`,
+  );
+  check("the UI fixture gets an answer", asked.status, 200);
 
   // A reload command returns before navigation starts. Mark the old document,
   // then wait for a document where the mark is gone: that proves the new one is
@@ -212,6 +246,34 @@ try {
     ),
     "nova",
   );
+
+  await waitFor(
+    () => evaluate(cdp, "!!document.querySelector('.message.assistant .feedback-row')"),
+    "the feedback controls",
+  );
+  const feedback = await evaluate(
+    cdp,
+    `(async () => {
+      const row = document.querySelector(".message.assistant .feedback-row");
+      const button = row.querySelector('[data-feedback-value="helpful"]');
+      button.click();
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (button.classList.contains("active")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const data = await fetch("/api/feedback").then((response) => response.json());
+      return {
+        active: button.classList.contains("active"),
+        saved: row.querySelector(".feedback-saved")?.textContent || "",
+        count: data.items?.length,
+        value: data.items?.[0]?.value,
+      };
+    })()`,
+  );
+  check("the helpful vote shows as selected", feedback.active, true);
+  check("the saved label confirms the vote", feedback.saved, "已记录");
+  check("the vote reached the account store", feedback.count, 1);
+  check("the stored vote is helpful", feedback.value, "helpful");
   check(
     "every drawer has a nav entry",
     await evaluate(cdp, "document.querySelectorAll('#nav .nav-item').length"),
@@ -351,6 +413,15 @@ try {
     })()`,
   );
   check("markdown opens as a rendered preview", previewed, "from the browser");
+
+  const downloadLink = await evaluate(
+    cdp,
+    `(() => {
+      const link = document.querySelector('.ws-row a[href^="/api/workspace/download?"]');
+      return link ? decodeURIComponent(link.getAttribute("href").split("path=")[1] || "") : "";
+    })()`,
+  );
+  check("a workspace row offers a download link", downloadLink, "smoke.md");
 
   const renamed = await evaluate(
     cdp,
@@ -914,6 +985,7 @@ try {
   cdp?.close();
   browser.kill();
   server.kill();
+  uiProvider.close();
   await sleep(700);
   for (const dir of [dataDir, piDir, profileDir]) {
     try {

@@ -1457,6 +1457,57 @@ summary:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.feedback-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+  min-height: 24px;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.message:hover .feedback-row,
+.feedback-row:focus-within,
+.feedback-row:has(.feedback-btn.active) {
+  opacity: 1;
+}
+
+.feedback-btn {
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.feedback-btn:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.feedback-btn.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-action);
+}
+
+.feedback-saved {
+  margin-left: 4px;
+  color: var(--muted-dim);
+  font-size: 11px;
+}
+
+@media (hover: none) {
+  .feedback-row {
+    opacity: 1;
+  }
+}
+
 .message.assistant .avatar {
   display: none;
 }
@@ -2373,6 +2424,7 @@ body.canvas-open {
   color: var(--ink);
   font-size: 14px;
   font-weight: 500;
+  text-decoration: none;
   transition: background 120ms var(--ease-standard), border-color 120ms var(--ease-standard);
 }
 
@@ -2758,12 +2810,15 @@ body.canvas-open {
 }
 
 .ws-row-btn {
+  display: inline-flex;
+  align-items: center;
   border: 0;
   padding: 3px 7px;
   border-radius: 6px;
   background: transparent;
   color: var(--muted);
   font-size: 11px;
+  text-decoration: none;
 }
 
 .ws-row-btn:hover {

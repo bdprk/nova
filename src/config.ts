@@ -60,6 +60,10 @@ export type NovaConfig = {
   readonly heartbeatDailyBudgetUsd: number;
   /** Confidence at or above which an agent memory proposal is auto-accepted; 0 disables. */
   readonly memoryAutoAcceptConfidence: number;
+  /** Optional metadata-only feedback sink. Unset disables export. */
+  readonly feedbackExportUrl?: string;
+  readonly feedbackExportToken?: string;
+  readonly feedbackExportTimeoutMs: number;
 };
 
 type FileConfig = {
@@ -98,6 +102,9 @@ type FileConfig = {
   quietHoursEnd?: number;
   heartbeatDailyBudgetUsd?: number;
   memoryAutoAcceptConfidence?: number;
+  feedbackExportUrl?: string;
+  feedbackExportToken?: string;
+  feedbackExportTimeoutMs?: number;
 };
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -339,6 +346,12 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     quietHoursEnd: positiveInteger(process.env.NOVA_QUIET_HOURS_END ?? file.quietHoursEnd, 8),
     heartbeatDailyBudgetUsd: positiveNumber(process.env.NOVA_HEARTBEAT_BUDGET_USD ?? file.heartbeatDailyBudgetUsd, 0.3),
     memoryAutoAcceptConfidence: positiveNumber(process.env.NOVA_MEMORY_AUTO_ACCEPT ?? file.memoryAutoAcceptConfidence, 0),
+    feedbackExportUrl: process.env.NOVA_FEEDBACK_EXPORT_URL ?? file.feedbackExportUrl,
+    feedbackExportToken: process.env.NOVA_FEEDBACK_EXPORT_TOKEN ?? file.feedbackExportToken,
+    feedbackExportTimeoutMs: positiveMilliseconds(
+      process.env.NOVA_FEEDBACK_EXPORT_TIMEOUT_MS ?? file.feedbackExportTimeoutMs,
+      5_000,
+    ),
   };
 
   assertSafeSandboxConfig(config.host, config.sandbox);

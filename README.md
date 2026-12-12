@@ -156,6 +156,18 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
   reachable from phone chat without opening the web app.
 - **Event log** — JSONL records under `data/logs` for host lifecycle, memory
   changes, channel updates, and policy changes.
+- **Message feedback** — each assistant answer carries a helpful / not helpful
+  vote with optimistic versioning and an idempotent request id. The vote binds
+  to the committed generation task, gets a stable local trace id, and survives
+  a restart as a session document. The record and export contract are in
+  [`docs/FEEDBACK.md`](docs/FEEDBACK.md).
+- **Feedback export** — an optional metadata-only sink receives the vote,
+  trace id, generation task and score; prompts, answers and tool output never
+  enter the payload. Failed deliveries stay visible with attempt and error,
+  and `POST /api/feedback/retry` re-queues them.
+- **Evaluation gate** — `npm run eval` runs the versioned acceptance manifest,
+  requires every named critical assertion exactly once, and writes a JSON
+  report. CI runs the same gate and uploads the report.
 - **Reminders** — durable sleeping tasks. A reminder survives restarts and posts a passive entry plus a notification when it fires; it does not burn model tokens just to remind you.
 - **Routines** — scheduled prompts ("every day at 08:00", "every 2 hours", "once at..."). Each run posts into its conversation, survives restarts, and adds a notification when it finishes.
 - **Private workspace** — `list_files`, `read_file`, `write_file`, `edit_file`, and
@@ -314,6 +326,9 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_HANDOFF_TIMEOUT_MS` | `600000` | Wall-clock budget for one delegated turn; a timeout settles the handoff as failed. |
 | `NOVA_HANDOFF_MAX_TOKENS` | `24000` | Receiver spend above this is reported as a budget failure. |
 | `NOVA_MEMORY_AUTO_ACCEPT` | `0` | Confidence (0–1) at or above which an agent memory proposal is accepted without inbox review. 0 disables. |
+| `NOVA_FEEDBACK_EXPORT_URL` | unset | Optional metadata-only feedback sink. HTTPS outside loopback. Unset disables export. |
+| `NOVA_FEEDBACK_EXPORT_TOKEN` | unset | Bearer token for the feedback sink. |
+| `NOVA_FEEDBACK_EXPORT_TIMEOUT_MS` | `5000` | Timeout for one feedback delivery attempt. |
 | `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
 | `NOVA_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
 | `NOVA_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
@@ -330,6 +345,7 @@ src/
     health.ts          /api/health, /api/bootstrap
     conversations.ts   conversations, transcript pages, the live view SSE
     memory.ts          memory CRUD, export/import, transcript search
+    feedback.ts        message votes, feedback export and retry
     work.ts            reminders, routines, approvals, notifications, usage
     workspace.ts       private workspace browse/read/write/move/delete/search
     canvases.ts        canvas list and the sandboxed preview page
@@ -352,6 +368,7 @@ src/
   policy/              allow/ask/deny rule engine
   sandbox/             SandboxProvider: none / docker / local / microsandbox / opensandbox
   usage/               per-run cost ledger and the hook that charges it
+  feedback/            message votes, trace binding and the metadata export queue
   observability/       JSONL event log
   channels/            channel types, manager, and 7 adapters
   extensions/
@@ -447,6 +464,7 @@ charged to `chat`.
 | `GET` | `/api/approvals` | List pending and decided file approvals; a delegated approval carries `viaBotId`. |
 | `POST` | `/api/approvals/:id/decision` | Allow or deny a parked file change. |
 | `POST` | `/api/workspace/upload` | Drop one file into the workspace; `path` and `file` are multipart fields. |
+| `GET` | `/api/workspace/download?path=` | Save a workspace file, binary files included, as an attachment. |
 | `GET` | `/api/canvases` | List canvases under `canvases/`, newest first, with title, path, size and update time. |
 | `GET` | `/api/canvases/preview?id=` | The canvas HTML, served with a sandboxed no-network CSP; also opens in a tab. |
 | `GET/POST` | `/api/notifications` | List notifications and mark them read. |
@@ -459,6 +477,11 @@ charged to `chat`.
 | `GET` | `/api/conversations/:id/timeline` | Flight Recorder timeline (`limit`). |
 | `POST` | `/api/conversations/:id/fork` | Fork a conversation at an entry (`at`, `title`). |
 | `POST` | `/api/conversations/:id/forge-skill` | Draft a `SKILL.md` from the conversation. |
+| `GET` | `/api/conversations/:id/feedback` | Feedback rows for one conversation. |
+| `PUT` | `/api/conversations/:id/messages/:entryId/feedback` | Vote on one assistant entry (`value`, `requestId`, `expectedVersion`). |
+| `GET` | `/api/feedback` | Every feedback row plus export counts. |
+| `GET` | `/api/feedback/export` | Download the account's feedback as JSON. |
+| `POST` | `/api/feedback/retry` | Re-queue pending or failed exports. |
 | `GET/POST` | `/api/goals` | List or create goals. |
 | `POST` | `/api/goals/:id/criterion` | Check or uncheck a completion criterion. |
 | `POST` | `/api/goals/:id/evidence` | Attach evidence to a goal. |
@@ -520,6 +543,7 @@ npm test           # unit tests for memory, policy, and channel ownership
 npm run dev        # tsx watch
 npm run smoke      # one model round-trip through the configured provider
 npm run test:agent # a whole turn against a stub model, including a tool call
+npm run eval       # versioned acceptance suites with a JSON gate
 ```
 
 `test:agent` needs no provider key: it starts a local OpenAI-compatible stub in
@@ -531,6 +555,13 @@ the tool-call path, which the durable-state tests never reach.
 model asks for `create_canvas`, the real tool writes the file and commits the
 card, the list reads the title back, the preview carries the sandbox policy, and
 a second account sees none of it.
+
+`npm run eval` reads `scripts/eval/cases.mjs`, runs each suite against a
+temporary shard, and writes `.nova-verify-evidence/eval.json`. A suite passes
+only when its process exits zero and every named critical assertion appears
+exactly once as a PASS line. The report records the manifest and suite hashes,
+per-suite durations, parsed check counts and the failed assertion names; CI
+uploads it as an artifact.
 
 The live checks are opt-in because they need a provider that actually answers:
 

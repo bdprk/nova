@@ -29,7 +29,12 @@ export const LOGIN_PER_IP = 30;
 
 /** Registrations per ip inside one window. */
 export const REGISTER_WINDOW_MS = 60 * 60_000;
-export const REGISTER_PER_IP = 5;
+export const REGISTER_PER_IP = positiveInteger(process.env.NOVA_REGISTER_PER_IP, 5);
+
+function positiveInteger(raw: string | undefined, fallback: number): number {
+  const parsed = Number(raw ?? fallback);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+}
 
 export type Validation<T> = { ok: true; value: T } | { ok: false; error: string };
 

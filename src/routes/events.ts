@@ -4,6 +4,7 @@ import type { JsonObject, Observation, Observer } from "@earendil-works/pi-durab
 import {
   ApprovalsDoc,
   ChatsDoc,
+  FeedbackDoc,
   InboxDoc,
   GoalsDoc,
   MemoryDoc,
@@ -18,6 +19,7 @@ import {
   type RemindersState,
   type RoutinesState,
 } from "../docs.ts";
+import type { FeedbackState } from "../feedback/types.ts";
 import { UsageDoc, type UsageLedgerState } from "../usage/ledger.ts";
 import type { RouteHandler, RouteRequest, RouteDeps } from "./types.ts";
 
@@ -112,6 +114,9 @@ export const handleEventsStream: RouteHandler = async (request: RouteRequest, de
   );
   await attach<import("../inbox/service.ts").InboxState>(InboxDoc.definition.kind, (observer) =>
     host.harness.observeDoc(InboxDoc, observer, scope.context),
+  );
+  await attach<FeedbackState>(FeedbackDoc.definition.kind, (observer) =>
+    host.harness.observeDoc(FeedbackDoc, observer, scope.context),
   );
 
   return true;

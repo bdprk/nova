@@ -76,7 +76,7 @@ try {
     body: JSON.stringify({ username: "owner", password: "{{SECRET_grant2}}" }),
   });
   const csrf = registered.body?.csrf;
-  await owner.call( "/api/admin/model", { method: "PUT", csrf, body: JSON.stringify({ provider: "openai", model: "test-model" }) });
+  await owner.call( "/api/admin/model", { method: "PUT", csrf, body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }) });
   const sable = await owner.call( "/api/bots", { method: "POST", csrf, body: JSON.stringify({ name: "Sable", identity: "editor", delegate: true }) });
   const atlas = await owner.call( "/api/bots", { method: "POST", csrf, body: JSON.stringify({ name: "Atlas", identity: "operator" }) });
   const chat = await owner.call( "/api/conversations", { method: "POST", csrf, body: JSON.stringify({ title: "Grant desk" }) });

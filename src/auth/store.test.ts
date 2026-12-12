@@ -201,8 +201,9 @@ test("sliding window throttles and resets", () => {
   assert.equal(window.hit("k", 1_001), 0);
   assert.equal(window.hit("k", 1_002), 0);
   assert.ok(window.hit("k", 1_003) > 0);
-  assert.equal(window.count("k", 1_004), 4);
-  assert.equal(window.hit("k", 3_000), 0);
+  assert.equal(window.count("k", 1_004), 3);
+  assert.ok(window.hit("k", 1_500) > 0);
+  assert.equal(window.hit("k", 2_001), 0);
 });
 
 test("cookies round-trip and forwarded IPs are only trusted when enabled", () => {

@@ -95,6 +95,7 @@ const providerPort = provider.address().port;
 const h = await createNovaHarness({
   prefix: "nova-handoff",
   env: {
+    NOVA_ALLOW_PRIVATE_FETCH: "true",
     NOVA_PROVIDER: "openai",
     NOVA_MODEL: "test-model",
     NOVA_BASE_URL: `http://127.0.0.1:${providerPort}/v1`,
@@ -117,7 +118,7 @@ try {
   await owner.call( "/api/admin/model", {
     method: "PUT",
     csrf,
-    body: JSON.stringify({ provider: "openai", model: "test-model" }),
+    body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }),
   });
 
   const sable = await owner.call( "/api/bots", {

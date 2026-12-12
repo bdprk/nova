@@ -55,6 +55,7 @@
     entries: [],
     entryMap: new Map(),
     rendered: new Set(),
+    feedback: { items: [], byEntry: new Map() },
     oldestId: null,
     hasMore: false,
     docs: {},
@@ -596,6 +597,7 @@
       time.className = "time";
       time.textContent = timeFmt.format(new Date(entryTimestamp(entry)));
       body.append(time);
+      if (text) body.append(buildFeedbackRow(entry.id));
       wrapper.append(avatar, body);
       return wrapper;
     }
@@ -922,6 +924,102 @@
       state.oldestId = state.entries[0]?.id ?? null;
     }
     return changed;
+  }
+
+  function feedbackKey(conversationId, entryId) {
+    return `${conversationId}:${entryId}`;
+  }
+
+  function applyFeedback(items) {
+    state.feedback.items = items || [];
+    const byEntry = new Map();
+    for (const item of state.feedback.items) {
+      if (!item || item.conversationId === undefined || item.entryId === undefined) continue;
+      byEntry.set(feedbackKey(item.conversationId, item.entryId), item);
+    }
+    state.feedback.byEntry = byEntry;
+    updateFeedbackControls();
+  }
+
+  function currentFeedback(entryId) {
+    if (!state.activeId) return undefined;
+    return state.feedback.byEntry.get(feedbackKey(state.activeId, entryId));
+  }
+
+  function updateFeedbackControls() {
+    for (const row of els.messageList.querySelectorAll(".feedback-row")) {
+      const entryId = Number(row.dataset.feedbackEntry);
+      if (!Number.isFinite(entryId)) continue;
+      const item = currentFeedback(entryId);
+      for (const button of row.querySelectorAll(".feedback-btn")) {
+        const active = item?.value === button.dataset.feedbackValue;
+        button.classList.toggle("active", active);
+        button.setAttribute("aria-pressed", String(active));
+      }
+      let saved = row.querySelector(".feedback-saved");
+      if (item) {
+        if (!saved) {
+          saved = document.createElement("span");
+          saved.className = "feedback-saved";
+          row.append(saved);
+        }
+        saved.textContent = item.version > 1 ? `已更新 v${item.version}` : "已记录";
+      } else {
+        saved?.remove();
+      }
+    }
+  }
+
+  function buildFeedbackRow(entryId) {
+    const row = document.createElement("div");
+    row.className = "feedback-row";
+    row.dataset.feedbackEntry = String(entryId);
+    const item = currentFeedback(entryId);
+    for (const value of ["helpful", "not_helpful"]) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "feedback-btn";
+      button.dataset.feedbackValue = value;
+      button.textContent = value === "helpful" ? "有帮助" : "没帮助";
+      button.title = value === "helpful" ? "标记这条回答有帮助" : "标记这条回答没帮助";
+      button.setAttribute("aria-pressed", String(item?.value === value));
+      if (item?.value === value) button.classList.add("active");
+      button.addEventListener("click", () => void submitFeedback(entryId, value));
+      row.append(button);
+    }
+    if (item) {
+      const saved = document.createElement("span");
+      saved.className = "feedback-saved";
+      saved.textContent = item.version > 1 ? `已更新 v${item.version}` : "已记录";
+      row.append(saved);
+    }
+    return row;
+  }
+
+  async function submitFeedback(entryId, value) {
+    if (!state.activeId) return;
+    const existing = currentFeedback(entryId);
+    const requestId = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+    try {
+      const data = await api(
+        `/api/conversations/${encodeURIComponent(state.activeId)}/messages/${entryId}/feedback`,
+        {
+          method: "PUT",
+          body: JSON.stringify({ value, requestId, expectedVersion: existing?.version ?? 0 }),
+        },
+      );
+      const items = state.feedback.items.filter(
+        (item) => !(item.conversationId === state.activeId && item.entryId === entryId),
+      );
+      items.push(data.feedback);
+      applyFeedback(items);
+    } catch (error) {
+      if (error.status === 409) {
+        toast("反馈版本冲突", "另一个页面已经更新了这条反馈，请刷新后再试。", "error");
+        return;
+      }
+      toast("反馈失败", error.message, "error");
+    }
   }
 
   function scheduleRender(forceFull = false) {
@@ -1725,6 +1823,7 @@
       state.goals = data.goals || { items: [] };
       state.approvals = data.approvals || { items: [] };
       state.handoffs = data.handoffs || [];
+      applyFeedback(data.feedback || []);
       state.inbox = data.inbox || { items: [], count: 0 };
       state.notifications = data.notifications || { items: [] };
       state.usage = data.usage;
@@ -1949,6 +2048,8 @@
       state.approvals = value || { items: [] };
       renderApprovals();
       void refreshInbox();
+    } else if (kind === "nova.feedback") {
+      applyFeedback(value?.items || []);
     } else if (kind === "nova.notifications") {
       const previous = state.notifications;
       state.notifications = value || { items: [] };
@@ -2474,6 +2575,10 @@
     return /\.(md|markdown|mdx)$/i.test(String(path));
   }
 
+  function fileNameOf(path) {
+    return String(path).split("/").pop() || "download";
+  }
+
   function renderWorkspaceDrawer() {
     const ws = state.workspace;
     const parts = ws.path ? ws.path.split("/").filter(Boolean) : [];
@@ -2486,7 +2591,7 @@
     ].join("");
     const rows = ws.entries || [];
     els.drawerBody.innerHTML = `
-      <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看。换行保存的文本、笔记和代码都在这里。</div>
+      <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看或下载。换行保存的文本、笔记和代码都在这里。</div>
       <div class="ws-crumbs">${crumbs}</div>
       <div class="ws-search">
         <input id="wsSearchQuery" type="search" placeholder="在此目录中搜索文件内容" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
@@ -2511,6 +2616,7 @@
                       <span class="ws-meta">${row.type === "dir" ? "文件夹" : formatBytes(row.size)}</span>
                     </button>
                     <span class="ws-row-actions">
+                      ${row.type === "file" ? `<a class="ws-row-btn" href="/api/workspace/download?path=${encodeURIComponent(row.path)}" download="${escapeHtml(row.name)}" title="下载到本地">下载</a>` : ""}
                       <button class="ws-row-btn" data-ws-rename="${escapeHtml(row.path)}" title="重命名">改名</button>
                       <button class="ws-row-btn danger" data-ws-delete="${escapeHtml(row.path)}" data-ws-delete-type="${row.type}" title="删除">删除</button>
                     </span>
@@ -2525,6 +2631,7 @@
               <div class="ws-file-head">
                 <strong>${escapeHtml(ws.file.path)}</strong>
                 <span class="ws-file-actions">
+                  <a class="btn small" href="/api/workspace/download?path=${encodeURIComponent(ws.file.path)}" download="${escapeHtml(fileNameOf(ws.file.path))}" title="下载到本地">下载</a>
                   ${isMarkdownPath(ws.file.path) && !ws.editing ? `<button class="btn small" id="wsFilePreview">${ws.preview ? "原文" : "预览"}</button>` : ""}
                   <button class="btn small" id="wsFileEdit">${ws.editing ? "取消" : "编辑"}</button>
                   ${ws.editing ? '<button class="btn small primary" id="wsFileSave">保存</button>' : ""}

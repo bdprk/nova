@@ -45,7 +45,7 @@ export const handleBootstrap: RouteHandler = async (request: RouteRequest, deps:
   const { host, config } = deps;
   const { res, method, path } = request;
   if (method !== "GET" || path !== "/api/bootstrap") return false;
-  const [conversations, models, memory, reminders, routines, approvals, notifications, usage, channelLinks, goals, skillDrafts, bots, groups, inbox, handoffs] = await Promise.all([
+  const [conversations, models, memory, reminders, routines, approvals, notifications, usage, channelLinks, goals, skillDrafts, bots, groups, inbox, handoffs, feedback] = await Promise.all([
     host.listChats(true),
     Promise.resolve(host.setup.modelsInfo),
     host.memory(),
@@ -61,6 +61,7 @@ export const handleBootstrap: RouteHandler = async (request: RouteRequest, deps:
     host.groups(),
     host.inbox(),
     host.handoffs.list(),
+    host.feedbackItems(5_000),
   ]);
   const sandbox = host.sandbox.status();
   sendJson(res, 200, {
@@ -86,6 +87,7 @@ export const handleBootstrap: RouteHandler = async (request: RouteRequest, deps:
     groups,
     handoffs,
     inbox,
+    feedback,
     models,
     memory,
     reminders,

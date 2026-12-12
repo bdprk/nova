@@ -148,7 +148,7 @@ try {
     body: JSON.stringify({ username: "owner", password: "{{SECRET_restart2}}" }),
   });
   const csrf = registered.body?.csrf;
-  await call(owner, "/api/admin/model", { method: "PUT", csrf, body: JSON.stringify({ provider: "openai", model: "test-model" }) });
+  await call(owner, "/api/admin/model", { method: "PUT", csrf, body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }) });
   const sable = await call(owner, "/api/bots", { method: "POST", csrf, body: JSON.stringify({ name: "Sable", identity: "editor", delegate: true }) });
   const atlas = await call(owner, "/api/bots", { method: "POST", csrf, body: JSON.stringify({ name: "Atlas", identity: "operator" }) });
   const chat = await call(owner, "/api/conversations", { method: "POST", csrf, body: JSON.stringify({ title: "Restart desk" }) });

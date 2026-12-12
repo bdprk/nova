@@ -64,6 +64,33 @@ try {
   check("the file content is exact", file.body?.text, "# Plan\nship it\n");
   check("the byte count is reported", file.body?.bytes, 15);
 
+  const download = await alice.call( "/api/workspace/download?path=notes/plan.md");
+  check("alice downloads her file", download.status, 200);
+  check("the download is an attachment", String(download.headers.get("content-disposition")).startsWith("attachment;"), true);
+  check("the download names the file", String(download.headers.get("content-disposition")).includes('filename="plan.md"'), true);
+  check("the download keeps the content", download.body, "# Plan\nship it\n");
+  check("the download reports the byte count", Number(download.headers.get("content-length")), 15);
+
+  writeFileSync(join(aliceShard, "workspace", "notes", "chart.bin"), Buffer.from([0x00, 0x01, 0x02, 0x7f]));
+  const binaryDownload = await alice.call( "/api/workspace/download?path=notes/chart.bin");
+  check("a binary file downloads", binaryDownload.status, 200);
+  check(
+    "the binary bytes are exact",
+    Buffer.from(binaryDownload.body, "utf8").equals(Buffer.from([0x00, 0x01, 0x02, 0x7f])),
+    true,
+  );
+
+  writeFileSync(join(aliceShard, "workspace", "notes", "报告 2026.txt"), "ok\n");
+  const utf8Download = await alice.call(
+    `/api/workspace/download?path=${encodeURIComponent("notes/报告 2026.txt")}`,
+  );
+  check("a non-ASCII filename downloads", utf8Download.status, 200);
+  check(
+    "the UTF-8 filename reaches the attachment header",
+    String(utf8Download.headers.get("content-disposition")).includes("filename*=UTF-8''"),
+    true,
+  );
+
   const traversal = await alice.call( "/api/workspace/file?path=../../auth.sqlite");
   check("traversal is a 400", traversal.status, 400);
   check("traversal is not leaked", String(traversal.body?.error).includes("escapes"), true);
@@ -74,8 +101,21 @@ try {
   const missing = await alice.call( "/api/workspace/file?path=nope.md");
   check("a missing file is a 404", missing.status, 404);
 
+  const downloadTraversal = await alice.call( "/api/workspace/download?path=../../auth.sqlite");
+  check("a download cannot escape the workspace", downloadTraversal.status, 400);
+  const downloadDirectory = await alice.call( "/api/workspace/download?path=notes");
+  check("a folder is not downloadable", downloadDirectory.status, 400);
+  const downloadNoPath = await alice.call( "/api/workspace/download");
+  check("a download without a path is a 400", downloadNoPath.status, 400);
+  const downloadMissing = await alice.call( "/api/workspace/download?path=nope.bin");
+  check("a missing download is a 404", downloadMissing.status, 404);
+  const anonymousDownload = await h.call( "/api/workspace/download?path=notes/plan.md");
+  check("a download requires a session", anonymousDownload.status, 401);
+
   const bobFile = await bob.call( "/api/workspace/file?path=notes/plan.md");
   check("bob cannot read alice's file", bobFile.status, 404);
+  const bobDownload = await bob.call( "/api/workspace/download?path=notes/plan.md");
+  check("bob cannot download alice's file", bobDownload.status, 404);
 
   const bobListing = await bob.call( "/api/workspace");
   check("bob sees only his own workspace", bobListing.body?.entries?.[0]?.name, "secret.md");
