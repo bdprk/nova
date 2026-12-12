@@ -155,6 +155,27 @@ export class AuthService {
     return this.startSession(created.user.id, input.ip, undefined);
   }
 
+  async registerGuest(input: {
+    ip: string;
+    userAgent: string | undefined;
+  }): Promise<{ user: UserRow; session: SessionRow; token: string; csrf: string }> {
+    const wait = this.registerByIp.hit(hashIp(input.ip) ?? "unknown");
+    if (wait > 0) throw new AuthError(429, "too many registrations, try again later");
+
+    const suffix = randomBytes(4).toString("hex");
+    const username = `guest_${suffix}`;
+    const password = randomBytes(18).toString("base64url");
+    const created = await this.store.createUser({
+      username,
+      displayName: `Guest ${suffix.slice(0, 4)}`,
+      password,
+    });
+
+    HostRegistry.ensureShard(this.config, created.user.id);
+    this.store.audit(created.user.id, "shard_created", created.user.username, "guest");
+    return this.startSession(created.user.id, input.ip, input.userAgent);
+  }
+
   // -------------------------------------------------------------------- login
 
   async login(input: {

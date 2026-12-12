@@ -1,6 +1,16 @@
+import { createReadStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { HttpError, readJson, sendJson, textField } from "../http.ts";
 import { boundaryOf, readMultipart } from "../upload/multipart.ts";
 import type { RouteHandler, RouteRequest, RouteDeps } from "./types.ts";
+
+function attachmentDisposition(name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_") || "download";
+  const encoded = [...Buffer.from(name, "utf8")]
+    .map((byte) => `%${byte.toString(16).padStart(2, "0").toUpperCase()}`)
+    .join("");
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
 
 /** The private workspace: browse, read, write, rename, delete, and content search. */
 export const handleWorkspace: RouteHandler = async (request: RouteRequest, deps: RouteDeps) => {
@@ -20,6 +30,21 @@ export const handleWorkspace: RouteHandler = async (request: RouteRequest, deps:
     const raw = Number(url.searchParams.get("limit") ?? "50");
     const limit = Number.isFinite(raw) ? Math.min(Math.max(Math.trunc(raw), 1), 100) : 50;
     sendJson(res, 200, await host.searchWorkspaceFiles(query, dir, limit));
+    return true;
+  }
+
+  if (path === "/api/workspace/download" && method === "GET") {
+    const file = url.searchParams.get("path") ?? "";
+    if (file.trim().length === 0) throw new HttpError(400, "path is required");
+    const target = await host.locateWorkspaceFile(file);
+    res.writeHead(200, {
+      "content-type": "application/octet-stream",
+      "content-length": target.size,
+      "content-disposition": attachmentDisposition(target.name),
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    await pipeline(createReadStream(target.path), res);
     return true;
   }
 

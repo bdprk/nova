@@ -26,11 +26,13 @@ export class SlidingWindow {
     const bucket = this.buckets.get(key) ?? { hits: [] };
     const cutoff = now - this.windowMs;
     bucket.hits = bucket.hits.filter((at) => at > cutoff);
-    bucket.hits.push(now);
     this.buckets.set(key, bucket);
-    if (bucket.hits.length <= this.limit) return 0;
-    const oldest = bucket.hits[bucket.hits.length - this.limit - 1] ?? bucket.hits[0];
-    return Math.max(1, oldest + this.windowMs - now);
+    if (bucket.hits.length >= this.limit) {
+      const oldest = bucket.hits[bucket.hits.length - this.limit];
+      return Math.max(1, oldest + this.windowMs - now);
+    }
+    bucket.hits.push(now);
+    return 0;
   }
 
   /** Number of hits still inside the window, without recording a new one. */

@@ -166,7 +166,7 @@ try {
   await call(owner, "/api/admin/model", {
     method: "PUT",
     csrf,
-    body: JSON.stringify({ provider: "openai", model: "test-model" }),
+    body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }),
   });
   const sable = await call(owner, "/api/bots", {
     method: "POST",

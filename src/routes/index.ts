@@ -2,6 +2,7 @@ import { handleBots, handleChannels } from "./bots.ts";
 import { handleCanvases } from "./canvases.ts";
 import { handleConversations } from "./conversations.ts";
 import { handleEventLog, handleEventsStream } from "./events.ts";
+import { handleFeedback } from "./feedback.ts";
 import { handleBootstrap, handleHealth } from "./health.ts";
 import { handleInbox } from "./inbox.ts";
 import { handleMcp } from "./mcp.ts";
@@ -26,6 +27,7 @@ export const ROUTE_MODULES: readonly RouteHandler[] = [
   handleBootstrap,
   handleEventsStream,
   handleEventLog,
+  handleFeedback,
   handleConversations,
   handleMemory,
   handleWork,

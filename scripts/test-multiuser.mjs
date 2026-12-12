@@ -49,14 +49,17 @@ try {
   check("bootstrap reports the setup state", noModel.body?.code, "model_not_configured");
 
   const bobModelRead = await bob.call( "/api/admin/model");
-  check("bob cannot read model settings", bobModelRead.status, 403);
+  check("bob reads his own model settings", bobModelRead.status, 200);
 
   const bobModelWrite = await bob.call( "/api/admin/model", {
     method: "PUT",
     csrf: bobCsrf,
     body: JSON.stringify({ provider: "openai", model: "gpt-4o-mini", apiKey: "sk-or-v1-smoke-test-key" }),
   });
-  check("bob cannot write model settings", bobModelWrite.status, 403);
+  check("bob saves his own model profile", bobModelWrite.status, 200);
+
+  const aliceAfterBob = await alice.call( "/api/bootstrap");
+  check("bob's profile does not configure alice", aliceAfterBob.status, 503);
 
   const bobModelTest = await bob.call( "/api/admin/model/test", {
     method: "POST",

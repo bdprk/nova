@@ -15,13 +15,14 @@ import type { HandoffItem } from "../docs.ts";
 import type { GoalItem } from "../goals/types.ts";
 import type { MemoryItem, MemoryKind, MemoryScope } from "../memory/types.ts";
 import type { UsageEntry, UsageSource, UsageSummary } from "../usage/ledger.ts";
+import type { FeedbackItem, FeedbackValue } from "../feedback/types.ts";
 import type { SkillDraft } from "../skills/forge.ts";
 import type { SkillManifest } from "../skills/registry.ts";
 import type { PolicyConfig } from "../policy/engine.ts";
 import type { SandboxStatus } from "../sandbox/types.ts";
 import type { PersonaRef } from "../persona/store.ts";
 
-export type { ApprovalItem, BotGroupItem, BotItem, ChannelLinkItem, MemoryFact, MemoryItem, MemoryKind, MemoryScope, NotificationItem, ReminderItem, RoutineItem, GoalItem, UsageEntry, UsageSource, UsageSummary, SkillDraft, SkillManifest, PolicyConfig, SandboxStatus };
+export type { ApprovalItem, BotGroupItem, BotItem, ChannelLinkItem, MemoryFact, MemoryItem, MemoryKind, MemoryScope, NotificationItem, ReminderItem, RoutineItem, GoalItem, UsageEntry, UsageSource, UsageSummary, SkillDraft, SkillManifest, PolicyConfig, SandboxStatus, FeedbackItem, FeedbackValue };
 
 /** A conversation as the rail and the transcript header render it. */
 export type ConversationSummary = {
@@ -94,6 +95,7 @@ export type BootstrapView = {
   routines: { items: RoutineItem[] };
   approvals: { items: ApprovalItem[]; sessionAllowlist?: string[] };
   handoffs: HandoffItem[];
+  feedback: FeedbackItem[];
   inbox: {
     items: InboxItem[];
     count: number;

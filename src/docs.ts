@@ -2,6 +2,7 @@ import { defineDoc, defineEntry, type JsonObject } from "@earendil-works/pi-dura
 import type { GoalItem } from "./goals/types.ts";
 import type { MemoryItem } from "./memory/types.ts";
 import type { InboxState } from "./inbox/service.ts";
+import type { FeedbackState } from "./feedback/types.ts";
 
 export type MemoryFact = {
   id: string;
@@ -512,6 +513,22 @@ export const InboxDoc = defineDoc<InboxState>({
   version: 1,
   scope: "session",
   initial: (): InboxState => ({ done: {}, snoozed: {} }),
+  checkpointWhen: () => false,
+});
+
+/**
+ * The owner's votes on assistant messages.
+ *
+ * It lives beside the transcript instead of inside it because a vote is
+ * mutable and an entry is immutable. The row keeps the generation task it
+ * resolves to, so a later export can attach the vote to the exact run rather
+ * than the newest one in the conversation.
+ */
+export const FeedbackDoc = defineDoc<FeedbackState>({
+  kind: "nova.feedback",
+  version: 1,
+  scope: "session",
+  initial: (): FeedbackState => ({ items: [] }),
   checkpointWhen: () => false,
 });
 

@@ -33,6 +33,7 @@ function baseConfig(overrides: Partial<NovaConfig>): NovaConfig {
     quietHoursEnd: 8,
     heartbeatDailyBudgetUsd: 0.3,
     memoryAutoAcceptConfidence: 0,
+    feedbackExportTimeoutMs: 5_000,
     ...overrides,
   };
 }

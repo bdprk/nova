@@ -64,7 +64,7 @@ try {
   await owner.call("/api/admin/model", {
     method: "PUT",
     csrf,
-    body: JSON.stringify({ provider: "openai", model: "test-model" }),
+    body: JSON.stringify({ provider: "openai", model: "test-model", baseUrl: `http://127.0.0.1:${providerPort}/v1`, apiKey: "test-key" }),
   });
 
   const sable = await owner.call( "/api/bots", {
@@ -183,14 +183,14 @@ check("the host sees the group workspace", hostPrompt.includes(`workspace/groups
   const rebound = await owner.call( `/api/conversations/${conversationId}/messages?limit=1`);
   check("the chat still resolves its group", rebound.body?.conversation?.group?.memberCount, 1);
 
-  const outsider = jar();
-  await call(outsider, "/api/auth/register", {
+  const outsider = h.newSession();
+  await outsider.call("/api/auth/register", {
     method: "POST",
     body: JSON.stringify({ username: "outsider", password: "{{SECRET_grp7a2kd}}" }),
   });
-  const stolen = await call(outsider, `/api/conversations/${conversationId}/group`, {
+  const stolen = await outsider.call(`/api/conversations/${conversationId}/group`, {
     method: "PUT",
-    csrf: (await call(outsider, "/api/auth/me")).body?.csrf,
+    csrf: (await outsider.call("/api/auth/me")).body?.csrf,
     body: JSON.stringify({ groupId }),
   });
   check("another account cannot bind to this group", stolen.status, 404);

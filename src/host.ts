@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@earendil-works/chord/context";
 import type { Context } from "@earendil-works/chord/context";
 import {
@@ -31,6 +31,7 @@ import {
   RemindersDoc,
   RoutinesDoc,
   ApprovalsDoc,
+  FeedbackDoc,
   type ApprovalItem,
   type BotItem,
   type BotGroupItem,
@@ -41,6 +42,9 @@ import {
   type RoutineItem,
   type RoutineSchedule,
 } from "./docs.ts";
+import { FeedbackService } from "./feedback/service.ts";
+import { parseFeedbackExportConfig } from "./feedback/exporter.ts";
+import type { FeedbackInput, FeedbackItem } from "./feedback/types.ts";
 import { ReminderExtension, ReminderTask, type ReminderInput } from "./extensions/reminders.ts";
 import { UsageExtension } from "./usage/extension.ts";
 import { UsageDoc, summarizeUsage, type UsageEntry, type UsageSummary } from "./usage/ledger.ts";
@@ -259,6 +263,7 @@ export class AgentHost {
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
+  readonly feedback: FeedbackService;
   /** Live profile the persona extension reads; replaced in place on save. */
   readonly persona: PersonaRef;
   /** Bots and groups; the multi-bot roadmap extends this module, not the host. */
@@ -283,6 +288,7 @@ export class AgentHost {
       channels: ChannelManager;
       forge: SkillForge;
       memorySearch: MemorySearch;
+      feedback: FeedbackService;
     },
   ) {
     this.config = config;
@@ -300,6 +306,7 @@ export class AgentHost {
     this.channels = services.channels;
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
+    this.feedback = services.feedback;
     this.botService = new BotService({
       harness: this.harness,
       context: this.context,
@@ -432,6 +439,18 @@ export class AgentHost {
       }
     }
 
+    const feedback = new FeedbackService({
+      harness,
+      context,
+      namespace: config.dataDir,
+      events,
+      exportConfig: parseFeedbackExportConfig(
+        config.feedbackExportUrl,
+        config.feedbackExportToken,
+        config.feedbackExportTimeoutMs,
+      ),
+    });
+
     const channels = new ChannelManager({
       dataDir: config.dataDir,
       workspaceDir: config.workspaceDir,
@@ -485,6 +504,7 @@ export class AgentHost {
       channels,
       forge,
       memorySearch,
+      feedback,
     });
     hostRef = host;
     // The ask_bot tool reaches the bot catalog through the host, so the service
@@ -503,6 +523,7 @@ export class AgentHost {
     host.handoffs = handoffs;
     registry.install(createAskBotExtension(handoffs));
     await host.ensureDocs();
+    await host.feedback.resumePending();
     await host.migrateMemory();
     await host.reconcileChats();
     harness.resume();
@@ -543,6 +564,7 @@ export class AgentHost {
       await tx.doc(BotGroupBindingsDoc);
       await tx.doc(UsageDoc);
       await tx.doc(InboxDoc);
+      await tx.doc(FeedbackDoc);
     }, this.context);
   }
 
@@ -846,6 +868,23 @@ export class AgentHost {
     const buffer = await readFile(target);
     if (buffer.includes(0)) throw new Error("This looks like a binary file.");
     return { path: rawPath.trim(), text: buffer.toString("utf8"), bytes: buffer.length, truncated: false };
+  }
+
+  /**
+   * A workspace file to save rather than render. The viewer rejects binary and
+   * large files; this path streams them unchanged.
+   */
+  async locateWorkspaceFile(rawPath: string): Promise<{ path: string; name: string; size: number }> {
+    if (rawPath.trim().length === 0) throw new Error("A file path is required.");
+    const target = await resolveSafe(this.config.workspaceDir, rawPath, true).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new NotFoundError("Unknown file");
+      throw error;
+    });
+    const { stat } = await import("node:fs/promises");
+    const info = await stat(target).catch(() => undefined);
+    if (!info) throw new NotFoundError("Unknown file");
+    if (!info.isFile()) throw new HttpError(400, "Not a file.");
+    return { path: target, name: basename(target), size: info.size };
   }
 
   /**
@@ -1743,6 +1782,30 @@ export class AgentHost {
   async usageEntries(): Promise<UsageEntry[]> {
     const state = await this.harness.snapshot(UsageDoc, this.context);
     return [...(state?.items ?? [])];
+  }
+
+  async feedbackForChat(rawId: string, limit = 1_000): Promise<FeedbackItem[]> {
+    const id = asConversationId(rawId);
+    await this.conversation(rawId);
+    return this.feedback.list(Number(id), limit);
+  }
+
+  async feedbackItems(limit = 5_000): Promise<FeedbackItem[]> {
+    return this.feedback.listAll(limit);
+  }
+
+  async feedbackCounts(): Promise<Awaited<ReturnType<FeedbackService["counts"]>>> {
+    return this.feedback.counts();
+  }
+
+  async setMessageFeedback(rawId: string, entryId: number, input: Omit<FeedbackInput, "conversationId" | "entryId">): Promise<FeedbackItem> {
+    const id = asConversationId(rawId);
+    await this.conversation(rawId);
+    return this.feedback.set({ ...input, conversationId: Number(id), entryId });
+  }
+
+  async retryFeedbackExport(): Promise<number> {
+    return this.feedback.retryFailed();
   }
 
   /**

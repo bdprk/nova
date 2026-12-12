@@ -28,7 +28,10 @@ const provider = createServer((req, res) => {
 await new Promise((resolve) => provider.listen(0, "127.0.0.1", resolve));
 const providerPort = provider.address().port;
 
-const h = await createNovaHarness({ prefix: "nova-generic" });
+const h = await createNovaHarness({
+  prefix: "nova-generic",
+  env: { NOVA_ALLOW_PRIVATE_FETCH: "true" },
+});
 const { check } = h;
 
 try {
