@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
+  <defs>
+    <!-- Background gradient: deep space to nebula -->
+    <radialGradient id="bgGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1e1b4b"/>
+      <stop offset="60%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </radialGradient>
+
+    <!-- Star core gradient: white-hot to cyan to violet -->
+    <radialGradient id="starCore" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="30%" stop-color="#a5f3fc"/>
+      <stop offset="70%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </radialGradient>
+
+    <!-- Glow filter -->
+    <filter id="glow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="6" result="blur1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="12" result="blur2"/>
+      <feMerge>
+        <feMergeNode in="blur2"/>
+        <feMergeNode in="blur1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+
+    <!-- Soft outer glow -->
+    <filter id="softGlow" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="4" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background rounded square -->
+  <rect x="8" y="8" width="184" height="184" rx="40" ry="40"
+        fill="url(#bgGrad)" stroke="#1e293b" stroke-width="2"/>
+
+  <!-- Orbit ring (multi-account concept) -->
+  <ellipse cx="100" cy="100" rx="62" ry="22"
+           fill="none" stroke="#334155" stroke-width="1.5"
+           stroke-dasharray="4 4" opacity="0.6"/>
+  <ellipse cx="100" cy="100" rx="50" ry="40"
+           fill="none" stroke="#1e293b" stroke-width="1"
+           opacity="0.4"/>
+
+  <!-- Small orbit dots (accounts) -->
+  <circle cx="162" cy="100" r="3" fill="#64748b" opacity="0.7"/>
+  <circle cx="150" cy="86" r="2" fill="#475569" opacity="0.5"/>
+
+  <!-- Nova star - four-pointed sparkle -->
+  <g filter="url(#glow)">
+    <!-- Large horizontal/vertical rays -->
+    <path d="M100,35 L104,80 L100,84 L96,80 Z" fill="url(#starCore)" opacity="0.9"/>
+    <path d="M100,165 L104,120 L100,116 L96,120 Z" fill="url(#starCore)" opacity="0.9"/>
+    <path d="M35,100 L80,104 L84,100 L80,96 Z" fill="url(#starCore)" opacity="0.9"/>
+    <path d="M165,100 L120,104 L116,100 L120,96 Z" fill="url(#starCore)" opacity="0.9"/>
+
+    <!-- Diagonal rays -->
+    <path d="M58,58 L72,80 L66,86 L58,72 Z" fill="url(#starCore)" opacity="0.7"/>
+    <path d="M142,58 L128,80 L134,86 L142,72 Z" fill="url(#starCore)" opacity="0.7"/>
+    <path d="M58,142 L72,120 L66,114 L58,128 Z" fill="url(#starCore)" opacity="0.7"/>
+    <path d="M142,142 L128,120 L134,114 L142,128 Z" fill="url(#starCore)" opacity="0.7"/>
+
+    <!-- Central bright core -->
+    <circle cx="100" cy="100" r="14" fill="url(#starCore)"/>
+    <circle cx="100" cy="100" r="6" fill="#ffffff"/>
+  </g>
+
+  <!-- Subtle inner ring accent -->
+  <ellipse cx="100" cy="100" rx="55" ry="26"
+           fill="none" stroke="#38bdf8" stroke-width="0.5"
+           opacity="0.3"/>
+</svg>

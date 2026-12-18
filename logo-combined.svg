@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 120" width="320" height="120">
+  <defs>
+    <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </linearGradient>
+    <filter id="softGlow" x="-20%" y="-50%" width="140%" height="200%">
+      <feGaussianBlur stdDeviation="2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Nova mark -->
+  <g transform="translate(10, 10)" filter="url(#softGlow)">
+    <path d="M40,12 L43,38 L40,41 L37,38 Z" fill="url(#textGrad)" opacity="0.9"/>
+    <path d="M40,88 L43,62 L40,59 L37,62 Z" fill="url(#textGrad)" opacity="0.9"/>
+    <path d="M12,40 L38,43 L41,40 L38,37 Z" fill="url(#textGrad)" opacity="0.9"/>
+    <path d="M68,40 L38,43 L35,40 L38,37 Z" fill="url(#textGrad)" opacity="0.9"/>
+    <path d="M22,22 L38,38 L32,43 L22,30 Z" fill="url(#textGrad)" opacity="0.7"/>
+    <path d="M58,22 L42,38 L48,43 L58,30 Z" fill="url(#textGrad)" opacity="0.7"/>
+    <path d="M22,58 L38,42 L32,37 L22,48 Z" fill="url(#textGrad)" opacity="0.7"/>
+    <path d="M58,58 L42,42 L48,37 L58,48 Z" fill="url(#textGrad)" opacity="0.7"/>
+    <circle cx="40" cy="40" r="9" fill="url(#textGrad)"/>
+    <circle cx="40" cy="40" r="4" fill="#ffffff"/>
+  </g>
+
+  <!-- Wordmark -->
+  <text x="95" y="72" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+        font-size="60" font-weight="700" letter-spacing="-2"
+        fill="url(#textGrad)">nova</text>
+</svg>
