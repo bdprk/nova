@@ -1,6 +1,8 @@
-# nova
+<p align="center">
+  <img src="logo.svg" width="120" alt="nova">
+</p>
 
-![nova](logo.svg)
+# nova
 
 A durable personal agent that gives every account its own isolated store on your
 own machine or a small VPS. Chat through the web client or seven IM platforms,
