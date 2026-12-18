@@ -20,6 +20,7 @@ import {
   describeAttachments,
   saveInboundAttachments,
 } from "./attachments.ts";
+import { TextOutboxStore } from "./text-outbox.ts";
 
 type PersistedChannels = {
   version: 1;
@@ -221,11 +222,13 @@ export class ChannelManager {
   private readonly queues = new Map<string, Promise<void>>();
   private readonly ownerPromises = new Map<ChannelId, Promise<string>>();
   private readonly deniedAt = new Map<string, number>();
+  private readonly textOutbox: TextOutboxStore;
   private config: PersistedChannels = defaultChannels();
   private loaded = false;
 
   constructor(options: ChannelManagerOptions) {
     this.dataDir = options.dataDir;
+    this.textOutbox = new TextOutboxStore(join(options.dataDir, "channels-outbox.json"));
     this.host = options.host;
     this.workspaceDir = options.workspaceDir;
     this.logger =
@@ -682,11 +685,15 @@ export class ChannelManager {
       // Some slash-ish commands make sense on the channel itself: a bare `y` or
       // `n` answers a pending approval without the user opening the web app.
       const verdict = prompt.toLowerCase();
-      if (/^(y|yes|允许|同意)$/.test(verdict) || /^(n|no|拒绝|不同意)$/.test(verdict)) {
+      const approvalCmd = verdict.match(/^(y|yes|允许|同意|n|no|拒绝|不同意)(?:\s+(act_[0-9a-f]{12}))?$/);
+      if (approvalCmd) {
         const pending = await this.host.pendingApprovals?.(conversationId).catch(() => undefined);
-        const approval = pending?.[0];
+        const requestedActionId = approvalCmd[2];
+        const approval = requestedActionId
+          ? pending?.find((item) => item.actionId === requestedActionId)
+          : pending?.[0];
         if (approval) {
-          const allowed = /^(y|yes|允许|同意)$/.test(verdict);
+          const allowed = /^(y|yes|允许|同意)$/.test(approvalCmd[1] ?? "");
           await this.host.decideApproval?.(approval.id, allowed);
           await adapter.sendText(target, allowed ? "已批准。" : "已拒绝。");
           await this.deliverOutbox(id, adapter, target);
@@ -708,7 +715,8 @@ export class ChannelManager {
       // several bots legible in a chat app that cannot receive its own siblings.
       const speaker = await this.host.groupSpeaker?.(conversationId).catch(() => undefined);
       const spoken = speakerLine(answer, speaker);
-      for (const part of chunkText(spoken, CHUNK_LIMITS[id])) await adapter.sendText(target, part);
+      await this.flushTextOutbox(id, adapter);
+      for (const part of chunkText(spoken, CHUNK_LIMITS[id])) await this.sendTextDurable(id, adapter, target, part);
       await this.deliverOutbox(id, adapter, target);
     } catch (error) {
       this.logger("error", "Channel message processing failed", {
@@ -750,6 +758,40 @@ export class ChannelManager {
    * Files the agent wrote into `outbox/` are sent to the chat, then archived.
    * Only adapters that implement `sendFiles` take part; the rest keep text.
    */
+  private async sendTextDurable(
+    id: ChannelId,
+    adapter: ChannelAdapter,
+    target: ChannelTarget,
+    text: string,
+  ): Promise<void> {
+    const entry = this.textOutbox.enqueue(id, target, text);
+    try {
+      await adapter.sendText(target, text);
+      this.textOutbox.markSent(entry.id);
+    } catch (error) {
+      this.textOutbox.markFailed(entry.id, errorMessage(error));
+      this.logger("warn", "Queued outbound text for retry after delivery failure", {
+        channel: id,
+        outboxId: entry.id,
+        error: errorMessage(error),
+      });
+    }
+  }
+
+  async flushTextOutbox(id: ChannelId, adapter: ChannelAdapter): Promise<number> {
+    let delivered = 0;
+    for (const entry of this.textOutbox.due(id)) {
+      try {
+        await adapter.sendText(entry.target, entry.text);
+        this.textOutbox.markSent(entry.id);
+        delivered += 1;
+      } catch (error) {
+        this.textOutbox.markFailed(entry.id, errorMessage(error));
+      }
+    }
+    return delivered;
+  }
+
   private async deliverOutbox(
     id: ChannelId,
     adapter: ChannelAdapter,

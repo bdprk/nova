@@ -15,6 +15,8 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = mkdtempSync(join(tmpdir(), "nova-memory-smoke-"));
 const port = Number(process.env.NOVA_SMOKE_PORT ?? 4391);
 const base = `http://127.0.0.1:${port}`;
+const cookies = new Map();
+let csrf = "";
 
 const child = spawn(process.execPath, ["--import", "tsx", join(root, "src/server.ts")], {
   cwd: root,
@@ -39,8 +41,8 @@ child.stderr.on("data", (chunk) => (log += chunk));
 async function waitForServer() {
   for (let attempt = 0; attempt < 160; attempt++) {
     try {
-      const response = await fetch(`${base}/api/bootstrap`);
-      if (response.ok) return await response.json();
+      const response = await fetch(`${base}/api/health`);
+      if (response.ok) return;
     } catch {
       // server not listening yet
     }
@@ -49,18 +51,43 @@ async function waitForServer() {
   throw new Error(`server did not start\n${log}`);
 }
 
+function absorbCookies(response) {
+  for (const line of response.headers.getSetCookie?.() ?? []) {
+    const [pair] = line.split(";");
+    const eq = pair.indexOf("=");
+    if (eq > 0) cookies.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
+  }
+}
+
+async function json(path, init = {}) {
+  const method = init.method ?? "GET";
+  const headers = { ...(init.headers ?? {}) };
+  if (typeof init.body === "string" && !Object.keys(headers).some((key) => key.toLowerCase() === "content-type")) {
+    headers["content-type"] = "application/json";
+  }
+  if (cookies.size > 0) headers.cookie = [...cookies].map(([key, value]) => `${key}=${value}`).join("; ");
+  if (csrf && !["GET", "HEAD", "OPTIONS"].includes(method)) headers["x-nova-csrf"] = csrf;
+  const response = await fetch(`${base}${path}`, { ...init, headers });
+  absorbCookies(response);
+  return { status: response.status, body: await response.json() };
+}
+
 function check(condition, message) {
   if (!condition) throw new Error(`FAILED: ${message}`);
   console.log(`ok - ${message}`);
 }
 
-async function json(path, init) {
-  const response = await fetch(`${base}${path}`, init);
-  return { status: response.status, body: await response.json() };
-}
-
 try {
-  const boot = await waitForServer();
+  await waitForServer();
+  const registration = await json("/api/auth/register", {
+    method: "POST",
+    body: JSON.stringify({ username: "admin", password: "{{SECRET_memorysmoke8q}}" }),
+  });
+  check(registration.status === 200 || registration.status === 201, "the first account registers");
+  csrf = registration.body?.csrf ?? "";
+  check(csrf.length > 0, "registration returns a CSRF token");
+
+  const boot = (await json("/api/bootstrap")).body;
   check(boot.memoryVectors?.enabled === true, "vector index reports enabled");
   check(boot.memoryVectors?.kind === "lexical", "lexical provider is the default");
 
@@ -108,7 +135,8 @@ try {
   check(superseding.status === 201, "superseding memory created");
 
   const after = (await json("/api/memory")).body;
-  const oldDeploy = after.items.find((item) => item.id === target.id);
+  const exported = (await json("/api/memory/export")).body;
+  const oldDeploy = exported.items.find((item) => item.id === target.id);
   check(oldDeploy !== undefined, "old memory is retained for audit");
   check(oldDeploy.validUntil !== undefined, "old memory expired instead of being deleted");
   check(after.stats.expired === 1, "stats reports one expired memory");

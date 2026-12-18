@@ -112,8 +112,12 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
   adds cosine similarity to the keyword score, so a typo or a paraphrase can
   still find the right memory. The default provider is offline and needs no key;
   an OpenAI-compatible embedding endpoint is available for better semantics.
-  Keyword hits always outrank fuzzy ones. New memories can `supersede` older
-  ones: the old item is expired but kept for audit.
+  `NOVA_MEMORY_RANKING=rrf` switches the fusion to reciprocal-rank fusion, and
+  an optional rerank endpoint can reorder the top candidates before the limit is
+  applied. Admins can change the vector mode, fusion mode and rerank settings
+  from the settings drawer; idle shards reopen with the new mode. Keyword hits
+  keep their priority in the default `tiered` mode. New memories can
+  `supersede` older ones: the old item is expired but kept for audit.
 - **Portable memory** — the whole memory store exports as readable JSON from the
   memory drawer and imports back with text-level deduplication, so a user can
   back up, edit or move their memory without touching SQLite.
@@ -141,7 +145,10 @@ browser, not mockups. Run `npm run screenshots` to regenerate them.
   configured in `data/mcp/servers.json`, with status and tool discovery. An
   HTTP server that answers `401` is marked **needs sign-in**: the settings drawer
   opens its authorization page and accepts the redirect URL back. Tokens live in
-  the account's own shard, never in the shared config.
+  the account's own shard, never in the shared config. The `codemode` tool runs
+  model-written JavaScript in a QuickJS sandbox and exposes the conversation's
+  tools, including `mcp_call`, as `tools.*`; scripts survive a restart through
+  the durable replay journal.
 - **Policy engine** — first-match rules in `data/policy.json` for allow / ask /
   deny decisions on tools, paths, URLs, and commands.
 - **Command execution** — off by default. Four providers share one interface:
@@ -333,11 +340,18 @@ Copy `.env.example` to `.env` or create `nova.config.json`. Environment variable
 | `NOVA_FEEDBACK_EXPORT_URL` | unset | Optional metadata-only feedback sink. HTTPS outside loopback. Unset disables export. |
 | `NOVA_FEEDBACK_EXPORT_TOKEN` | unset | Bearer token for the feedback sink. |
 | `NOVA_FEEDBACK_EXPORT_TIMEOUT_MS` | `5000` | Timeout for one feedback delivery attempt. |
-| `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). |
+| `NOVA_MEMORY_VECTORS` | `lexical` | `off`, `lexical` (offline hashing), or `remote` (embedding API). The admin settings drawer can override this for idle shards. |
 | `NOVA_EMBEDDING_BASE_URL` | unset | OpenAI-compatible base URL, e.g. `https://api.openai.com/v1`. Required for `remote`. |
 | `NOVA_EMBEDDING_API_KEY` | unset | Key for the embedding endpoint. |
 | `NOVA_EMBEDDING_MODEL` | unset | Embedding model id, e.g. `text-embedding-3-small`. |
 | `NOVA_EMBEDDING_DIM` | `1536` | Vector dimensions; must match the model. |
+| `NOVA_MEMORY_RANKING` | `tiered` | `tiered` keeps keyword hits above vector-only matches; `rrf` fuses keyword and vector ranks. |
+| `NOVA_MEMORY_RERANK` | `off` | `off` or `remote`; remote reranks the top candidates before the result limit. |
+| `NOVA_RERANK_BASE_URL` | unset | Base URL of an OpenAI-compatible `/rerank` endpoint. Required for `remote`. |
+| `NOVA_RERANK_API_KEY` | unset | Bearer token for the rerank endpoint. |
+| `NOVA_RERANK_MODEL` | unset | Rerank model id. |
+| `NOVA_RERANK_TIMEOUT_MS` | `8000` | Timeout for one rerank request. |
+| `NOVA_RERANK_CANDIDATES` | `30` | Candidates passed to the reranker, 10–50. |
 
 ## Architecture
 
@@ -366,7 +380,7 @@ src/
   docs.ts              typed durable documents and entries
   workspace/           path containment, directory listing, bounded search
   canvases/            canvas slug, policy-wrapped document, list and read
-  memory/              memory types, ranking, embeddings, vector index, search
+  memory/              memory types, ranking, embeddings, rerank, vector index, search
   skills/              SKILL.md registry
   mcp/                 MCP server manager
   policy/              allow/ask/deny rule engine
@@ -476,6 +490,7 @@ charged to `chat`.
 | `POST` | `/api/heartbeat` | Run one heartbeat manually; returns `{fired, reason}`. |
 | `GET` | `/api/events` | SSE stream of session documents. |
 | `GET` | `/api/usage` | Session totals plus the per-run ledger (source, bot, model, cost); delegated spend is `handoff`. |
+| `GET/PUT` | `/api/admin/memory` | Read or save memory vector mode, fusion mode, rerank mode and provider settings; idle shards reopen with them. |
 | `GET/PUT` | `/api/admin/runtime` | Read or save the data directory and workspace to the external runtime file. |
 | `POST` | `/api/admin/restart` | Ask the backend to exit so the desktop supervisor restarts it. |
 | `GET` | `/api/conversations/:id/timeline` | Flight Recorder timeline (`limit`). |

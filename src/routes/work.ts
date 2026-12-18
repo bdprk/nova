@@ -88,7 +88,8 @@ export const handleWork: RouteHandler = async (request: RouteRequest, deps: Rout
     // How far the trust reaches: this call, this session, or permanently.
     const raw = textField(body, "scope");
     const scope = raw === "session" || raw === "always" ? raw : "once";
-    sendJson(res, 200, await host.decideApproval(decodeURIComponent(approvalMatch[1] ?? ""), allow, scope));
+    const actionId = textField(body, "actionId");
+    sendJson(res, 200, await host.decideApproval(decodeURIComponent(approvalMatch[1] ?? ""), allow, scope, actionId));
     return true;
   }
 

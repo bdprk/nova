@@ -137,8 +137,12 @@ function singlePinnedRequest(
         timeout: options.timeoutMs,
         ...(resolved
           ? {
-              lookup: (_hostname, _opts, cb) => {
-                cb(null, resolved.address, resolved.family);
+              lookup: (_hostname, lookupOptions, cb) => {
+                if (lookupOptions.all) {
+                  cb(null, [{ address: resolved.address, family: resolved.family }]);
+                } else {
+                  cb(null, resolved.address, resolved.family);
+                }
               },
             }
           : {}),

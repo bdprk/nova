@@ -1,5 +1,7 @@
-import { defineExtension, hook, ToolTask } from "@earendil-works/pi-durable";
+import { defineExtension, defineTool, hook, ToolTask } from "@earendil-works/pi-durable";
+import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { PolicyContext, PolicyDecision, PolicyEngine } from "../policy/engine.ts";
+import type { SpillStore } from "../workspace/spill.ts";
 
 /**
  * A tool result is copied into the next model request, so an unbounded result
@@ -89,9 +91,19 @@ function isTextPart(part: ContentPart): part is TextPart {
 export function limitResultContent<T extends { output?: readonly ContentPart[] }>(
   result: T,
   maxChars = MAX_RESULT_CHARS,
+  spill?: SpillStore,
+  toolName = "tool",
 ): T {
   const output = result.output;
   if (!output || output.length === 0) return result;
+
+  const fullText = output.filter(isTextPart).map((part) => part.text).join("\n");
+  if (fullText.length <= maxChars) return result;
+
+  const spillRecord = spill ? spill.put(toolName, fullText) : undefined;
+  const suffix = spillRecord
+    ? `\n... [truncated at ${maxChars} of ${spillRecord.totalChars} characters; full output saved as "${spillRecord.id}". Call read_object({ id: "${spillRecord.id}", offset: ${maxChars} }) to read more.]`
+    : `\n... [truncated at ${maxChars} characters]`;
 
   let remaining = maxChars;
   let dropped = false;
@@ -112,7 +124,7 @@ export function limitResultContent<T extends { output?: readonly ContentPart[] }
     }
     limited.push({
       type: "text",
-      text: `${part.text.slice(0, remaining)}\n... [truncated at ${maxChars} characters]`,
+      text: `${part.text.slice(0, remaining)}${suffix}`,
     });
     remaining = 0;
     dropped = true;
@@ -123,6 +135,7 @@ export function limitResultContent<T extends { output?: readonly ContentPart[] }
 
 export type GuardOptions = {
   readonly maxResultChars?: number;
+  readonly spill?: SpillStore;
   /**
    * The tool grant of a delegated task running in this conversation.
    *
@@ -135,8 +148,38 @@ export type GuardOptions = {
 
 export function createGuardExtension(policy: PolicyEngine, options: GuardOptions = {}) {
   const maxResultChars = options.maxResultChars ?? MAX_RESULT_CHARS;
+  const spill = options.spill;
+  const tools = spill
+    ? [
+        defineTool({
+          name: "read_object",
+          description: "Read a slice of a spilled large tool output by its spill id (for example sp_0123456789ab).",
+          parameters: obj({
+            id: str({ description: "Spill object id returned in a truncation notice." }),
+            offset: opt(num({ description: "Character offset to start reading from (default 0)." })),
+            limit: opt(num({ description: "Maximum characters to return (default 16000, max 24000)." })),
+          }),
+          execute: async (args) => {
+            const chunk = spill.read(args.id, args.offset, args.limit);
+            if (!chunk) {
+              return {
+                isError: true,
+                output: [{ type: "text", text: `Spill object "${args.id}" was not found.` }],
+              };
+            }
+            const header = `[${chunk.id} offset=${chunk.offset}..${chunk.nextOffset}/${chunk.totalChars} hasMore=${chunk.hasMore}]`;
+            return {
+              output: [{ type: "text", text: `${header}\n${chunk.text}` }],
+              details: chunk,
+            };
+          },
+        }),
+      ]
+    : [];
+
   return defineExtension({
     name: "nova-guard",
+    tools,
     hooks: [
       hook(ToolTask, {
         beforeTool: (call, api) => {
@@ -158,14 +201,17 @@ export function createGuardExtension(policy: PolicyEngine, options: GuardOptions
           const grant = options.handoffGrant && api
             ? options.handoffGrant(Number(api.conversationId))
             : undefined;
-          if (grant && !grant.includes(call.name)) {
+          if (grant && call.name !== "read_object" && !grant.includes(call.name)) {
             return {
               block: `Tool "${call.name}" is outside this delegated task's grant (${grant.join(", ")}). Ask the caller for it first.`,
             };
           }
           return undefined;
         },
-        afterTool: (_call, result) => limitResultContent(result, maxResultChars),
+        afterTool: (call, result) =>
+          call.name === "read_object"
+            ? result
+            : limitResultContent(result, maxResultChars, spill, call.name),
       }),
     ],
   });

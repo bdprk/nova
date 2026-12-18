@@ -32,6 +32,10 @@ export function isMemoryExpired(item: MemoryItem, now = Date.now()): boolean {
   return item.validUntil !== undefined && item.validUntil <= now;
 }
 
+function confidenceFactor(item: MemoryItem): number {
+  return 0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4;
+}
+
 export function scoreMemoryItem(item: MemoryItem, query: string, terms: readonly string[], now = Date.now()): number {
   const text = normalizeMemoryText(item.text);
   const tags = item.tags.map(normalizeMemoryText);
@@ -46,7 +50,7 @@ export function scoreMemoryItem(item: MemoryItem, query: string, terms: readonly
   score += KIND_WEIGHT[item.kind];
   const ageDays = Math.max(0, (now - item.updatedAt) / 86_400_000);
   score += Math.max(0, 4 - ageDays / 14);
-  return score * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4);
+  return score * confidenceFactor(item);
 }
 
 export function rankMemoryItems(items: readonly MemoryItem[], query: string, options: MemoryQuery = {}, now = Date.now()): MemoryItem[] {
@@ -202,18 +206,16 @@ export function rankMemoryItemsHybrid(
     // words matched, that ordering stands. Vectors only rescue items keyword
     // matching missed, which keeps ranking stable and explainable.
     if (keyword > 0) {
-      return {
-        item,
-        score: keyword * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4),
-        keyword,
-      };
+      // scoreMemoryItem already applied the confidence factor; applying it a
+      // second time would square it and reorder confidence-heavy items.
+      return { item, score: keyword, keyword };
     }
     const vector = similarity >= 0.35 ? similarity * 12 : 0;
     if (vector === 0) return { item, score: 0, keyword: 0 };
     const recency = Math.max(0, 3 - Math.max(0, (now - item.updatedAt) / 86_400_000) / 30);
     return {
       item,
-      score: (vector + recency) * (0.6 + Math.min(1, Math.max(0, item.confidence)) * 0.4),
+      score: (vector + recency) * confidenceFactor(item),
       keyword: 0,
     };
   });
@@ -230,6 +232,70 @@ export function rankMemoryItemsHybrid(
     .slice(0, limit)
     .map((entry) => entry.item);
 }
+
+/**
+ * Reciprocal-rank fusion over the keyword and vector arms.
+ *
+ * RRF compares ranks instead of raw scores, so a keyword score (which carries
+ * kind, recency and confidence) and a cosine similarity (0..1) can be combined
+ * without inventing a shared scale. The top of each arm is capped so a long
+ * tail of weak matches cannot outvote the head. Ties fall back to the keyword
+ * score, then the vector score, then recency.
+ */
+export function rankMemoryItemsRRF(
+  items: readonly MemoryItem[],
+  query: string,
+  options: MemoryQuery = {},
+  similarities: ReadonlyMap<string, number> = new Map(),
+  now = Date.now(),
+): MemoryItem[] {
+  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const candidates = filterMemoryItems(items, options, now);
+  if (query.trim().length === 0) {
+    return [...candidates]
+      .sort((a, b) => b.updatedAt - a.updatedAt || KIND_WEIGHT[b.kind] - KIND_WEIGHT[a.kind])
+      .slice(0, limit);
+  }
+  const terms = searchTerms(query);
+  const scored = candidates.map((item) => ({
+    item,
+    keyword: scoreMemoryItem(item, query, terms, now),
+    similarity: Math.max(0, similarities.get(item.id) ?? 0),
+  }));
+  const keywordRanked = scored
+    .filter((entry) => entry.keyword > 0)
+    .sort((a, b) => b.keyword - a.keyword || b.item.updatedAt - a.item.updatedAt)
+    .slice(0, RRF_LIST_LIMIT);
+  const vectorRanked = scored
+    .filter((entry) => entry.similarity >= 0.35)
+    .sort((a, b) => b.similarity - a.similarity || b.item.updatedAt - a.item.updatedAt)
+    .slice(0, RRF_LIST_LIMIT);
+  const fused = new Map<string, number>();
+  for (const [list, weight] of [
+    [keywordRanked, RRF_KEYWORD_WEIGHT],
+    [vectorRanked, RRF_VECTOR_WEIGHT],
+  ] as const) {
+    list.forEach((entry, index) => {
+      fused.set(entry.item.id, (fused.get(entry.item.id) ?? 0) + weight / (RRF_K + index + 1));
+    });
+  }
+  return scored
+    .filter((entry) => fused.has(entry.item.id))
+    .sort(
+      (a, b) =>
+        (fused.get(b.item.id) ?? 0) - (fused.get(a.item.id) ?? 0) ||
+        b.keyword - a.keyword ||
+        b.similarity - a.similarity ||
+        b.item.updatedAt - a.item.updatedAt,
+    )
+    .slice(0, limit)
+    .map((entry) => entry.item);
+}
+
+const RRF_K = 10;
+const RRF_LIST_LIMIT = 100;
+const RRF_KEYWORD_WEIGHT = 2;
+const RRF_VECTOR_WEIGHT = 1;
 
 export function legacyFactToMemory(fact: MemoryFact): MemoryItem {
   return {

@@ -4,5 +4,8 @@
   "thinking": "medium",
   "displayName": "there",
   "persona": "Prefer Chinese. Put the conclusion first, then the details.",
-  "allowPrivateFetch": false
+  "allowPrivateFetch": false,
+  "memoryVectors": "lexical",
+  "memoryRanking": "tiered",
+  "memoryRerank": "off"
 }

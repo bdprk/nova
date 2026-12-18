@@ -1,4 +1,4 @@
-export const DATASET_VERSION = "nova-eval-v1";
+export const DATASET_VERSION = "nova-eval-v2";
 
 /**
  * The acceptance suites and the assertions that must actually run.
@@ -19,6 +19,18 @@ export const suites = [
       "the model's remember call proposed a memory",
       "the proposal can be accepted",
       "an accepted memory becomes knowledge",
+    ],
+  },
+  {
+    id: "codemode",
+    file: "scripts/test-codemode.mjs",
+    args: [],
+    coverage: "MCP Code Mode scripts and nested tool calls reaching the transcript",
+    required: [
+      "the turn is answered",
+      "the codemode tool result is committed",
+      "the script called MCP twice and returned all results",
+      "the flight recorder shows the codemode tool",
     ],
   },
   {
@@ -82,6 +94,18 @@ export const suites = [
     required: [
       "the memory has bot scope, not account",
       "the memory is stamped with the bound group",
+    ],
+  },
+  {
+    id: "memory-mode",
+    file: "scripts/test-memory-mode.mjs",
+    args: [],
+    coverage: "admin memory mode settings and shard reload",
+    required: [
+      "the saved mode is lexical",
+      "the reopened shard enables the vector index",
+      "the reopened shard reports rrf",
+      "the reopened shard disables the vector index",
     ],
   },
   {

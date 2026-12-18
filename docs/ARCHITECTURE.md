@@ -42,7 +42,7 @@ distinctive value is recoverability, not breadth.
 nova's memory is a session-scoped `MemoryDoc` with structured items:
 
 - `kind`: fact, preference, person, project, decision, procedure, event
-- `scope`: global or conversation
+- `scope`: account, group, bot, or conversation
 - `confidence`, `revision`, `tags`, `validUntil`, `supersedes`
 - ranking that blends keyword overlap, kind weight, recency, and confidence
 
@@ -84,11 +84,17 @@ change, or deleted without losing a memory. The index stores `id`, `provider`,
 `hash`, `dim`, the vector blob, and `updatedAt`; deletions prune it, and a
 provider or dimension mismatch purges and re-indexes.
 
-Scoring stays keyword-first: the lexical score is authoritative, and cosine
-similarity above 0.35 adds at most 12 points. That ordering is deliberate. For a
-personal corpus of a few thousand items, an exact term hit is a stronger signal
-than a fuzzy neighbour, and the rule is easy to explain when a user asks why a
-memory was recalled.
+Scoring stays keyword-first by default: the lexical score is authoritative, and
+cosine similarity above 0.35 rescues items with no keyword hit. That ordering is
+deliberate. For a personal corpus of a few thousand items, an exact term hit is
+a stronger signal than a fuzzy neighbour, and the rule is easy to explain when a
+user asks why a memory was recalled. `NOVA_MEMORY_RANKING=rrf` offers a second
+fusion mode that combines the keyword and vector arms by reciprocal rank, which
+avoids comparing the two incompatible score scales. An optional remote reranker
+(`NOVA_MEMORY_RERANK=remote`) can reorder the top 10–50 candidates before the
+result limit; a failed rerank request degrades to the fused order. These
+settings are also exposed to admins in the settings drawer; idle shards reopen
+with the saved mode, while a shard mid-turn keeps the mode it started with.
 
 `sqlite-vec` was evaluated and rejected for now. It is pre-1.0 and not
 installed; brute-force cosine over a capped 5,000-item in-memory map is a few
@@ -138,7 +144,11 @@ lets a person review exactly what instructions enter the context.
 
 MCP servers are declared in `data/mcp/servers.json` and connected lazily. The
 manager prefers `@earendil-works/pi-mcp` over a bespoke protocol client so that
-transport behavior and schema validation stay aligned with the runtime.
+transport behavior and schema validation stay aligned with the runtime. The
+`codemode` extension from pi-durable adds a QuickJS sandbox whose scripts call
+the conversation's tools, `mcp_call` included, as `tools.*`; pi-durable's
+journal replays finished nested calls after a restart instead of running them
+again.
 
 content a person edits, diffs, and backs up. Durable documents are for runtime
 state, not for authored assets.

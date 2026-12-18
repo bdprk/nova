@@ -56,6 +56,9 @@ describe("P0 security hardening", () => {
       const ok = await pinnedGet(new URL(`http://127.0.0.1:${port}/redirect`), { allowPrivate: true });
       assert.equal(ok.status, 200);
       assert.equal(ok.body.toString("utf8"), "pinned-ok");
+      const byName = await pinnedGet(new URL(`http://localhost:${port}/redirect`), { allowPrivate: true });
+      assert.equal(byName.status, 200);
+      assert.equal(byName.body.toString("utf8"), "pinned-ok");
     } finally {
       server.close();
     }

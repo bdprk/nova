@@ -62,7 +62,7 @@ session-based design afterwards:
 Memory is a session document of structured items:
 
 - `kind`: fact, preference, person, project, decision, procedure, event
-- `scope`: global or conversation
+- `scope`: account, group, bot, or conversation
 - `confidence`, `revision`, `tags`, `validUntil`, `supersedes`
 - ranking that blends keyword overlap, kind weight, recency and confidence
 
@@ -70,7 +70,10 @@ Retrieval has three modes. `off` is keyword-only. `lexical` (default) adds an
 offline feature-hashing vector over word terms, ASCII trigrams and CJK
 characters, so typos and word-form drift still match. `remote` calls an
 OpenAI-compatible `/embeddings` endpoint and degrades to keyword ranking when
-the provider fails.
+the provider fails. `NOVA_MEMORY_RANKING=rrf` fuses the keyword and vector arms
+by reciprocal rank; an optional `NOVA_MEMORY_RERANK=remote` reorders the top
+candidates through an OpenAI-compatible `/rerank` endpoint and falls back to the
+fused order on failure.
 
 Why not make an external memory service the core?
 

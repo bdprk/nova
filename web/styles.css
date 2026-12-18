@@ -1722,6 +1722,57 @@ summary:focus-visible {
   color: var(--ink);
 }
 
+/* Ensure all conversation, code, and drawer content remains selectable and copyable */
+.messages,
+.message,
+.message .bubble,
+.message .prose,
+.thinking,
+.thinking .thinking-text,
+.drawer,
+.drawer-body,
+.timeline,
+.workspace-preview,
+pre,
+code {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.msg-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.msg-meta .time {
+  margin-top: 0;
+}
+
+.copy-msg {
+  border: 0;
+  background: transparent;
+  color: var(--muted-dim);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 140ms var(--ease-standard), color 140ms var(--ease-standard), background 140ms var(--ease-standard);
+}
+
+.message:hover .copy-msg,
+.message:focus-within .copy-msg,
+.copy-msg:focus-visible {
+  opacity: 1;
+}
+
+.copy-msg:hover {
+  color: var(--ink);
+  background: var(--surface-2, rgba(0, 0, 0, 0.05));
+}
+
 .prose blockquote {
   margin: 16px 0;
   padding-left: 16px;

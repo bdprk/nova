@@ -7,6 +7,7 @@ import {
   memoryStats,
   rankMemoryItems,
   rankMemoryItemsHybrid,
+  rankMemoryItemsRRF,
   searchTerms,
   scoreMemoryItem,
   shouldAutoAccept,
@@ -126,6 +127,48 @@ test("memory stats count kinds and expired items", () => {
   assert.equal(stats.superseded, 1);
   assert.equal(stats.byKind.fact, 2);
   assert.equal(stats.byKind.decision, 1);
+});
+
+test("hybrid keyword scores apply confidence once", () => {
+  const exactLow = item({ id: "exact-low", text: "weekly review", kind: "procedure", confidence: 0.5, updatedAt: 0 });
+  const partialHigh = item({ id: "partial-high", text: "weekly", kind: "procedure", confidence: 1, updatedAt: 0 });
+  const keyword = rankMemoryItems([exactLow, partialHigh], "weekly review", {}, 0);
+  const hybrid = rankMemoryItemsHybrid([exactLow, partialHigh], "weekly review", {}, new Map(), 0);
+  assert.deepEqual(keyword.map((entry) => entry.id), ["exact-low", "partial-high"]);
+  assert.deepEqual(hybrid.map((entry) => entry.id), ["exact-low", "partial-high"]);
+});
+
+test("RRF keeps a keyword hit above a weak vector-only match", () => {
+  const keyword = item({ id: "keyword", text: "deploy target is a VPS", kind: "fact", updatedAt: 0 });
+  const semantic = item({ id: "semantic", text: "release procedure notes", kind: "procedure", updatedAt: 0 });
+  const ranked = rankMemoryItemsRRF(
+    [keyword, semantic],
+    "deploy",
+    {},
+    new Map([
+      ["keyword", 0.4],
+      ["semantic", 0.95],
+    ]),
+    0,
+  );
+  assert.equal(ranked[0]?.id, "keyword");
+});
+
+test("RRF returns a vector-only memory that keyword search missed", () => {
+  const exact = item({ id: "exact", text: "the user drinks tea", kind: "fact", updatedAt: 0 });
+  const paraphrase = item({ id: "paraphrase", text: "prefers a hot beverage in the morning", kind: "preference", updatedAt: 0 });
+  const ranked = rankMemoryItemsRRF(
+    [exact, paraphrase],
+    "early hours",
+    {},
+    new Map([
+      ["exact", 0.36],
+      ["paraphrase", 0.8],
+    ]),
+    0,
+  );
+  assert.equal(ranked[0]?.id, "paraphrase");
+  assert.ok(ranked.some((entry) => entry.id === "exact"));
 });
 
 test("a vector hit rescues a keyword miss but never outranks a keyword hit", () => {

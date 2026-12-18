@@ -88,6 +88,11 @@ test("sync drops vectors for deleted memories", async () => {
     await index.sync([item({ id: "a" })]);
     assert.equal(index.status().indexed, 1);
     index.close();
+
+    const reopened = new MemoryVectorIndex(path, createHashEmbeddingProvider());
+    reopened.open();
+    assert.equal(reopened.status().indexed, 1);
+    reopened.close();
   } finally {
     cleanup();
   }

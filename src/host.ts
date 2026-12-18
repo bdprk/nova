@@ -14,6 +14,8 @@ import {
   type Tx,
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
+import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
+import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import type { NovaConfig } from "./config.ts";
 import {
   ChatsDoc,
@@ -50,7 +52,7 @@ import { UsageExtension } from "./usage/extension.ts";
 import { UsageDoc, summarizeUsage, type UsageEntry, type UsageSummary } from "./usage/ledger.ts";
 import { createFilesExtension } from "./extensions/files.ts";
 import { createCanvasExtension } from "./extensions/canvases.ts";
-import { ApprovalDecision } from "./extensions/approval.ts";
+import { ApprovalDecision, computeApprovalActionId } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
 import { createPersonaExtension } from "./extensions/persona.ts";
 import { loadPersona, resolvePersona, savePersona, type PersonaProfile, type PersonaRef } from "./persona/store.ts";
@@ -63,6 +65,7 @@ import { McpManager } from "./mcp/manager.ts";
 import { createMcpExtension } from "./extensions/mcp.ts";
 import { PolicyEngine } from "./policy/engine.ts";
 import { createGuardExtension } from "./extensions/guard.ts";
+import { SpillStore } from "./workspace/spill.ts";
 import { createAskBotExtension } from "./extensions/ask-bot.ts";
 import { HandoffService } from "./handoffs/service.ts";
 import { approvalsVisibleTo } from "./handoffs/rules.ts";
@@ -71,6 +74,8 @@ import { ExecutionRouter } from "./sandbox/execution-router.ts";
 import { createSandboxExtension } from "./extensions/sandbox.ts";
 import { createComputerExtension } from "./extensions/computer.ts";
 import { EventLog } from "./observability/event-log.ts";
+import { OtelTracer, scanWatchdog, type WatchdogVerdict } from "./observability/index.ts";
+import { applyDreamProposal, extractDreamProposals, type DreamTranscriptEntry } from "./memory/dream.ts";
 import { ChannelManager } from "./channels/manager.ts";
 import type { ChannelId } from "./channels/types.ts";
 import { GoalsExtension } from "./extensions/goals.ts";
@@ -260,10 +265,12 @@ export class AgentHost {
   readonly sandbox: SandboxManager;
   readonly executionRouter: ExecutionRouter;
   readonly events: EventLog;
+  readonly tracer = new OtelTracer({ serviceName: "nova" });
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
   readonly feedback: FeedbackService;
+  readonly codemodeSandbox: CodemodeSandbox;
   /** Live profile the persona extension reads; replaced in place on save. */
   readonly persona: PersonaRef;
   /** Bots and groups; the multi-bot roadmap extends this module, not the host. */
@@ -289,6 +296,7 @@ export class AgentHost {
       forge: SkillForge;
       memorySearch: MemorySearch;
       feedback: FeedbackService;
+      codemodeSandbox: CodemodeSandbox;
     },
   ) {
     this.config = config;
@@ -307,6 +315,7 @@ export class AgentHost {
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
     this.feedback = services.feedback;
+    this.codemodeSandbox = services.codemodeSandbox;
     this.botService = new BotService({
       harness: this.harness,
       context: this.context,
@@ -356,11 +365,24 @@ export class AgentHost {
     const events = new EventLog({ dir: join(config.dataDir, "logs") });
     const memorySearch = createMemorySearch({
       mode: config.memoryVectors,
+      ranking: config.memoryRanking,
       indexPath: join(config.dataDir, "memory-vectors.sqlite"),
       embeddingBaseUrl: config.embeddingBaseUrl,
       embeddingApiKey: config.embeddingApiKey,
       embeddingModel: config.embeddingModel,
       embeddingDim: config.embeddingDim,
+      rerank: {
+        mode: config.memoryRerank,
+        baseUrl: config.rerankBaseUrl,
+        apiKey: config.rerankApiKey,
+        model: config.rerankModel,
+        timeoutMs: config.rerankTimeoutMs,
+        candidates: config.rerankCandidates,
+      },
+    });
+    const codemodeSandbox = new CodemodeSandbox({
+      memoryLimitBytes: 128 * 1024 * 1024,
+      timeoutMs: 120_000,
     });
 
     const registry = createRegistry();
@@ -371,6 +393,13 @@ export class AgentHost {
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
+    registry.install(
+      createCodemodeExtension({
+        sandbox: codemodeSandbox,
+        models: false,
+        inlineBudget: 1_500,
+      }),
+    );
     const resolveProvider = async (conversationId?: string) => {
       const bot = conversationId ? await hostRef?.conversationBot(conversationId).catch(() => undefined) : undefined;
       return executionRouter.providerFor(bot?.id);
@@ -385,7 +414,9 @@ export class AgentHost {
         { allowPrivateFetch: config.allowPrivateFetch, resolveProvider },
       ),
     );
+    const spill = new SpillStore(join(config.dataDir, "spill"));
     registry.install(createGuardExtension(policy, {
+      spill,
       handoffGrant: (conversationId) => hostRef?.handoffs.grantFor(conversationId),
     }));
     registry.install(ReminderExtension);
@@ -505,6 +536,7 @@ export class AgentHost {
       forge,
       memorySearch,
       feedback,
+      codemodeSandbox,
     });
     hostRef = host;
     // The ask_bot tool reaches the bot catalog through the host, so the service
@@ -1336,7 +1368,91 @@ export class AgentHost {
    * numbers and, when it fires, writes one unread notification. It starts no
    * model run, so a quiet day costs nothing.
    */
+  async scanStalledWork(now = Date.now()): Promise<WatchdogVerdict[]> {
+    const [goalsState, handoffs] = await Promise.all([
+      this.harness.snapshot(GoalsDoc, this.context),
+      this.handoffs.list().catch(() => []),
+    ]);
+    const watched = [
+      ...(goalsState?.items ?? [])
+        .filter((goal) => goal.status === "active")
+        .map((goal) => ({
+          id: goal.id,
+          kind: "goal" as const,
+          status: "running" as const,
+          lastCheckpointAt: goal.updatedAt,
+        })),
+      ...handoffs
+        .filter((row) => row.status === "running")
+        .map((row) => ({
+          id: row.id,
+          kind: "handoff" as const,
+          status: "running" as const,
+          lastCheckpointAt: row.createdAt,
+        })),
+    ];
+    const verdicts = scanWatchdog(watched, now);
+    for (const verdict of verdicts) {
+      this.events.log("watchdog.stalled", {
+        id: verdict.id,
+        kind: verdict.kind,
+        action: verdict.action,
+        reason: verdict.reason,
+        idleMs: verdict.idleMs,
+      });
+    }
+    return verdicts;
+  }
+
+  async dreamConversation(rawId: string, now = Date.now()): Promise<{ proposed: number }> {
+    const page = await this.messages(rawId, undefined, 80);
+    const entries: DreamTranscriptEntry[] = [];
+    for (const rawEntry of page.entries) {
+      if (!rawEntry || typeof rawEntry !== "object") continue;
+      const entry = rawEntry as { id?: unknown; kind?: unknown; model?: Array<{ content?: unknown }>; createdAt?: unknown };
+      if (entry.kind !== "pi.user") continue;
+      const msg = entry.model?.[0];
+      const text =
+        typeof msg?.content === "string"
+          ? msg.content
+          : Array.isArray(msg?.content)
+            ? msg.content
+                .filter((b): b is { type: string; text?: string } => Boolean(b && typeof b === "object"))
+                .map((b) => (b.type === "text" && typeof b.text === "string" ? b.text : ""))
+                .join("\n")
+            : "";
+      if (!text.trim()) continue;
+      entries.push({
+        id: String(entry.id ?? ""),
+        role: "user",
+        text,
+        createdAt: typeof entry.createdAt === "number" ? entry.createdAt : now,
+      });
+    }
+    if (entries.length === 0) return { proposed: 0 };
+
+    const snapshot = await this.harness.snapshot(MemoryDoc, this.context);
+    const proposals = extractDreamProposals(rawId, entries, snapshot?.items ?? [], { now });
+    if (proposals.length === 0) return { proposed: 0 };
+
+    let proposed = 0;
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(MemoryDoc);
+      const items = (doc.items ??= []);
+      for (const proposal of proposals) {
+        const applied = applyDreamProposal(items, proposal, now);
+        if (applied.ok) proposed += 1;
+      }
+    }, this.context);
+    if (proposed > 0) {
+      this.events.log("memory.dream", { conversationId: rawId, proposed });
+    }
+    return { proposed };
+  }
+
   async heartbeat(now = Date.now()): Promise<{ fired: boolean; reason: string }> {
+    const startedAt = Date.now();
+    await this.scanStalledWork(now).catch(() => undefined);
     const { config, input } = await this.heartbeatInput(now);
     if (!config.enabled) return { fired: false, reason: "heartbeat disabled" };
 
@@ -1358,6 +1474,13 @@ export class AgentHost {
       if (doc.items.length > 50) doc.items.length = 50;
     }, this.context);
     this.events.log("heartbeat.fired", { worth: decision.worth, reason: decision.reason });
+    void this.tracer.emit({
+      name: "nova.heartbeat",
+      startTimeMs: startedAt,
+      endTimeMs: Date.now(),
+      status: "ok",
+      attributes: { "heartbeat.worth": decision.worth, "heartbeat.reason": decision.reason },
+    });
     return { fired: true, reason: decision.reason };
   }
 
@@ -1719,11 +1842,19 @@ export class AgentHost {
     id: string,
     allow: boolean,
     scope: "once" | "session" | "always" = "once",
+    expectedActionId?: string,
   ): Promise<{ status: string; trusted?: string }> {
     const state = await this.harness.snapshot(ApprovalsDoc, this.context);
     const item = state?.items.find((candidate) => candidate.id === id);
     if (!item) throw new NotFoundError("Unknown approval");
     if (item.status !== "pending") throw new Error(`Approval is already ${item.status}`);
+    const actualActionId = computeApprovalActionId(item.tool, item.summary, item.arguments);
+    if (item.actionId && item.actionId !== actualActionId) {
+      throw new HttpError(409, "Approval action hash mismatch");
+    }
+    if (expectedActionId && expectedActionId !== actualActionId) {
+      throw new HttpError(409, "Approval action hash mismatch");
+    }
     const result = await this.harness.signal(Number(item.taskId) as TaskId, ApprovalDecision, id, { allow }, this.context);
     let status: ApprovalItem["status"] = allow ? "allowed" : "denied";
     if (result === "closed" || result === "not_found") status = "expired";
@@ -2275,6 +2406,7 @@ export class AgentHost {
     await this.mcp.close().catch((error: unknown) => console.warn("[nova] MCP shutdown failed", error));
     await this.sandbox.dispose().catch(() => undefined);
     await this.executionRouter.disposeAll().catch(() => undefined);
+    await this.codemodeSandbox.close().catch((error: unknown) => console.warn("[nova] codemode shutdown failed", error));
     this.memorySearch.index?.close();
     await this.harness.close(this.context);
   }

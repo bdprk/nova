@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   defineSignal,
   type JsonObject,
@@ -18,6 +18,27 @@ export type ApprovalGate =
   | { readonly kind: "allowed" }
   | { readonly kind: "denied" | "expired"; readonly message: string }
   | { readonly kind: "park"; readonly park: { kind: "sleep"; signals: unknown[]; until: number; checkpoint: { approvalId: string } } };
+
+function canonicalizeJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalizeJson);
+  if (value && typeof value === "object") {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalizeJson((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
+export function computeApprovalActionId(
+  tool: string,
+  summary: string,
+  args: JsonObject,
+): string {
+  const payload = JSON.stringify({ tool, summary, arguments: canonicalizeJson(args) });
+  return `act_${createHash("sha256").update(payload).digest("hex").slice(0, 12)}`;
+}
 
 /**
  * Ask the user to approve a tool call. The question is written to `ApprovalsDoc`
@@ -70,6 +91,7 @@ export async function approvalGate(
     if (!doc.items.some((candidate) => candidate.id === approvalId)) {
       doc.items.push({
         id: approvalId,
+        actionId: computeApprovalActionId(options.tool, options.summary, options.arguments),
         taskId: String(api.taskId),
         conversationId: String(api.conversationId),
         tool: options.tool,

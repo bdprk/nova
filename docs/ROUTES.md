@@ -259,6 +259,8 @@ the CSRF header.
 | PUT | `/api/admin/model` | yes | admin | Save the instance model settings; audited, then idle shards reopen with them. |
 | DELETE | `/api/admin/model` | yes | admin | Clear the stored settings and fall back to environment or pi config. |
 | POST | `/api/admin/model/test` | yes | admin | Send one minimal completion using the stored settings or the unsaved draft in the body; `200` when the provider answers, `502` with its message when it does not. |
+| GET | `/api/admin/memory` | no | admin | Memory vector mode, fusion mode, rerank mode and provider fields; API keys are reduced to `has...ApiKey`. |
+| PUT | `/api/admin/memory` | yes | admin | Save memory settings; audited, then idle shards reopen with the new mode. |
 | GET | `/api/admin/runtime` | no | admin | The live data directory and workspace, the external settings file, and the saved draft. |
 | PUT | `/api/admin/runtime` | yes | admin | Save absolute data-directory and workspace paths to the external runtime file; takes effect on restart. |
 | POST | `/api/admin/restart` | yes | admin | Ask the process to exit so the desktop supervisor or process manager starts it again. |
@@ -269,6 +271,11 @@ the CSRF header.
 that shard on its old model and returns its id in `busy`; it switches the next
 time it is opened. `/api/bootstrap` answers `503 model_not_configured` while no
 model can be resolved, which is how the browser knows to show the setup card.
+
+`/api/admin/memory` follows the same rule: the vector mode, ranking mode and
+rerank settings are instance-level, saved in `auth.sqlite`, and applied when an
+idle shard reopens. The in-memory vector index is derived state, so switching
+`off` / `lexical` / `remote` does not rewrite any memory item.
 
 ## Routes that need an ownership check
 
