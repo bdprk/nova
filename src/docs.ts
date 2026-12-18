@@ -140,6 +140,7 @@ export type ApprovalStatus = "pending" | "allowed" | "denied" | "expired";
 
 export type ApprovalItem = {
   id: string;
+  actionId?: string;
   taskId: string;
   conversationId: string;
   tool: string;

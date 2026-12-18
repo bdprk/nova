@@ -1,5 +1,5 @@
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
-import { obj, str } from "@earendil-works/pi-schema";
+import { arr, bool, map, obj, opt, str, unknown } from "@earendil-works/pi-schema";
 import type { McpManager } from "../mcp/manager.ts";
 
 function errorResult(message: string) {
@@ -86,15 +86,33 @@ export function createMcpExtension(manager: McpManager) {
         parameters: obj({
           server: str({ description: "MCP server name from mcp_servers().", minLength: 1 }),
         }),
+        structuredOutputSchema: obj({
+          tools: arr(
+            obj({
+              name: str(),
+              description: opt(str()),
+            }),
+          ),
+        }),
         execute: async (args) => {
           try {
             const tools = await manager.listTools(args.server);
             if (tools.length === 0) {
-              return { output: [{ type: "text", text: `MCP server "${args.server}" exposes no tools.` }], details: { server: args.server, count: 0 } };
+              return {
+                output: [{ type: "text", text: `MCP server "${args.server}" exposes no tools.` }],
+                structuredOutput: { tools: [] },
+                details: { server: args.server, count: 0 },
+              };
             }
             const lines = tools.map((tool) => `- ${tool.name}: ${tool.description ?? "(no description)"}`);
             return {
               output: [{ type: "text", text: `Tools on "${args.server}":\n${lines.join("\n")}` }],
+              structuredOutput: {
+                tools: tools.map((tool) => ({
+                  name: tool.name,
+                  ...(tool.description !== undefined ? { description: tool.description } : {}),
+                })),
+              },
               details: { server: args.server, count: tools.length },
             };
           } catch (error) {
@@ -105,21 +123,31 @@ export function createMcpExtension(manager: McpManager) {
       defineTool({
         name: "mcp_call",
         description:
-          "Call a tool on a configured MCP server. The arguments_json parameter is a JSON object string, for example {\"path\":\"notes.md\"}; use \"{}\" when the tool takes no arguments.",
+          "Call a tool on a configured MCP server. Pass arguments as a JSON object; arguments_json is still accepted for compatibility. Use {} when the tool takes no arguments.",
         parameters: obj({
           server: str({ description: "MCP server name from mcp_servers().", minLength: 1 }),
           tool: str({ description: "Tool name from mcp_tools(server).", minLength: 1 }),
-          arguments_json: str({ description: "A JSON object string with the tool arguments, or \"{}\" when there are none." }),
+          arguments: opt(map(unknown(), { description: "Tool arguments as a JSON object. Preferred from code mode." })),
+          arguments_json: opt(str({ description: "A JSON object string with the tool arguments, or an empty string when there are none." })),
+        }),
+        structuredOutputSchema: obj({
+          text: str(),
+          isError: bool(),
         }),
         execute: async (args) => {
           let parsed: unknown;
-          try {
-            parsed = args.arguments_json.trim().length === 0 ? {} : JSON.parse(args.arguments_json) as unknown;
-          } catch (error) {
-            return errorResult(`arguments_json is not valid JSON: ${messageOf(error)}`);
+          if (args.arguments !== undefined) {
+            parsed = args.arguments;
+          } else {
+            const raw = args.arguments_json?.trim() ?? "";
+            try {
+              parsed = raw.length === 0 ? {} : JSON.parse(raw) as unknown;
+            } catch (error) {
+              return errorResult(`arguments_json is not valid JSON: ${messageOf(error)}`);
+            }
           }
           if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-            return errorResult("arguments_json must be a JSON object, not an array or scalar.");
+            return errorResult("MCP tool arguments must be a JSON object, not an array or scalar.");
           }
           try {
             const result = await manager.callTool(args.server, args.tool, parsed as Record<string, unknown>);
@@ -133,6 +161,7 @@ export function createMcpExtension(manager: McpManager) {
             return {
               ...(result.isError ? { isError: true as const } : {}),
               output: [{ type: "text" as const, text }],
+              structuredOutput: { text, isError: result.isError },
               details: { server: args.server, tool: args.tool, isError: result.isError },
             };
           } catch (error) {

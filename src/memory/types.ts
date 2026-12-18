@@ -1,5 +1,8 @@
 export type MemoryKind = "fact" | "preference" | "person" | "project" | "decision" | "procedure" | "event";
 
+/** How keyword and vector candidates are combined. */
+export type MemoryRankingMode = "tiered" | "rrf";
+
 /**
  * Who can recall a memory.
  *
@@ -27,6 +30,13 @@ export type MemorySource = "user" | "agent" | "import" | "import-legacy";
  * carries none. Storing the owner beside the scope is what makes isolation a
  * filter rather than a convention.
  */
+export type MemoryEvidenceRef = {
+  readonly conversationId: string;
+  readonly entryId?: string;
+  readonly excerpt?: string;
+  readonly capturedAt: number;
+};
+
 export type MemoryItem = {
   id: string;
   text: string;
@@ -42,6 +52,7 @@ export type MemoryItem = {
   revision: number;
   validUntil?: number;
   supersedes?: string;
+  evidenceRef?: MemoryEvidenceRef;
   /**
    * Awaiting the owner's confirmation.
    *

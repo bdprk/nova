@@ -112,6 +112,15 @@ function localParts(timeZone: string | undefined): {
   };
 }
 
+export const MAX_PROFILE_BLOCK_CHARS = 4_000;
+export const MAX_USER_INSTRUCTIONS_CHARS = 4_000;
+
+export function boundPromptText(text: string, maxChars: number): string {
+  const trimmed = text.trim();
+  if (trimmed.length <= maxChars) return trimmed;
+  return `${trimmed.slice(0, maxChars)}\n... [truncated at ${maxChars} characters]`;
+}
+
 export function createPersonaExtension(profile: PersonaRef) {
   const channelPersona =
     "When a conversation arrives through a messaging channel, keep replies short and plain; avoid long Markdown tables and deep headers that render poorly in chat apps.";
@@ -140,26 +149,34 @@ export function createPersonaExtension(profile: PersonaRef) {
         },
         { tag: false },
       ),
-      // The bot's own prompt blocks in canonical order: identity, soul, agents,
-      // tools. The order is fixed so a profile reads the same on every turn.
+      // Static prefix sections come first in canonical order so provider
+      // prompt caching can reuse the prefix across turns; dynamic turn facts
+      // such as the wall clock stay at the tail.
       section(
         "bot_profile",
         async (input, context) => {
           const bot = await boundBot(input, context);
           if (!bot) return undefined;
           const blocks: string[] = [];
-          if (bot.identity?.trim()) blocks.push(`## IDENTITY\n${bot.identity.trim()}`);
-          if (bot.soul?.trim()) blocks.push(`## SOUL\n${bot.soul.trim()}`);
-          if (bot.agents?.trim()) blocks.push(`## AGENTS\n${bot.agents.trim()}`);
-          if (bot.tools?.trim()) blocks.push(`## TOOLS\n${bot.tools.trim()}`);
+          if (bot.identity?.trim()) blocks.push(`## IDENTITY\n${boundPromptText(bot.identity, MAX_PROFILE_BLOCK_CHARS)}`);
+          if (bot.soul?.trim()) blocks.push(`## SOUL\n${boundPromptText(bot.soul, MAX_PROFILE_BLOCK_CHARS)}`);
+          if (bot.agents?.trim()) blocks.push(`## AGENTS\n${boundPromptText(bot.agents, MAX_PROFILE_BLOCK_CHARS)}`);
+          if (bot.tools?.trim()) blocks.push(`## TOOLS\n${boundPromptText(bot.tools, MAX_PROFILE_BLOCK_CHARS)}`);
           return blocks.length > 0 ? blocks.join("\n\n") : undefined;
         },
         { tag: false },
       ),
-      section("now", () => {
-        const parts = localParts(undefined);
-        return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
-      }),
+      // Always registered, and read on every run: a profile save applies to the
+      // next message without reopening the shard, including the first save on
+      // an account that had no instructions before.
+      section(
+        "user_instructions",
+        async () => {
+          const account = profile.instructions?.trim();
+          return account ? boundPromptText(account, MAX_USER_INSTRUCTIONS_CHARS) : undefined;
+        },
+        { tag: false },
+      ),
       section(
         "group",
         async (input, context) => {
@@ -199,17 +216,10 @@ export function createPersonaExtension(profile: PersonaRef) {
         },
         { tag: false },
       ),
-      // Always registered, and read on every run: a profile save applies to the
-      // next message without reopening the shard, including the first save on
-      // an account that had no instructions before.
-      section(
-        "user_instructions",
-        async () => {
-          const account = profile.instructions?.trim();
-          return account ? account : undefined;
-        },
-        { tag: false },
-      ),
+      section("now", () => {
+        const parts = localParts(undefined);
+        return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
+      }),
     ],
     tools: [
       defineTool({

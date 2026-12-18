@@ -38,6 +38,8 @@ const checks = [
   ["grammy", "the Telegram channel SDK"],
   ["discord.js", "the Discord channel SDK"],
   ["baileys", "the WhatsApp channel SDK"],
+  ["@earendil-works/pi-codemode", "the Code Mode sandbox"],
+  ["quickjs-wasi", "the QuickJS WASI runtime"],
 ];
 let failed = 0;
 for (const [path, label] of checks) {

@@ -112,7 +112,7 @@ export interface ChannelHostBridge {
    * Pending approvals for a conversation, so the channel can answer with a text
    * `y/n` instead of the user opening the web app.
    */
-  pendingApprovals?(conversationId: string): Promise<Array<{ id: string; tool: string; summary: string }>>;
+  pendingApprovals?(conversationId: string): Promise<Array<{ id: string; actionId?: string; tool: string; summary: string }>>;
   /** Decides one approval from the channel; `allow` true means approved. */
   decideApproval?(id: string, allow: boolean): Promise<{ status: string }>;
   /** The active speaker of a group chat, so a reply can name who answered. */

@@ -3,6 +3,8 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { readRuntimeSettings } from "./runtime/settings.ts";
+import type { MemoryRerankMode } from "./memory/search.ts";
+import type { MemoryRankingMode } from "./memory/types.ts";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type SandboxMode = "none" | "local" | "docker" | "microsandbox" | "opensandbox";
@@ -32,10 +34,17 @@ export type NovaConfig = {
   readonly sandboxServer?: string;
   readonly sandboxApiKey?: string;
   readonly memoryVectors: MemoryVectorMode;
+  readonly memoryRanking: MemoryRankingMode;
+  readonly memoryRerank: MemoryRerankMode;
   readonly embeddingBaseUrl?: string;
   readonly embeddingApiKey?: string;
   readonly embeddingModel?: string;
   readonly embeddingDim: number;
+  readonly rerankBaseUrl?: string;
+  readonly rerankApiKey?: string;
+  readonly rerankModel?: string;
+  readonly rerankTimeoutMs: number;
+  readonly rerankCandidates: number;
   readonly channelAutoStart: boolean;
   readonly logEvents: boolean;
   readonly trustProxy: boolean;
@@ -87,10 +96,17 @@ type FileConfig = {
   sandboxServer?: string;
   sandboxApiKey?: string;
   memoryVectors?: MemoryVectorMode;
+  memoryRanking?: MemoryRankingMode;
+  memoryRerank?: MemoryRerankMode;
   embeddingBaseUrl?: string;
   embeddingApiKey?: string;
   embeddingModel?: string;
   embeddingDim?: number;
+  rerankBaseUrl?: string;
+  rerankApiKey?: string;
+  rerankModel?: string;
+  rerankTimeoutMs?: number;
+  rerankCandidates?: number;
   channelAutoStart?: boolean;
   logEvents?: boolean;
   trustProxy?: boolean;
@@ -130,6 +146,8 @@ export function assertSafeSandboxConfig(
 }
 const SANDBOX_NETWORK_MODES: readonly SandboxNetworkMode[] = ["deny", "allow"];
 const MEMORY_VECTOR_MODES: readonly MemoryVectorMode[] = ["off", "lexical", "remote"];
+const MEMORY_RANKING_MODES: readonly MemoryRankingMode[] = ["tiered", "rrf"];
+const MEMORY_RERANK_MODES: readonly MemoryRerankMode[] = ["off", "remote"];
 
 function parseEnvFile(path: string): Record<string, string> {
   const values: Record<string, string> = {};
@@ -188,6 +206,23 @@ function memoryVectorMode(value: string | undefined, fallback: MemoryVectorMode)
   return value !== undefined && (MEMORY_VECTOR_MODES as readonly string[]).includes(value)
     ? (value as MemoryVectorMode)
     : fallback;
+}
+
+function memoryRankingMode(value: string | undefined, fallback: MemoryRankingMode): MemoryRankingMode {
+  return value !== undefined && (MEMORY_RANKING_MODES as readonly string[]).includes(value)
+    ? (value as MemoryRankingMode)
+    : fallback;
+}
+
+function memoryRerankMode(value: string | undefined, fallback: MemoryRerankMode): MemoryRerankMode {
+  return value !== undefined && (MEMORY_RERANK_MODES as readonly string[]).includes(value)
+    ? (value as MemoryRerankMode)
+    : fallback;
+}
+
+function boundedInteger(value: string | number | undefined, fallback: number, min: number, max: number): number {
+  const parsed = Number(value ?? fallback);
+  return Number.isInteger(parsed) && parsed >= min && parsed <= max ? parsed : fallback;
 }
 
 function embeddingDim(value: string | number | undefined, fallback: number): number {
@@ -322,10 +357,17 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     sandboxServer: process.env.NOVA_SANDBOX_SERVER ?? file.sandboxServer,
     sandboxApiKey: process.env.NOVA_SANDBOX_API_KEY ?? file.sandboxApiKey,
     memoryVectors: memoryVectorMode(process.env.NOVA_MEMORY_VECTORS ?? file.memoryVectors, "lexical"),
+    memoryRanking: memoryRankingMode(process.env.NOVA_MEMORY_RANKING ?? file.memoryRanking, "tiered"),
+    memoryRerank: memoryRerankMode(process.env.NOVA_MEMORY_RERANK ?? file.memoryRerank, "off"),
     embeddingBaseUrl: process.env.NOVA_EMBEDDING_BASE_URL ?? file.embeddingBaseUrl,
     embeddingApiKey: process.env.NOVA_EMBEDDING_API_KEY ?? file.embeddingApiKey,
     embeddingModel: process.env.NOVA_EMBEDDING_MODEL ?? file.embeddingModel,
     embeddingDim: embeddingDim(process.env.NOVA_EMBEDDING_DIM ?? file.embeddingDim, 1_536),
+    rerankBaseUrl: process.env.NOVA_RERANK_BASE_URL ?? file.rerankBaseUrl,
+    rerankApiKey: process.env.NOVA_RERANK_API_KEY ?? file.rerankApiKey,
+    rerankModel: process.env.NOVA_RERANK_MODEL ?? file.rerankModel,
+    rerankTimeoutMs: positiveMilliseconds(process.env.NOVA_RERANK_TIMEOUT_MS ?? file.rerankTimeoutMs, 8_000),
+    rerankCandidates: boundedInteger(process.env.NOVA_RERANK_CANDIDATES ?? file.rerankCandidates, 30, 10, 50),
     channelAutoStart: (process.env.NOVA_CHANNELS_AUTOSTART ?? String(file.channelAutoStart ?? true)) !== "false",
     logEvents: (process.env.NOVA_LOG_EVENTS ?? String(file.logEvents ?? true)) !== "false",
     trustProxy: (process.env.NOVA_TRUST_PROXY ?? String(file.trustProxy ?? false)) === "true",

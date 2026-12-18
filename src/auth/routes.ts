@@ -20,6 +20,7 @@ import {
 import { probeModel } from "../models.ts";
 import { assertAllowedUrl } from "../net/ssrf.ts";
 import { readRuntimeSettings, writeRuntimeSettings, runtimeSettingsPath } from "../runtime/settings.ts";
+import { effectiveMemoryConfig, publicMemoryConfig, readMemoryConfig, writeMemoryConfig } from "./memory-config.ts";
 
 export type AuthContext = {
   service: AuthService;
@@ -248,6 +249,26 @@ export async function handleAuthRoutes(
     service.store.setSetting("openRegistration", open ? "true" : "false");
     service.store.audit(principal.user.id, "registration_toggle", null, open ? "open" : "closed");
     sendJson(res, 200, { registrationOpen: service.store.registrationOpen() });
+    return true;
+  }
+
+  if (path === "/api/admin/memory" && method === "GET") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const config = effectiveMemoryConfig(service.registry.baseConfig(), readMemoryConfig(service.store));
+    sendJson(res, 200, { memory: publicMemoryConfig(config) });
+    return true;
+  }
+
+  if (path === "/api/admin/memory" && method === "PUT") {
+    if (!principal) throw new HttpError(401, "not signed in");
+    requireAdmin(principal);
+    const body = await readJson(req);
+    const current = effectiveMemoryConfig(service.registry.baseConfig(), readMemoryConfig(service.store));
+    const saved = writeMemoryConfig(service.store, body, current);
+    service.store.audit(principal.user.id, "memory_config", null, JSON.stringify({ vectors: saved.vectors, ranking: saved.ranking, rerank: saved.rerank }));
+    const busy = await service.reloadModel();
+    sendJson(res, 200, { memory: publicMemoryConfig(saved), busy });
     return true;
   }
 

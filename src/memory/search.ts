@@ -1,18 +1,33 @@
-import { rankMemoryItems, rankMemoryItemsHybrid } from "./service.ts";
-import type { MemoryItem, MemoryQuery } from "./types.ts";
+import { rankMemoryItems, rankMemoryItemsHybrid, rankMemoryItemsRRF } from "./service.ts";
+import type { MemoryItem, MemoryQuery, MemoryRankingMode } from "./types.ts";
 import { createHashEmbeddingProvider, createRemoteEmbeddingProvider, type EmbeddingProvider } from "./embeddings.ts";
+import { createRemoteReranker, type MemoryReranker } from "./rerank.ts";
 import { MemoryVectorIndex } from "./vector-index.ts";
 import type { VectorIndexStatus } from "./vector-index.ts";
 
-export type MemorySearchStatus = VectorIndexStatus;
+export type MemoryRerankMode = "off" | "remote";
+
+export type MemorySearchStatus = VectorIndexStatus & {
+  readonly ranking: MemoryRankingMode;
+  readonly rerank: MemoryRerankMode;
+};
 
 export type MemorySearchConfig = {
   readonly mode: "off" | "lexical" | "remote";
+  readonly ranking?: MemoryRankingMode;
   readonly indexPath: string;
   readonly embeddingBaseUrl?: string;
   readonly embeddingApiKey?: string;
   readonly embeddingModel?: string;
   readonly embeddingDim: number;
+  readonly rerank?: {
+    readonly mode: MemoryRerankMode;
+    readonly baseUrl?: string;
+    readonly apiKey?: string;
+    readonly model?: string;
+    readonly timeoutMs?: number;
+    readonly candidates?: number;
+  };
 };
 
 export function createEmbeddingProvider(config: MemorySearchConfig): EmbeddingProvider | undefined {
@@ -32,18 +47,38 @@ export function createEmbeddingProvider(config: MemorySearchConfig): EmbeddingPr
   return createHashEmbeddingProvider();
 }
 
+function createReranker(config: MemorySearchConfig): MemoryReranker | undefined {
+  const rerank = config.rerank;
+  if (rerank?.mode !== "remote") return undefined;
+  if (!rerank.baseUrl || !rerank.model) {
+    console.warn("[nova] memory rerank set to remote but rerank config is incomplete");
+    return undefined;
+  }
+  return createRemoteReranker({
+    baseUrl: rerank.baseUrl,
+    ...(rerank.apiKey !== undefined ? { apiKey: rerank.apiKey } : {}),
+    model: rerank.model,
+    ...(rerank.timeoutMs !== undefined ? { timeoutMs: rerank.timeoutMs } : {}),
+  });
+}
+
 export function createMemorySearch(config: MemorySearchConfig): MemorySearch {
   const provider = createEmbeddingProvider(config);
-  if (!provider) return new MemorySearch(undefined);
-  const index = new MemoryVectorIndex(config.indexPath, provider);
-  index.open();
-  return new MemorySearch(index);
+  const reranker = createReranker(config);
+  const index = provider ? new MemoryVectorIndex(config.indexPath, provider) : undefined;
+  index?.open();
+  return new MemorySearch(index, {
+    ranking: config.ranking ?? "tiered",
+    ...(reranker !== undefined ? { reranker } : {}),
+    ...(config.rerank?.candidates !== undefined ? { rerankCandidates: config.rerank.candidates } : {}),
+  });
 }
 
 export type MemorySearchResult = {
   readonly items: MemoryItem[];
-  readonly mode: "keyword" | "hybrid";
+  readonly mode: "keyword" | "hybrid" | "rrf";
   readonly vectorHit: number;
+  readonly reranked: boolean;
 };
 
 /**
@@ -55,36 +90,101 @@ export type MemorySearchResult = {
  */
 export class MemorySearch {
   readonly index: MemoryVectorIndex | undefined;
-  private dirty = true;
+  private readonly ranking: MemoryRankingMode;
+  private readonly reranker: MemoryReranker | undefined;
+  private readonly rerankCandidates: number;
+  private dirty = 1;
+  private pendingSync: Promise<void> | undefined;
 
-  constructor(index: MemoryVectorIndex | undefined) {
+  constructor(
+    index: MemoryVectorIndex | undefined,
+    options: {
+      readonly ranking?: MemoryRankingMode;
+      readonly reranker?: MemoryReranker;
+      readonly rerankCandidates?: number;
+    } = {},
+  ) {
     this.index = index;
+    this.ranking = options.ranking ?? "tiered";
+    this.reranker = options.reranker;
+    this.rerankCandidates = Math.min(50, Math.max(10, Math.floor(options.rerankCandidates ?? 30)));
   }
 
   markDirty(): void {
-    this.dirty = true;
+    this.dirty += 1;
   }
 
-  /** Sync the index outside of a query, so status and the UI list stay truthful. */
+  /**
+   * Sync the index outside of a query, so status and the UI list stay truthful.
+   *
+   * Concurrent searches share one sync: a write that lands while it runs bumps
+   * the version, and the next query syncs again instead of losing the change.
+   */
   async prepare(items: readonly MemoryItem[]): Promise<void> {
-    if (!this.index?.enabled || !this.dirty) return;
-    await this.index.sync(items);
-    this.dirty = false;
+    const index = this.index;
+    if (!index?.enabled || this.dirty === 0) return;
+    if (this.pendingSync) return this.pendingSync;
+    const version = this.dirty;
+    this.pendingSync = (async () => {
+      const synced = await index.sync(items);
+      if (synced && this.dirty === version) this.dirty = 0;
+    })().finally(() => {
+      this.pendingSync = undefined;
+    });
+    return this.pendingSync;
   }
 
   get status(): MemorySearchStatus {
-    return this.index?.status() ?? { enabled: false, provider: "none", kind: "lexical" as const, dim: 0, indexed: 0 };
+    return {
+      ...(this.index?.status() ?? { enabled: false, provider: "none", kind: "lexical" as const, dim: 0, indexed: 0 }),
+      ranking: this.ranking,
+      rerank: this.reranker !== undefined ? "remote" : "off",
+    };
   }
 
   async search(items: readonly MemoryItem[], query: string, options: MemoryQuery = {}): Promise<MemorySearchResult> {
-    if (!this.index?.enabled) return { items: rankMemoryItems(items, query, options), mode: "keyword", vectorHit: 0 };
+    const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+    const candidateLimit = this.reranker !== undefined ? Math.max(limit, this.rerankCandidates) : limit;
+    const queryOptions: MemoryQuery = { ...options, limit: candidateLimit };
+    if (!this.index?.enabled) {
+      const keyword = rankMemoryItems(items, query, queryOptions);
+      const reranked = await this.rerank(query, keyword, limit);
+      return { items: reranked.items, mode: "keyword", vectorHit: 0, reranked: reranked.applied };
+    }
     await this.prepare(items);
     const similarities = await this.index.similarities(query, items);
-    const ranked = rankMemoryItemsHybrid(items, query, options, similarities);
+    const base = this.ranking === "rrf"
+      ? rankMemoryItemsRRF(items, query, queryOptions, similarities)
+      : rankMemoryItemsHybrid(items, query, queryOptions, similarities);
+    const reranked = await this.rerank(query, base, limit);
     let vectorHit = 0;
-    for (const item of ranked) {
+    for (const item of base) {
       if (similarities.has(item.id)) vectorHit += 1;
     }
-    return { items: ranked, mode: similarities.size > 0 ? "hybrid" : "keyword", vectorHit };
+    return {
+      items: reranked.items,
+      mode: similarities.size > 0 ? (this.ranking === "rrf" ? "rrf" : "hybrid") : "keyword",
+      vectorHit,
+      reranked: reranked.applied,
+    };
+  }
+
+  private async rerank(
+    query: string,
+    ranked: readonly MemoryItem[],
+    limit: number,
+  ): Promise<{ items: MemoryItem[]; applied: boolean }> {
+    if (this.reranker === undefined || query.trim().length === 0 || ranked.length <= 1) {
+      return { items: [...ranked].slice(0, limit), applied: false };
+    }
+    const scores = await this.reranker.rerank(query, ranked);
+    if (scores === undefined) return { items: [...ranked].slice(0, limit), applied: false };
+    const original = new Map(ranked.map((item, index) => [item.id, index]));
+    const ordered = [...ranked].sort(
+      (a, b) =>
+        (scores.get(b.id) ?? 0) - (scores.get(a.id) ?? 0) ||
+        (original.get(a.id) ?? 0) - (original.get(b.id) ?? 0),
+    );
+    return { items: ordered.slice(0, limit), applied: true };
   }
 }

@@ -795,6 +795,10 @@ try {
         if (document.querySelector("#runtimeDataDir")) break;
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        if (document.querySelector("#memoryVectors")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
       return {
         options,
         filled,
@@ -802,6 +806,7 @@ try {
         generic,
         wire: document.querySelector("#modelWire") !== null,
         runtime: Boolean(document.querySelector("#runtimeDataDir") && document.querySelector("#runtimeWorkspaceDir")),
+        memory: Boolean(document.querySelector("#memoryVectors") && document.querySelector("#memoryRanking") && document.querySelector("#memoryRerank")),
       };
     })()`,
   );
@@ -813,6 +818,7 @@ try {
   check("a generic OpenAI-compatible preset fills the wire", modelPresets.generic, true);
   check("the model panel offers a wire-protocol picker", modelPresets.wire, true);
   check("the runtime data directory and workspace are editable", modelPresets.runtime, true);
+  check("the memory mode panel is editable", modelPresets.memory, true);
   await cdp.send("Emulation.setDeviceMetricsOverride", { width: 1120, height: 720, deviceScaleFactor: 1, mobile: false });
   await sleep(250);
 

@@ -4,6 +4,9 @@
 
 FROM node:24-slim
 
+ARG NOVA_UID=1000
+ARG NOVA_GID=1000
+
 ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -71,7 +74,9 @@ ENV PATH="/home/node/.local/bin:${PATH}"
 RUN pip3 install --no-cache-dir python-docx openpyxl python-pptx pypdf
 
 COPY entrypoint.sh /usr/local/bin/nova-entrypoint.sh
-RUN chmod +x /usr/local/bin/nova-entrypoint.sh \
+RUN groupmod -o -g "${NOVA_GID}" node \
+    && usermod -o -u "${NOVA_UID}" node \
+    && chmod +x /usr/local/bin/nova-entrypoint.sh \
     && mkdir -p /workspace /home/node/.cache /home/node/.local/bin \
     && chown -R node:node /workspace /home/node
 

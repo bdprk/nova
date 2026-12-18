@@ -1,10 +1,11 @@
 /**
  * Recall benchmark for the memory ranker.
  *
- * 40 memories, 40 queries. Each query names the memory it must return in the
- * top three. Cases cover exact English, exact CJK, paraphrase, typo, tag-only,
- * and distractor-heavy sets so a regression in the ranker shows up as a number
- * rather than a feeling.
+ * 40 curated memories, 73 queries, and optional synthetic distractors at
+ * 200, 500, 1,000 and 2,000 items. Each query names the memory it should
+ * return in the top five. Cases cover exact English, exact CJK, paraphrase,
+ * typo, tag-only, and distractor-heavy sets so a regression in the ranker
+ * shows up as a number rather than a feeling.
  *
  *   node scripts/bench-memory.mjs
  */
@@ -16,7 +17,7 @@ import { createMemorySearch } from "../src/memory/search.ts";
 const now = Date.now();
 let counter = 0;
 
-function memory(text, kind, tags, scope = "global") {
+function memory(text, kind, tags, scope = "account") {
   counter += 1;
   return {
     id: `m${counter}`,
@@ -116,54 +117,168 @@ const cases = [
   ["api", "m10"],
   ["database", "m4"],
   ["release", "m2"],
+  ["what is the release day", "m2"],
+  ["where does production run", "m3"],
+  ["staging reset cadence", "m4"],
+  ["billing escalation owner", "m5"],
+  ["Redis decision", "m6"],
+  ["main branch rule", "m7"],
+  ["desktop framework", "m8"],
+  ["invoice date", "m9"],
+  ["rate limit", "m10"],
+  ["回答先给结论", "m11"],
+  ["周五发版", "m12"],
+  ["服务器位置", "m13"],
+  ["备份频率", "m14"],
+  ["支付负责人", "m15"],
+  ["PostgreSQL 迁移", "m16"],
+  ["评审人数", "m17"],
+  ["前端框架", "m18"],
+  ["报销时间", "m19"],
+  ["超时配置", "m20"],
+  ["Slack incident channel", "m22"],
+  ["age encryption", "m23"],
+  ["Bob 休假", "m24"],
+  ["免费层取消", "m25"],
+  ["hash embedding", "m26"],
+  ["安装包签名", "m27"],
+  ["feature flag 存储", "m28"],
+  ["数据留在境内", "m29"],
+  ["日志轮转", "m30"],
+  ["夜间构建时间", "m33"],
+  ["GraphQL 被拒绝", "m35"],
+  ["周会时间", "m37"],
+  ["旧部署目标", "m39"],
+  ["文档语言", "m40"],
 ];
 
-async function run(mode) {
-  const dataDir = mkdtempSync(join(tmpdir(), `nova-bench-${mode}-`));
+const DISTRACTOR_TERMS = [
+  "deploy", "release", "backup", "database", "billing", "review", "api", "design",
+  "security", "logs", "incident", "pricing", "invoice", "support", "meeting",
+  "日志", "备份", "部署", "发版", "数据库", "报销", "接口", "前端", "支付", "周会", "文档",
+];
+
+function buildCorpus(scale) {
+  const corpus = [...items];
+  let index = 0;
+  while (corpus.length < scale) {
+    const terms = [0, 1, 2, 3].map((offset) => DISTRACTOR_TERMS[(index * 7 + offset * 5) % DISTRACTOR_TERMS.length]);
+    index += 1;
+    corpus.push({
+      id: `d${index}`,
+      text: `${terms.join(" ")} note ${index} archive zxq${index}.`,
+      kind: "fact",
+      scope: "account",
+      tags: [],
+      confidence: 0.5,
+      revision: 1,
+      createdAt: now - (1_000 + index) * 3_600_000,
+      updatedAt: now - (1_000 + index) * 3_600_000,
+      source: "bench",
+    });
+  }
+  return corpus;
+}
+
+async function run(label, options, corpus) {
+  const dataDir = mkdtempSync(join(tmpdir(), `nova-bench-${label}-`));
   const search = createMemorySearch({
-    mode,
+    mode: options.mode,
+    ...(options.ranking !== undefined ? { ranking: options.ranking } : {}),
+    ...(options.rerank !== undefined ? { rerank: options.rerank } : {}),
     indexPath: join(dataDir, "vectors.sqlite"),
     embeddingDim: 256,
   });
+  const buildStarted = performance.now();
+  await search.prepare(corpus);
+  const buildMs = performance.now() - buildStarted;
   let top1 = 0;
   let top3 = 0;
+  let reciprocalRank = 0;
+  let ndcg = 0;
+  let elapsedMs = 0;
   const misses = [];
   for (const [query, expected] of cases) {
-    const result = await search.search(items, query, { limit: 3 });
+    const started = performance.now();
+    const result = await search.search(corpus, query, { limit: 5 });
+    elapsedMs += performance.now() - started;
     const ids = result.items.map((item) => item.id);
     const rank = ids.indexOf(expected);
     if (rank === 0) top1 += 1;
-    if (rank >= 0) top3 += 1;
-    else misses.push({ query, expected, got: ids });
+    if (rank >= 0 && rank < 3) top3 += 1;
+    if (rank >= 0 && rank < 5) {
+      reciprocalRank += 1 / (rank + 1);
+      ndcg += 1 / Math.log2(rank + 2);
+    } else {
+      misses.push({ query, expected, got: ids });
+    }
   }
   search.index?.close();
   rmSync(dataDir, { recursive: true, force: true });
-  return { mode, top1, top3, misses };
+  return { label, scale: corpus.length, top1, top3, reciprocalRank, ndcg, buildMs, elapsedMs, misses };
 }
 
 const total = cases.length;
 const percent = (value) => `${((value / total) * 100).toFixed(1)}%`;
-console.log(`memories: ${items.length}, queries: ${total}\n`);
+console.log(`base memories: ${items.length}, queries: ${total}\n`);
 
-const results = [];
-for (const mode of ["off", "lexical"]) {
-  // "off" is keyword-only; "lexical" adds the offline hash vectors.
-  results.push(await run(mode));
+const rerankBaseUrl = process.env.NOVA_RERANK_BASE_URL;
+const rerankModel = process.env.NOVA_RERANK_MODEL;
+const rerankEnabled = Boolean(rerankBaseUrl && rerankModel);
+const configs = [
+  { label: "off", mode: "off" },
+  { label: "lexical", mode: "lexical" },
+  { label: "rrf", mode: "lexical", ranking: "rrf" },
+  ...(rerankEnabled
+    ? [{
+        label: "lexical+rerank",
+        mode: "lexical",
+        rerank: {
+          mode: "remote",
+          baseUrl: rerankBaseUrl,
+          ...(process.env.NOVA_RERANK_API_KEY ? { apiKey: process.env.NOVA_RERANK_API_KEY } : {}),
+          model: rerankModel,
+          ...(process.env.NOVA_RERANK_TIMEOUT_MS ? { timeoutMs: Number(process.env.NOVA_RERANK_TIMEOUT_MS) } : {}),
+          ...(process.env.NOVA_RERANK_CANDIDATES ? { candidates: Number(process.env.NOVA_RERANK_CANDIDATES) } : {}),
+        },
+      }]
+    : []),
+];
+if (!rerankEnabled) {
+  console.log("rerank: not configured; set NOVA_RERANK_BASE_URL and NOVA_RERANK_MODEL to measure lexical+rerank.\n");
 }
 
-let top3 = 0;
-for (const result of results) {
-  console.log(`${result.mode.padEnd(8)} top-1: ${result.top1}/${total} (${percent(result.top1)}) · top-3: ${result.top3}/${total} (${percent(result.top3)})`);
-  if (result.misses.length > 0) {
-    for (const miss of result.misses) {
-      console.log(`  miss "${miss.query}" → expected ${miss.expected}, got [${miss.got.join(", ")}]`);
+const scales = process.env.NOVA_BENCH_SCALES
+  ? process.env.NOVA_BENCH_SCALES.split(",").map((value) => Number(value.trim())).filter((value) => Number.isInteger(value) && value >= 40)
+  : [40, 200, 500, 1_000, 2_000];
+const allResults = [];
+for (const scale of scales) {
+  const corpus = buildCorpus(scale);
+  console.log(`== memories: ${corpus.length} ==`);
+  const results = [];
+  for (const config of configs) {
+    results.push(await run(config.label, config, corpus));
+  }
+  for (const result of results) {
+    console.log(
+      `${result.label.padEnd(14)} top-1: ${result.top1}/${total} (${percent(result.top1)}) · ` +
+        `top-3: ${result.top3}/${total} (${percent(result.top3)}) · ` +
+        `MRR@5: ${(result.reciprocalRank / total).toFixed(3)} · ` +
+        `NDCG@5: ${(result.ndcg / total).toFixed(3)} · ` +
+        `query: ${(result.elapsedMs / total).toFixed(2)} ms · build: ${result.buildMs.toFixed(0)} ms · misses: ${result.misses.length}`,
+    );
+    if (corpus.length === items.length && result.misses.length > 0) {
+      for (const miss of result.misses) {
+        console.log(`  miss "${miss.query}" → expected ${miss.expected}, got [${miss.got.join(", ")}]`);
+      }
     }
   }
-  top3 = Math.max(top3, result.top3);
+  allResults.push(...results);
+  console.log("");
 }
 
-// A ranker that cannot put the right memory in the top three for most of these
-// is broken; the gate is deliberately below the current score so it only
-// catches real regressions.
-const ok = top3 / total >= 0.85;
+// The default hybrid ranker is the gate: a regression that only preserves an
+// experimental mode's score must not pass as a healthy build.
+const hybrid = allResults.find((result) => result.label === "lexical" && result.scale === items.length);
+const ok = hybrid !== undefined && hybrid.top3 / total >= 0.85;
 process.exitCode = ok ? 0 : 1;

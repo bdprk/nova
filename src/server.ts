@@ -10,6 +10,7 @@ import { handleAuthRoutes, authErrorToHttp, type AuthContext } from "./auth/rout
 import { parseCookies, SESSION_COOKIE, CSRF_HEADER } from "./auth/session.ts";
 import { AuthStore } from "./auth/store.ts";
 import { readModelConfig } from "./auth/model-config.ts";
+import { effectiveMemoryConfig, readMemoryConfig } from "./auth/memory-config.ts";
 import { CSRF_COOKIE } from "./auth/csrf.ts";
 import { ShardScheduler } from "./scheduler.ts";
 import { ModelNotConfiguredError } from "./models.ts";
@@ -104,10 +105,29 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
   const store = AuthStore.open(config.dataDir);
   const registry = new HostRegistry(config, {
     resolveUserConfig: (userId, shardConfig) => {
+      const storedMemory = readMemoryConfig(store);
+      const memory = storedMemory ? effectiveMemoryConfig(shardConfig, storedMemory) : undefined;
+      const withMemory = memory
+        ? {
+            ...shardConfig,
+            memoryVectors: memory.vectors,
+            memoryRanking: memory.ranking,
+            memoryRerank: memory.rerank,
+            embeddingBaseUrl: memory.embeddingBaseUrl,
+            embeddingApiKey: memory.embeddingApiKey,
+            embeddingModel: memory.embeddingModel,
+            embeddingDim: memory.embeddingDim,
+            rerankBaseUrl: memory.rerankBaseUrl,
+            rerankApiKey: memory.rerankApiKey,
+            rerankModel: memory.rerankModel,
+            rerankTimeoutMs: memory.rerankTimeoutMs,
+            rerankCandidates: memory.rerankCandidates,
+          }
+        : shardConfig;
       const userModel = readModelConfig(store, userId);
-      if (!userModel) return shardConfig;
+      if (!userModel) return withMemory;
       return {
-        ...shardConfig,
+        ...withMemory,
         providerId: userModel.provider,
         modelId: userModel.model,
         baseUrl: userModel.baseUrl,

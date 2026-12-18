@@ -538,10 +538,18 @@
       const bubble = document.createElement("div");
       bubble.className = "bubble";
       bubble.textContent = text;
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
       const time = document.createElement("div");
       time.className = "time";
       time.textContent = timeFmt.format(new Date(entryTimestamp(entry)));
-      inner.append(bubble, time);
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "copy-msg";
+      copyBtn.dataset.copyText = text;
+      copyBtn.textContent = "复制";
+      meta.append(time, copyBtn);
+      inner.append(bubble, meta);
       wrapper.append(inner);
       return wrapper;
     }
@@ -551,8 +559,9 @@
       if (!message || !Array.isArray(message.content)) return null;
       const text = contentText(message.content);
       const thinking = message.content.filter((block) => block.type === "thinking").map((block) => block.thinking).join("\n");
-      const toolCalls = message.content.filter((block) => block.type === "toolCall");
-      if (!text && !thinking && toolCalls.length === 0) return null;
+      // Intermediate tool-calling turns have no user-facing reply text; keep them
+      // out of the chat transcript so raw tool/thinking loops do not clutter the view.
+      if (!text) return null;
 
       const wrapper = document.createElement("div");
       wrapper.className = "message assistant";
@@ -586,35 +595,32 @@
         body.append(details);
       }
 
-      if (text) {
-        const prose = document.createElement("div");
-        prose.className = "prose";
-        prose.innerHTML = renderMarkdown(text);
-        body.append(prose);
-      }
+      const prose = document.createElement("div");
+      prose.className = "prose";
+      prose.innerHTML = renderMarkdown(text);
+      body.append(prose);
 
+      const meta = document.createElement("div");
+      meta.className = "msg-meta";
       const time = document.createElement("div");
       time.className = "time";
       time.textContent = timeFmt.format(new Date(entryTimestamp(entry)));
-      body.append(time);
-      if (text) body.append(buildFeedbackRow(entry.id));
+      const copyBtn = document.createElement("button");
+      copyBtn.type = "button";
+      copyBtn.className = "copy-msg";
+      copyBtn.dataset.copyText = text;
+      copyBtn.textContent = "复制";
+      meta.append(time, copyBtn);
+      body.append(meta);
+      body.append(buildFeedbackRow(entry.id));
       wrapper.append(avatar, body);
       return wrapper;
     }
 
     if (entry.kind === "pi.tool-result") {
-      const message = entry.model?.[0];
-      if (!message) return null;
-      const wrapper = document.createElement("div");
-      wrapper.className = "message assistant tool-message";
-      const avatar = document.createElement("div");
-      avatar.className = "avatar";
-      avatar.textContent = "·";
-      const body = document.createElement("div");
-      body.className = "body";
-      body.append(buildToolCard(message.toolName, toolContentText(entry), Boolean(message.isError), undefined));
-      wrapper.append(avatar, body);
-      return wrapper;
+      // Tool execution internals remain inspectable in Flight Recorder rather than
+      // leaking raw tool names and payloads into the main conversation stream.
+      return null;
     }
 
     if (entry.kind === "app.routine") {
@@ -763,18 +769,7 @@
     }
 
     if (entry.data !== undefined) {
-      const details = document.createElement("details");
-      details.className = "tool-call";
-      const summary = document.createElement("summary");
-      const label = document.createElement("span");
-      label.className = "tool-name";
-      label.textContent = entry.kind;
-      summary.append(label);
-      const body = document.createElement("div");
-      body.className = "tool-body";
-      body.textContent = JSON.stringify(entry.data, null, 2);
-      details.append(summary, body);
-      return details;
+      return null;
     }
 
     return null;
@@ -858,17 +853,17 @@
       return;
     }
 
+    if (!text && !generation?.retry) {
+      existing?.remove();
+      return;
+    }
+
     const element = streamingElement();
     const thinkingBox = $(".thinking", element);
     const prose = $(".prose", element);
     const time = $(".time", element);
-    if (thinking) {
-      thinkingBox.hidden = false;
-      thinkingBox.textContent = thinking;
-    } else {
-      thinkingBox.hidden = true;
-      thinkingBox.textContent = "";
-    }
+    thinkingBox.hidden = true;
+    thinkingBox.textContent = "";
     if (text) prose.innerHTML = renderMarkdown(text);
     else prose.innerHTML = "";
     time.textContent = generation?.retry ? `重试中：${generation.retry.error}` : "";
@@ -3094,14 +3089,18 @@
     const pending = state.memory.pending || [];
     const stats = state.memory.stats || summarizeMemory(items);
     const vectors = state.memory.vectors || { enabled: false };
+    const rankingLabel = vectors.ranking === "rrf" ? " · RRF" : "";
+    const rerankLabel = vectors.rerank === "remote" ? " · 重排" : "";
+    const degradedLabel = vectors.error ? " · 向量降级" : "";
     const kindLabels = { fact: "事实", preference: "偏好", person: "人物", project: "项目", decision: "决定", procedure: "流程", event: "事件" };
     els.drawerBody.innerHTML = `
       <div class="memory-summary">
-        <span class="tag ${vectors.enabled ? "kind" : ""}">${vectors.enabled ? `混合检索 · ${vectors.kind === "semantic" ? "语义" : "词法"}向量 ${vectors.indexed}` : "关键词检索"}</span>
+        <span class="tag ${vectors.enabled ? "kind" : ""}">${vectors.enabled ? `混合检索 · ${vectors.kind === "semantic" ? "语义" : "词法"}向量 ${vectors.indexed}${rankingLabel}${rerankLabel}${degradedLabel}` : `关键词检索${rerankLabel}`}</span>
         <span>共 ${stats.total} 条</span>
         ${stats.expired ? `<span>已过期 ${stats.expired}</span>` : ""}
         ${stats.superseded ? `<span>已替换 ${stats.superseded}</span>` : ""}
         ${stats.pending ? `<span>待确认 ${stats.pending}</span>` : ""}
+        ${auth.user?.role === "admin" ? '<button class="btn small" id="memorySettingsOpen">检索设置</button>' : ""}
       </div>
       ${
         (pending || []).length === 0
@@ -3201,6 +3200,9 @@
       } catch (error) {
         toast("保存失败", error.message, "error");
       }
+    });
+    $("#memorySettingsOpen", els.drawerBody)?.addEventListener("click", () => {
+      openDrawer("settings");
     });
     $("#exportMemory", els.drawerBody)?.addEventListener("click", () => {
       window.location.href = "/api/memory/export";
@@ -4953,6 +4955,7 @@
         ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
       </div>
       <div id="modelPanel"></div>
+      ${user?.role === "admin" ? '<div id="memorySettingsPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="runtimePanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
       ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
@@ -5118,6 +5121,7 @@
       void loadAuditPanel();
     }
     void loadModelPanel();
+    if (user?.role === "admin") void loadMemorySettingsPanel();
     if (user?.role === "admin") void loadRuntimePanel();
     void loadPersonaPanel();
     void loadPolicyPanel();
@@ -5265,6 +5269,96 @@
           }),
         });
         toast("人设已保存", saved.persona?.displayName ? `它现在叫你 ${saved.persona.displayName}` : "已恢复默认称呼");
+      } catch (error) {
+        toast("保存失败", error.message, "error");
+      } finally {
+        button.disabled = false;
+      }
+    });
+  }
+
+  /**
+   * Memory retrieval mode. The vector index belongs to one shard, so a save
+   * closes idle shards and the next request builds a fresh provider; a busy
+   * shard keeps its old mode until it is next opened.
+   */
+  async function loadMemorySettingsPanel() {
+    const panel = $("#memorySettingsPanel", els.drawerBody);
+    if (!panel) return;
+    panel.innerHTML = '<div class="empty-note">正在读取记忆配置…</div>';
+    let data;
+    try {
+      data = await api("/api/admin/memory");
+    } catch (error) {
+      panel.innerHTML = `<div class="notice warn">读取失败：${escapeHtml(error.message)}</div>`;
+      return;
+    }
+    const memory = data.memory || {};
+    panel.innerHTML = `
+      <div class="section-title">记忆检索</div>
+      <div class="note">保存后应用到当前空闲会话；正在进行的会话保持旧配置。远端嵌入和重排失败时会回退到本地排序。</div>
+      <div class="field"><label for="memoryVectors">向量模式</label>
+        <select id="memoryVectors">
+          <option value="off"${memory.vectors === "off" ? " selected" : ""}>off（纯关键词）</option>
+          <option value="lexical"${memory.vectors === "lexical" ? " selected" : ""}>lexical（本地哈希向量）</option>
+          <option value="remote"${memory.vectors === "remote" ? " selected" : ""}>remote（远端 API 向量）</option>
+        </select></div>
+      <div class="field"><label for="memoryRanking">融合方式</label>
+        <select id="memoryRanking">
+          <option value="tiered"${memory.ranking === "tiered" ? " selected" : ""}>tiered（关键词优先）</option>
+          <option value="rrf"${memory.ranking === "rrf" ? " selected" : ""}>rrf（倒数排名融合）</option>
+        </select></div>
+      <div class="field"><label for="memoryRerank">候选重排</label>
+        <select id="memoryRerank">
+          <option value="off"${memory.rerank === "off" ? " selected" : ""}>off</option>
+          <option value="remote"${memory.rerank === "remote" ? " selected" : ""}>remote（远端 rerank）</option>
+        </select></div>
+      <details class="memory-settings-details"${memory.vectors === "remote" ? " open" : ""}>
+        <summary>远端嵌入配置</summary>
+        <div class="field"><label for="memoryEmbeddingBaseUrl">Base URL</label>
+          <input id="memoryEmbeddingBaseUrl" placeholder="https://api.example.com/v1" value="${escapeHtml(memory.embeddingBaseUrl || "")}" /></div>
+        <div class="field"><label for="memoryEmbeddingModel">模型</label>
+          <input id="memoryEmbeddingModel" placeholder="text-embedding-3-small" value="${escapeHtml(memory.embeddingModel || "")}" /></div>
+        <div class="field"><label for="memoryEmbeddingDim">维度</label>
+          <input id="memoryEmbeddingDim" type="number" min="64" max="4096" value="${escapeHtml(String(memory.embeddingDim || 1536))}" /></div>
+        <div class="field"><label for="memoryEmbeddingApiKey">API Key${memory.hasEmbeddingApiKey ? "（已保存，留空则不修改）" : ""}</label>
+          <input id="memoryEmbeddingApiKey" type="password" autocomplete="off" placeholder="${memory.hasEmbeddingApiKey ? "••••••••" : "sk-..."}" /></div>
+      </details>
+      <details class="memory-settings-details"${memory.rerank === "remote" ? " open" : ""}>
+        <summary>远端重排配置</summary>
+        <div class="field"><label for="memoryRerankBaseUrl">Base URL</label>
+          <input id="memoryRerankBaseUrl" placeholder="https://api.example.com/v1" value="${escapeHtml(memory.rerankBaseUrl || "")}" /></div>
+        <div class="field"><label for="memoryRerankModel">模型</label>
+          <input id="memoryRerankModel" placeholder="bge-reranker-v2-m3" value="${escapeHtml(memory.rerankModel || "")}" /></div>
+        <div class="field"><label for="memoryRerankCandidates">候选数</label>
+          <input id="memoryRerankCandidates" type="number" min="10" max="50" value="${escapeHtml(String(memory.rerankCandidates || 30))}" /></div>
+        <div class="field"><label for="memoryRerankApiKey">API Key${memory.hasRerankApiKey ? "（已保存，留空则不修改）" : ""}</label>
+          <input id="memoryRerankApiKey" type="password" autocomplete="off" placeholder="${memory.hasRerankApiKey ? "••••••••" : "sk-..."}" /></div>
+      </details>
+      <div class="field-row"><button class="btn" id="memorySettingsSave">保存记忆检索</button></div>`;
+    $("#memorySettingsSave", panel)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      button.disabled = true;
+      try {
+        await api("/api/admin/memory", {
+          method: "PUT",
+          body: JSON.stringify({
+            vectors: $("#memoryVectors", panel).value,
+            ranking: $("#memoryRanking", panel).value,
+            rerank: $("#memoryRerank", panel).value,
+            embeddingBaseUrl: $("#memoryEmbeddingBaseUrl", panel).value.trim() || undefined,
+            embeddingModel: $("#memoryEmbeddingModel", panel).value.trim() || undefined,
+            embeddingDim: Number($("#memoryEmbeddingDim", panel).value) || undefined,
+            embeddingApiKey: $("#memoryEmbeddingApiKey", panel).value || undefined,
+            rerankBaseUrl: $("#memoryRerankBaseUrl", panel).value.trim() || undefined,
+            rerankModel: $("#memoryRerankModel", panel).value.trim() || undefined,
+            rerankCandidates: Number($("#memoryRerankCandidates", panel).value) || undefined,
+            rerankApiKey: $("#memoryRerankApiKey", panel).value || undefined,
+          }),
+        });
+        toast("记忆配置已保存", "空闲会话已应用新配置");
+        await loadMemorySettingsPanel();
+        await bootstrap();
       } catch (error) {
         toast("保存失败", error.message, "error");
       } finally {
@@ -5869,14 +5963,54 @@
   els.messages.addEventListener("scroll", () => {
     els.topbar.classList.toggle("scrolled", els.messages.scrollTop > 8);
   }, { passive: true });
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch {
+        // Fall through to execCommand fallback for non-HTTPS or restricted webviews.
+      }
+    }
+    const helper = document.createElement("textarea");
+    helper.value = text;
+    helper.setAttribute("readonly", "");
+    helper.style.position = "fixed";
+    helper.style.opacity = "0";
+    helper.style.pointerEvents = "none";
+    document.body.append(helper);
+    helper.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch {
+      ok = false;
+    }
+    helper.remove();
+    return ok;
+  }
+
   els.messageList.addEventListener("click", (event) => {
     const copy = event.target.closest?.(".copy-code");
     if (copy) {
       const code = copy.closest(".code-wrap")?.querySelector("code")?.textContent ?? "";
-      void navigator.clipboard.writeText(code).then(() => {
+      void copyTextToClipboard(code).then((ok) => {
+        if (!ok) return;
         copy.textContent = "已复制";
         setTimeout(() => {
           copy.textContent = "复制";
+        }, 1200);
+      });
+      return;
+    }
+    const copyMsg = event.target.closest?.(".copy-msg");
+    if (copyMsg) {
+      const text = copyMsg.dataset.copyText ?? "";
+      void copyTextToClipboard(text).then((ok) => {
+        if (!ok) return;
+        copyMsg.textContent = "已复制";
+        setTimeout(() => {
+          copyMsg.textContent = "复制";
         }, 1200);
       });
       return;

@@ -87,20 +87,25 @@ supersede, expiry) and the agent can `remember` then `recall` across turns with
 a real model.
 
 - **Done**: recall fixture. `scripts/bench-memory.mjs` runs 40 curated memories
-  against 40 queries (English, CJK, paraphrase, typo, tag-only, distractors)
-  and reports top-1 and top-3 for keyword-only and hybrid ranking. It also
-  caught a real ordering bug: vector scores used to be added on top of keyword
-  scores, so a fuzzy match could outrank an exact one. Keyword hits are now a
-  hard tier and vectors only rescue keyword misses; hybrid scores 90% top-1
-  against 87.5% keyword-only on this fixture.
+  against 73 queries (English, CJK, paraphrase, typo, tag-only, distractors),
+  then repeats the run with synthetic distractors at 200, 500, 1,000 and 2,000
+  items. It reports top-1, top-3, MRR@5, NDCG@5 and latency for keyword-only,
+  hybrid and RRF ranking at each scale. It also caught a real ordering bug:
+  vector scores used to be added on top of keyword scores, so a fuzzy match
+  could outrank an exact one. Keyword hits are now a hard tier and vectors only
+  rescue keyword misses; hybrid remains the best top-1 at every measured scale,
+  while RRF keeps the same top-3 but loses top-1. An optional remote reranker
+  can reorder the top 10–50 candidates without changing the default; set
+  `NOVA_RERANK_BASE_URL` and `NOVA_RERANK_MODEL` to add that row.
 
 Note on full-text search: FTS5 was evaluated and deliberately not adopted. A
 `trigram` tokenizer cannot match two-character CJK terms, and a `LIKE`-based
 fallback needs pre-segmentation maintained in a side table inside the same
-transaction as every memory write. The existing ranker answers 2,000 items in
-about 2 ms and orders the adversarial CJK fixtures correctly, so the added
-write-path complexity buys nothing yet. Revisit only if recall is measured to be
-insufficient on a real corpus.
+transaction as every memory write. The existing ranker answers a query over
+2,000 items in about 4 ms in the Windows benchmark (excluding the one-time
+~0.3 s hash-vector build) and orders the adversarial CJK fixtures correctly,
+so the added write-path complexity buys nothing yet. Revisit only if recall is
+measured to be insufficient on a real corpus.
 
 ### M4 — Skills and MCP depth
 
@@ -121,6 +126,11 @@ insufficient on a real corpus.
   settings drawer opens the authorization URL and accepts the pasted redirect
   URL, tokens are stored per account under `data/users/<id>/mcp/oauth/`, and a
   file lock keeps two processes from rotating the same refresh token.
+- **Done**: MCP Code Mode. pi-durable's `codemode` extension runs model-written
+  JavaScript in a QuickJS WASI sandbox; scripts call the conversation's tools,
+  including `mcp_call` with object arguments, and pi-durable replays finished
+  nested calls after a restart. `npm run test:codemode` drives the real stdio
+  echo server end to end.
 
 Exit criteria: one filesystem MCP server and one HTTP MCP server work end to end;
 a skill created in the UI is loaded by the agent in the next run.

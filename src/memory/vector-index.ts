@@ -115,38 +115,36 @@ export class MemoryVectorIndex {
    * Bring the index in line with the current memory items. Missing or changed
    * items are embedded; vectors for deleted items are dropped. Never throws.
    */
-  async sync(items: readonly MemoryItem[]): Promise<void> {
-    if (!this.db) return;
+  async sync(items: readonly MemoryItem[]): Promise<boolean> {
+    if (!this.db) return false;
     const live = items.slice(-MAX_VECTORS);
     const wanted = new Map<string, { item: MemoryItem; hash: string }>();
     for (const item of live) wanted.set(item.id, { item, hash: contentHash(item, this.provider.id) });
 
-    let removed = false;
+    const removed: string[] = [];
     for (const id of [...this.rows.keys()]) {
       if (!wanted.has(id)) {
         this.rows.delete(id);
-        removed = true;
+        removed.push(id);
       }
     }
-    if (removed) {
+    if (removed.length > 0) {
       try {
         const drop = this.db.prepare("DELETE FROM memory_vectors WHERE id = ?");
-        for (const id of [...wanted.keys()]) {
-          if (!this.rows.has(id)) drop.run(id);
-        }
+        for (const id of removed) drop.run(id);
       } catch {
         // A failed delete only leaves a stale row; the next sync removes it.
       }
     }
 
     const stale = [...wanted.entries()].filter(([id, entry]) => this.rows.get(id)?.hash !== entry.hash);
-    if (stale.length === 0) return;
+    if (stale.length === 0) return true;
     for (let offset = 0; offset < stale.length; offset += BATCH) {
       const batch = stale.slice(offset, offset + BATCH);
       const vectors = await this.provider.embed(batch.map(([, entry]) => this.embeddingText(entry.item)));
       if (!vectors) {
         this.failure = "embedding provider returned no vectors";
-        return;
+        return false;
       }
       this.failure = undefined;
       try {
@@ -156,18 +154,31 @@ export class MemoryVectorIndex {
            ON CONFLICT(id) DO UPDATE SET provider = excluded.provider, hash = excluded.hash,
              dim = excluded.dim, vector = excluded.vector, updatedAt = excluded.updatedAt`,
         );
+        // One transaction per batch: SQLite otherwise commits each row, which
+        // dominates the one-time build of a few thousand memories.
+        this.db.exec("BEGIN");
+        const written: Array<[string, { id: string; hash: string; vector: Float32Array }]> = [];
         batch.forEach(([id, entry], index) => {
           const vector = vectors[index];
           if (!vector) return;
-          this.rows.set(id, { id, hash: entry.hash, vector: Float32Array.from(vector) });
+          const row = { id, hash: entry.hash, vector: Float32Array.from(vector) };
           upsert.run(id, this.provider.id, entry.hash, this.provider.dim, toBlob(vector), Date.now());
+          written.push([id, row]);
         });
+        this.db.exec("COMMIT");
+        for (const [id, row] of written) this.rows.set(id, row);
       } catch (error) {
+        try {
+          this.db.exec("ROLLBACK");
+        } catch {
+          // Keep the original error: a rollback failure is already covered by it.
+        }
         this.failure = error instanceof Error ? error.message : String(error);
         console.warn(`[nova] could not persist memory vectors: ${this.failure}`);
-        return;
+        return false;
       }
     }
+    return true;
   }
 
   /**
