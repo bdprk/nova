@@ -1,5 +1,7 @@
 # nova
 
+![nova](logo.svg)
+
 A durable personal agent that gives every account its own isolated store on your
 own machine or a small VPS. Chat through the web client or seven IM platforms,
 with structured memory, skills, MCP tools, reminders, scheduled routines, a
