@@ -5,26 +5,29 @@
       <stop offset="55%" stop-color="#0b1120"/>
       <stop offset="100%" stop-color="#05080f"/>
     </radialGradient>
-    <radialGradient id="starCore" cx="50%" cy="50%" r="50%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="30%" stop-color="#a5f3fc"/>
-      <stop offset="70%" stop-color="#38bdf8"/>
-      <stop offset="100%" stop-color="#6366f1"/>
-    </radialGradient>
+    <linearGradient id="bg" x1="-74" y1="-48" x2="74" y2="84" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#3b82f6"/>
+      <stop offset="52%" stop-color="#2563eb"/>
+      <stop offset="100%" stop-color="#1d4ed8"/>
+    </linearGradient>
+    <linearGradient id="visor" x1="-56" y1="-21" x2="56" y2="49" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#020617"/>
+    </linearGradient>
+    <linearGradient id="eye" x1="0" y1="-15" x2="0" y2="12" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e0f2fe"/>
+      <stop offset="55%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="-40" x2="0" y2="-19" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
     <linearGradient id="textGrad" x1="0%" y1="0%" x2="100%" y2="0%">
       <stop offset="0%" stop-color="#a5f3fc"/>
       <stop offset="50%" stop-color="#38bdf8"/>
       <stop offset="100%" stop-color="#818cf8"/>
     </linearGradient>
-    <filter id="glow" x="-80%" y="-80%" width="260%" height="260%">
-      <feGaussianBlur stdDeviation="10" result="b1"/>
-      <feGaussianBlur in="SourceGraphic" stdDeviation="22" result="b2"/>
-      <feMerge>
-        <feMergeNode in="b2"/>
-        <feMergeNode in="b1"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
   </defs>
 
   <!-- Background -->
@@ -40,27 +43,22 @@
     <circle cx="430" cy="60" r="1"/><circle cx="1140" cy="320" r="1"/>
   </g>
 
-  <!-- Orbit rings around the mark -->
+  <!-- Nova robot mark -->
   <g transform="translate(330 320)">
-    <ellipse rx="196" ry="70" fill="none" stroke="#334155" stroke-width="1.4"
-             stroke-dasharray="5 6" opacity="0.55" transform="rotate(-8)"/>
-    <ellipse rx="160" ry="120" fill="none" stroke="#1e293b" stroke-width="1" opacity="0.45"/>
-    <circle cx="188" cy="-14" r="4" fill="#64748b" opacity="0.7"/>
-    <circle cx="-166" cy="42" r="3" fill="#475569" opacity="0.6"/>
-  </g>
-
-  <!-- Nova star mark -->
-  <g transform="translate(330 320)" filter="url(#glow)">
-    <path d="M0,-150 L7,-35 L0,-24 L-7,-35 Z" fill="url(#starCore)" opacity="0.95"/>
-    <path d="M0,150 L7,35 L0,24 L-7,35 Z" fill="url(#starCore)" opacity="0.95"/>
-    <path d="M-150,0 L-35,7 L-24,0 L-35,-7 Z" fill="url(#starCore)" opacity="0.95"/>
-    <path d="M150,0 L35,7 L24,0 L35,-7 Z" fill="url(#starCore)" opacity="0.95"/>
-    <path d="M-96,-96 L-30,30 L-48,44 L-96,-60 Z" fill="url(#starCore)" opacity="0.65"/>
-    <path d="M96,-96 L30,30 L48,44 L96,-60 Z" fill="url(#starCore)" opacity="0.65"/>
-    <path d="M-96,96 L-30,-30 L-48,-44 L-96,60 Z" fill="url(#starCore)" opacity="0.65"/>
-    <path d="M96,96 L30,-30 L48,-44 L96,60 Z" fill="url(#starCore)" opacity="0.65"/>
-    <circle r="46" fill="url(#starCore)"/>
-    <circle r="18" fill="#ffffff"/>
+    <rect x="-108" y="-108" width="216" height="216" rx="48" fill="#111317" stroke="#1e293b" stroke-width="1.5"/>
+    <line x1="0" y1="-46" x2="0" y2="-78" stroke="#2563eb" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="0" cy="-84" r="12.5" fill="#38bdf8"/>
+    <circle cx="-3.5" cy="-87.5" r="4" fill="#ffffff"/>
+    <rect x="-101" y="-4" width="16" height="40" rx="8" fill="#1d4ed8"/>
+    <rect x="85" y="-4" width="16" height="40" rx="8" fill="#1d4ed8"/>
+    <rect x="-74" y="-48" width="148" height="132" rx="48" fill="url(#bg)"/>
+    <rect x="-55" y="-40" width="110" height="21" rx="10" fill="url(#gloss)"/>
+    <rect x="-56" y="-21" width="112" height="70" rx="28" fill="url(#visor)"/>
+    <rect x="-35" y="-15" width="19" height="27" rx="9" fill="url(#eye)"/>
+    <circle cx="-24" cy="-5" r="4" fill="#ffffff"/>
+    <rect x="16" y="-15" width="19" height="27" rx="9" fill="url(#eye)"/>
+    <circle cx="27" cy="-5" r="4" fill="#ffffff"/>
+    <path d="M-14 29 Q0 39 14 29" fill="none" stroke="#7dd3fc" stroke-width="5" stroke-linecap="round"/>
   </g>
 
   <!-- Wordmark -->
