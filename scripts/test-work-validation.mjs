@@ -55,6 +55,23 @@ try {
   });
   check("a valid routine still works", good.status, 201);
 
+  const goal = await alice.call("/api/goals", {
+    method: "POST", csrf,
+    body: JSON.stringify({ title: "t", objective: "o", conversationId: id }),
+  });
+  const gid = goal.body?.goal?.id;
+  const badStatus = await alice.call(`/api/goals/${gid}/status`, {
+    method: "POST", csrf,
+    body: JSON.stringify({ status: "bogus" }),
+  });
+  check("an unknown goal status is a 400", badStatus.status, 400);
+
+  const blankMemory = await alice.call("/api/memory", {
+    method: "POST", csrf,
+    body: JSON.stringify({ text: "   ", kind: "fact" }),
+  });
+  check("blank memory text is a 400", blankMemory.status, 400);
+
   const stillHealthy = await alice.call("/api/bots");
   check("session survives validation errors", stillHealthy.status, 200);
 } finally {
