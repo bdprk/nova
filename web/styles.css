@@ -7969,7 +7969,7 @@ body:not(.desktop-shell) {
     animation: none;
     mix-blend-mode: normal;
   }
-  ::view-transition-new(root) { animation: nova-daybreak .48s cubic-bezier(.3,.68,.2,1) both; }
+  ::view-transition-new(root) { animation: nova-daybreak .20s cubic-bezier(.32,.72,0,1) both; }
   body:not(.desktop-shell) :is(.auth-card,.starters button) { animation: nova-appear .36s var(--ease-continuity) backwards; }
   .starters button:nth-child(2) { animation-delay: .055s; }
   .starters button:nth-child(3) { animation-delay: .11s; }
@@ -9449,4 +9449,53 @@ button,
 .bot-card,
 .theme-options button {
   transition-duration: 160ms !important;
+}
+
+/* Unified Apple Liquid Glass Select Controls (All Tabs: API / MCP / Policy / Preferences) */
+select:not([multiple]) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  -moz-appearance: none !important;
+  padding-right: 34px !important;
+  border-radius: 12px !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+  background-color: rgba(255, 255, 255, 0.86) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236b6b6b' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 11px center !important;
+  background-size: 14px 14px !important;
+  color: var(--ink) !important;
+  font-size: 13px !important;
+  font-weight: 500 !important;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03), inset 0 1px 0 rgba(255, 255, 255, 0.85) !important;
+  transition: border-color 150ms var(--ease-standard), box-shadow 150ms var(--ease-standard), background-color 150ms var(--ease-standard) !important;
+  cursor: pointer;
+}
+
+select:not([multiple]):hover {
+  border-color: rgba(15, 23, 42, 0.16) !important;
+  background-color: #ffffff !important;
+}
+
+select:not([multiple]):focus {
+  outline: none !important;
+  border-color: var(--accent) !important;
+  box-shadow: 0 0 0 3px rgba(16, 132, 254, 0.14) !important;
+}
+
+[data-theme="dark"] select:not([multiple]) {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background-color: rgba(255, 255, 255, 0.07) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+[data-theme="dark"] select:not([multiple]):hover {
+  border-color: rgba(255, 255, 255, 0.2) !important;
+  background-color: rgba(255, 255, 255, 0.11) !important;
+}
+
+[data-theme="dark"] select:not([multiple]) option {
+  background-color: #1c1c1e;
+  color: #f5f5f7;
 }
