@@ -72,6 +72,18 @@ try {
   });
   check("blank memory text is a 400", blankMemory.status, 400);
 
+  const badModel = await alice.call("/api/bots", {
+    method: "POST", csrf,
+    body: JSON.stringify({ name: "b", provider: "openai", modelId: "gpt-typo" }),
+  });
+  check("an unknown model is a 400", badModel.status, 400);
+
+  const badSkillId = await alice.call("/api/skills", {
+    method: "POST", csrf,
+    body: JSON.stringify({ id: "../evil", name: "x", description: "d", instructions: "i" }),
+  });
+  check("an invalid skill id is a 400", badSkillId.status, 400);
+
   const stillHealthy = await alice.call("/api/bots");
   check("session survives validation errors", stillHealthy.status, 200);
 } finally {

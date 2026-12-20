@@ -2,6 +2,12 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness, Tx } from "@earendil-works/pi-durable";
 import type { AgentModelSetup } from "../models.ts";
 import { assertModel } from "../models.ts";
+
+/** Unknown models are a user input error, not a server fault. */
+function assertBotModel(setup: AgentModelSetup, provider: string, modelId: string): void {
+  try { assertModel(setup, provider, modelId); }
+  catch (error) { throw new HttpError(400, error instanceof Error ? error.message : String(error)); }
+}
 import {
   BotBindingsDoc,
   BotGroupBindingsDoc,
@@ -72,7 +78,7 @@ export class BotService {
 
   async createBot(body: Record<string, unknown>): Promise<BotItem> {
     const input = readBotInput(body);
-    if (input.provider && input.modelId) assertModel(this.port.setup, input.provider, input.modelId);
+    if (input.provider && input.modelId) assertBotModel(this.port.setup, input.provider, input.modelId);
     let created: BotItem | undefined;
     await this.port.harness.commit(async (tx) => {
       const doc = await tx.doc(BotsDoc);
@@ -88,7 +94,7 @@ export class BotService {
 
   async updateBot(rawId: string, body: Record<string, unknown>): Promise<BotItem> {
     const input = readBotInput(body);
-    if (input.provider && input.modelId) assertModel(this.port.setup, input.provider, input.modelId);
+    if (input.provider && input.modelId) assertBotModel(this.port.setup, input.provider, input.modelId);
     let updated: BotItem | undefined;
     await this.port.harness.commit(async (tx) => {
       const doc = await tx.doc(BotsDoc);
