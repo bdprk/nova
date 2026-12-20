@@ -8446,20 +8446,23 @@ dialog#botPickerModal[open] {
 }
 
 .bot-identity-studio .bot-preview {
-  width: 72px;
-  height: 72px;
-  border-radius: 22px;
+  width: 80px;
+  height: 80px;
+  border-radius: 24px;
   display: grid;
   place-items: center;
-  background: var(--bot-color, var(--accent));
-  box-shadow: 0 10px 24px color-mix(in srgb, var(--bot-color, var(--accent)) 32%, transparent), 0 1px 0 rgba(255, 255, 255, 0.25) inset;
-  transition: background-color 240ms var(--ease-continuity), box-shadow 240ms var(--ease-continuity), transform 240ms var(--ease-continuity);
+  background: transparent;
+  box-shadow: none;
+  transition: transform 240ms var(--ease-continuity);
 }
 
 .bot-identity-studio .bot-preview .bot-avatar,
 .bot-identity-studio .bot-preview svg {
-  width: 42px !important;
-  height: 42px !important;
+  width: 72px !important;
+  height: 72px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  filter: drop-shadow(0 10px 20px color-mix(in srgb, var(--bot-color, var(--accent)) 28%, transparent));
 }
 
 .bot-studio-controls {
