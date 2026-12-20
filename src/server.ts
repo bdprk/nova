@@ -199,6 +199,10 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
         sendJson(res, 400, { error: error.message });
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
+      } else if (error instanceof URIError) {
+        // A malformed percent-encoding in the URL is a client error, not a
+        // server fault. decodeURIComponent throws URIError in the route chain.
+        sendJson(res, 400, { error: "Malformed URL encoding" });
       } else if (error instanceof ModelNotConfiguredError) {
         // A fresh install with no key is a setup state, not a bug: answer 503
         // and tell the client to open the model setup panel.
