@@ -1688,9 +1688,9 @@ export class AgentHost {
   async addReminder(rawId: string, text: string, dueAt: number): Promise<ReminderItem> {
     const conv = await this.conversation(rawId);
     const clean = text.trim();
-    if (clean.length === 0) throw new Error("Reminder text is empty");
+    if (clean.length === 0) throw new HttpError(400, "Reminder text is empty");
     const now = Date.now();
-    if (!Number.isFinite(dueAt) || dueAt <= now) throw new Error("Reminder time must be in the future");
+    if (!Number.isFinite(dueAt) || dueAt <= now) throw new HttpError(400, "Reminder time must be in the future");
     const input: ReminderInput = { id: randomUUID(), text: clean, dueAt, createdAt: now };
     const item = await this.harness.commit(async (tx) => {
       const taskId = await tx.createTask(ReminderTask, input, {
@@ -1743,12 +1743,12 @@ export class AgentHost {
     const now = Date.now();
     const cleanTitle = title.trim();
     const cleanPrompt = prompt.trim();
-    if (cleanTitle.length === 0) throw new Error("Routine title is empty");
-    if (cleanPrompt.length === 0) throw new Error("Routine prompt is empty");
+    if (cleanTitle.length === 0) throw new HttpError(400, "Routine title is empty");
+    if (cleanPrompt.length === 0) throw new HttpError(400, "Routine prompt is empty");
     const problem = validateSchedule(schedule, now);
-    if (problem) throw new Error(problem);
+    if (problem) throw new HttpError(400, problem);
     const firstRunAt = nextRunAt(schedule, now + 1_000);
-    if (firstRunAt === undefined) throw new Error("Could not compute the first run");
+    if (firstRunAt === undefined) throw new HttpError(400, "Could not compute the first run");
     const input: RoutineInput = {
       id: randomUUID(),
       conversationId: Number(conv.id),
