@@ -16,6 +16,8 @@ import { ShardScheduler } from "./scheduler.ts";
 import { ModelNotConfiguredError } from "./models.ts";
 import { loadConfig, type NovaConfig } from "./config.ts";
 import { WorkspaceNotFoundError, WorkspacePathError } from "./workspace/paths.ts";
+import { SkillAlreadyExistsError } from "./skills/registry.ts";
+import { DraftStateError } from "./skills/forge.ts";
 import { ROUTE_MODULES, runFirstMatch } from "./routes/index.ts";
 
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
@@ -199,6 +201,10 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
         sendJson(res, 400, { error: error.message });
       } else if (error instanceof HttpError) {
         sendJson(res, error.status, { error: error.message });
+      } else if (error instanceof SkillAlreadyExistsError || error instanceof DraftStateError) {
+        // A duplicate skill or an already-processed draft is a conflict with
+        // the current state, not a server fault.
+        sendJson(res, 409, { error: error.message });
       } else if (error instanceof ModelNotConfiguredError) {
         // A fresh install with no key is a setup state, not a bug: answer 503
         // and tell the client to open the model setup panel.
