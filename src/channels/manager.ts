@@ -59,6 +59,9 @@ const CHUNK_LIMITS: Record<ChannelId, number> = {
   whatsapp: 3_500,
 };
 
+/** How often the manager retries failed replies that are due for resend. */
+const OUTBOX_FLUSH_INTERVAL_MS = 5_000;
+
 const ownerField = {
   key: "ownerId",
   label: "Owner ID",
@@ -223,6 +226,8 @@ export class ChannelManager {
   private readonly ownerPromises = new Map<ChannelId, Promise<string>>();
   private readonly deniedAt = new Map<string, number>();
   private readonly textOutbox: TextOutboxStore;
+  private outboxTimer: ReturnType<typeof setInterval> | undefined;
+  private flushing = false;
   private config: PersistedChannels = defaultChannels();
   private loaded = false;
 
@@ -253,9 +258,17 @@ export class ChannelManager {
         }
       }),
     );
+    this.outboxTimer = setInterval(() => {
+      void this.flushDueOutbox();
+    }, OUTBOX_FLUSH_INTERVAL_MS);
+    this.outboxTimer.unref?.();
   }
 
   async stop(): Promise<void> {
+    if (this.outboxTimer) {
+      clearInterval(this.outboxTimer);
+      this.outboxTimer = undefined;
+    }
     await Promise.allSettled(CHANNEL_IDS.map((id) => this.stopAdapter(id)));
   }
 
@@ -790,6 +803,28 @@ export class ChannelManager {
       }
     }
     return delivered;
+  }
+
+  /**
+   * Sends due replies without waiting for another inbound message. A failed
+   * send is queued with exponential backoff; this timer is what actually
+   * replays it once the platform recovers and the retry time passes.
+   */
+  private async flushDueOutbox(): Promise<void> {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      for (const id of CHANNEL_IDS) {
+        if (this.textOutbox.due(id).length === 0) continue;
+        const adapter = this.adapters.get(id);
+        if (!adapter) continue;
+        const status = adapter.status().status;
+        if (status === "error" || status === "disabled" || status === "stopped") continue;
+        await this.flushTextOutbox(id, adapter);
+      }
+    } finally {
+      this.flushing = false;
+    }
   }
 
   private async deliverOutbox(
