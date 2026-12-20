@@ -170,7 +170,7 @@ function timestampOf(
   if (fromMessage !== undefined) {
     return fromMessage;
   }
-  for (const key of ["firedAt", "createdAt", "runAt"]) {
+  for (const key of ["firedAt", "createdAt", "runAt", "at"]) {
     const fromData = finiteNumber(data?.[key]);
     if (fromData !== undefined) {
       return fromData;
