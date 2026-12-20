@@ -4831,8 +4831,8 @@
       }
       <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder=""/></div>
       <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder=""/></div>
-      <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder="1. 读取本周对话与工作区文件&#10;2. 输出完成项、阻塞项、下周计划"></textarea></div>
-      <div class="field"><label for="skillTags">标签（逗号分隔）</label><input id="skillTags" placeholder="review, work"/></div>
+      <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder=""></textarea></div>
+      <div class="field"><label for="skillTags">标签</label><input id="skillTags" placeholder=""/></div>
       <button class="btn primary" id="addSkill">创建技能</button>
       <div class="section-title">已安装 ${state.skills.length} 个</div>
       <div>${
@@ -4969,10 +4969,9 @@
     const active = items.filter((item) => item.status === "active" || item.status === "paused");
     const finished = items.filter((item) => !active.includes(item));
     els.drawerBody.innerHTML = `
-      <div class="note">目标是一次跨越多个回合的委托：写清完成条件，Agent 每轮汇报进度，完成前必须逐条打勾并留下证据。</div>
-      <div class="field"><label for="goalTitle">标题</label><input id="goalTitle" placeholder="上线个人主页 v1" /></div>
-      <div class="field"><label for="goalObjective">目标（完成时应当为真）</label><textarea id="goalObjective" placeholder="主页可以从公网访问，包含简介、项目列表和联系方式。"></textarea></div>
-      <div class="field"><label for="goalCriteria">完成条件（每行一条）</label><textarea id="goalCriteria" placeholder="域名解析生效&#10;移动端可读&#10;项目卡片链接可点"></textarea></div>
+      <div class="field"><label for="goalTitle">标题</label><input id="goalTitle" placeholder="" /></div>
+      <div class="field"><label for="goalObjective">目标</label><textarea id="goalObjective" placeholder=""></textarea></div>
+      <div class="field"><label for="goalCriteria">完成条件</label><textarea id="goalCriteria" placeholder=""></textarea></div>
       <div class="field-row">
         <div class="field"><label for="goalTurns">轮数上限</label><input id="goalTurns" type="number" min="1" max="500" placeholder="不限" /></div>
         <div class="field"><label for="goalMinutes">分钟上限</label><input id="goalMinutes" type="number" min="1" max="43200" placeholder="不限" /></div>
@@ -5726,6 +5725,15 @@
         if (next && next !== state.settingsTab) {
           state.settingsTab = next;
           renderSettingsDrawer();
+          if (next === "usage") {
+            api("/api/usage")
+              .then((fresh) => {
+                if (!fresh) return;
+                state.usage = fresh;
+                if (state.drawer === "settings" && state.settingsTab === "usage") renderSettingsDrawer();
+              })
+              .catch(() => {});
+          }
         }
       });
     }
