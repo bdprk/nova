@@ -1,6 +1,6 @@
 import { HttpError, numberField, objectField, readJson, sendJson, stringArrayField, textField } from "../http.ts";
 import type { GoalStatus } from "../goals/types.ts";
-import type { PolicyConfig } from "../policy/engine.ts";
+import type { PolicyConfig, PermissionMode } from "../policy/engine.ts";
 import { PolicyConfigError } from "../policy/engine.ts";
 import { GoalError } from "../goals/service.ts";
 import type { RouteHandler, RouteRequest, RouteDeps } from "./types.ts";
@@ -15,6 +15,25 @@ export const handleSettings: RouteHandler = async (request: RouteRequest, deps: 
 
   if (path === "/api/policy" && method === "GET") {
     sendJson(res, 200, { policy: host.policy.getConfig() });
+    return true;
+  }
+
+  const PERMISSION_MODES: readonly PermissionMode[] = ["ask", "allow", "plan"];
+
+  if (path === "/api/permission-mode" && method === "GET") {
+    sendJson(res, 200, { mode: host.policy.getPermissionMode() });
+    return true;
+  }
+
+  if (path === "/api/permission-mode" && method === "PUT") {
+    const body = await readJson(req);
+    const mode = textField(body, "mode");
+    if (!mode || !(PERMISSION_MODES as readonly string[]).includes(mode)) {
+      throw new HttpError(400, "mode must be ask, allow, or plan");
+    }
+    host.policy.setPermissionMode(mode as PermissionMode);
+    host.events.log("permission_mode.changed", { mode });
+    sendJson(res, 200, { mode: host.policy.getPermissionMode() });
     return true;
   }
 

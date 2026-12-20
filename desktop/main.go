@@ -255,6 +255,7 @@ func startBackendLocked(root, nodeEntry string) (*exec.Cmd, error) {
 	}
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
+	configureBackendCmd(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

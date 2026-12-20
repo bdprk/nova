@@ -18,7 +18,7 @@ import type { UsageEntry, UsageSource, UsageSummary } from "../usage/ledger.ts";
 import type { FeedbackItem, FeedbackValue } from "../feedback/types.ts";
 import type { SkillDraft } from "../skills/forge.ts";
 import type { SkillManifest } from "../skills/registry.ts";
-import type { PolicyConfig } from "../policy/engine.ts";
+import type { PolicyConfig, PermissionMode } from "../policy/engine.ts";
 import type { SandboxStatus } from "../sandbox/types.ts";
 import type { PersonaRef } from "../persona/store.ts";
 
@@ -116,6 +116,8 @@ export type BootstrapView = {
   goals: { items: GoalItem[] };
   mcp: unknown;
   policy: PolicyConfig;
+  /** The composer's current execution mode for this account session. */
+  permissionMode: PermissionMode;
   memoryVectors: unknown;
 };
 

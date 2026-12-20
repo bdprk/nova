@@ -420,7 +420,7 @@ export class AgentHost {
       handoffGrant: (conversationId) => hostRef?.handoffs.grantFor(conversationId),
     }));
     registry.install(ReminderExtension);
-    registry.install(createFilesExtension(config.workspaceDir));
+    registry.install(createFilesExtension(config.workspaceDir, policy));
     registry.install(createCanvasExtension(config.workspaceDir));
     registry.install(createWebExtension(config.allowPrivateFetch));
     registry.install(RoutineExtension);
