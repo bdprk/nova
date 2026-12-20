@@ -5480,7 +5480,9 @@
       { id: "usage", label: "用量" },
       { id: "api", label: "API 接入" },
       { id: "mcp", label: "MCP" },
+      { id: "policy", label: "策略" },
     ];
+    if (isAdmin) tabs.push({ id: "admin", label: "管理" });
     if (!tabs.some((t) => t.id === state.settingsTab)) {
       state.settingsTab = "general";
     }
