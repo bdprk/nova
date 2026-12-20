@@ -41,7 +41,12 @@ export const handleMcp: RouteHandler = async (request: RouteRequest, deps: Route
     const body = await readJson(req);
     const redirectUrl = typeof body.redirectUrl === "string" ? body.redirectUrl.trim() : "";
     if (redirectUrl === "") throw new HttpError(400, "redirectUrl is required");
-    await host.mcp.completeSignIn(name, redirectUrl);
+    try {
+      await host.mcp.completeSignIn(name, redirectUrl);
+    } catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(400, error instanceof Error ? error.message : String(error));
+    }
     host.events.log("mcp.signed_in", { name });
     sendJson(res, 200, { servers: host.mcp.getStatuses() });
     return true;

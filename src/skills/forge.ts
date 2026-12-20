@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import type { SkillRegistry } from "./registry.ts";
 import { NotFoundError } from "../errors.ts";
+import { HttpError } from "../http.ts";
 
 export type SkillDraftStatus = "pending" | "approved" | "discarded";
 
@@ -81,13 +82,13 @@ function slugify(input: string): string {
 
 function validateId(input: string): string {
   const raw = input.trim();
-  if (raw.length === 0) throw new Error("Draft id is empty.");
+  if (raw.length === 0) throw new HttpError(400, "Draft id is empty.");
   if (raw.includes("/") || raw.includes("\\") || raw.includes("..") || raw.includes("\0")) {
-    throw new Error(`Invalid draft id "${input}": path separators and ".." are not allowed.`);
+    throw new HttpError(400, `Invalid draft id "${input}": path separators and ".." are not allowed.`);
   }
   const id = slugify(raw);
   if (!ID_PATTERN.test(id)) {
-    throw new Error(`Invalid draft id "${input}". Use letters, digits, "_" and "-" (maximum 64 characters).`);
+    throw new HttpError(400, `Invalid draft id "${input}". Use letters, digits, "_" and "-" (maximum 64 characters).`);
   }
   return id;
 }
@@ -126,37 +127,37 @@ function parseDraft(id: string, text: string): SkillDraft {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new Error(`Draft ${id} metadata is not valid JSON.`);
+    throw new HttpError(400, `Draft ${id} metadata is not valid JSON.`);
   }
-  if (typeof data !== "object" || data === null) throw new Error(`Draft ${id} metadata is malformed.`);
+  if (typeof data !== "object" || data === null) throw new HttpError(400, `Draft ${id} metadata is malformed.`);
   const record = data as Record<string, unknown>;
   if (typeof record.name !== "string" || record.name.trim().length === 0) {
-    throw new Error(`Draft ${id} metadata is missing a name.`);
+    throw new HttpError(400, `Draft ${id} metadata is missing a name.`);
   }
   if (typeof record.description !== "string" || record.description.trim().length === 0) {
-    throw new Error(`Draft ${id} metadata is missing a description.`);
+    throw new HttpError(400, `Draft ${id} metadata is missing a description.`);
   }
   if (typeof record.instructions !== "string" || record.instructions.trim().length === 0) {
-    throw new Error(`Draft ${id} metadata is missing instructions.`);
+    throw new HttpError(400, `Draft ${id} metadata is missing instructions.`);
   }
   if (typeof record.status !== "string" || !STATUSES.includes(record.status as SkillDraftStatus)) {
-    throw new Error(`Draft ${id} metadata has an invalid status.`);
+    throw new HttpError(400, `Draft ${id} metadata has an invalid status.`);
   }
-  if (!isSource(record.source)) throw new Error(`Draft ${id} metadata has an invalid source.`);
+  if (!isSource(record.source)) throw new HttpError(400, `Draft ${id} metadata has an invalid source.`);
   if (typeof record.createdAt !== "number" || typeof record.updatedAt !== "number") {
-    throw new Error(`Draft ${id} metadata is missing timestamps.`);
+    throw new HttpError(400, `Draft ${id} metadata is missing timestamps.`);
   }
   if (record.tags !== undefined && !isStringArray(record.tags)) {
-    throw new Error(`Draft ${id} metadata has invalid tags.`);
+    throw new HttpError(400, `Draft ${id} metadata has invalid tags.`);
   }
   if (record.allowedTools !== undefined && !isStringArray(record.allowedTools)) {
-    throw new Error(`Draft ${id} metadata has invalid allowedTools.`);
+    throw new HttpError(400, `Draft ${id} metadata has invalid allowedTools.`);
   }
   if (record.rationale !== undefined && typeof record.rationale !== "string") {
-    throw new Error(`Draft ${id} metadata has an invalid rationale.`);
+    throw new HttpError(400, `Draft ${id} metadata has an invalid rationale.`);
   }
   if (record.approvedSkillId !== undefined && typeof record.approvedSkillId !== "string") {
-    throw new Error(`Draft ${id} metadata has an invalid approvedSkillId.`);
+    throw new HttpError(400, `Draft ${id} metadata has an invalid approvedSkillId.`);
   }
   return {
     id,
@@ -256,15 +257,15 @@ export class SkillForge {
     const name = input.name.trim();
     const description = input.description.trim();
     const instructions = input.instructions.replace(/\r\n/g, "\n").trim();
-    if (name.length === 0) throw new Error("Draft name is empty.");
+    if (name.length === 0) throw new HttpError(400, "Draft name is empty.");
     if (name.length > MAX_NAME_LENGTH) {
       throw new Error(`Draft name is too long (maximum ${MAX_NAME_LENGTH} characters).`);
     }
-    if (description.length === 0) throw new Error("Draft description is empty.");
+    if (description.length === 0) throw new HttpError(400, "Draft description is empty.");
     if (description.length > MAX_DESCRIPTION_LENGTH) {
       throw new Error(`Draft description is too long (maximum ${MAX_DESCRIPTION_LENGTH} characters).`);
     }
-    if (instructions.length === 0) throw new Error("Draft instructions are empty.");
+    if (instructions.length === 0) throw new HttpError(400, "Draft instructions are empty.");
     if (instructions.length > MAX_INSTRUCTIONS_LENGTH) {
       throw new Error(`Draft instructions are too long (maximum ${MAX_INSTRUCTIONS_LENGTH} characters).`);
     }
@@ -348,7 +349,7 @@ export class SkillForge {
         throw error;
       }
     }
-    throw new Error(`Could not find an available draft id for "${base}".`);
+    throw new HttpError(400, `Could not find an available draft id for "${base}".`);
   }
 
   private async createApprovedSkill(draft: SkillDraft): Promise<string> {
@@ -371,7 +372,7 @@ export class SkillForge {
         throw error;
       }
     }
-    throw new Error(`Could not find an available skill id for draft "${draft.id}".`);
+    throw new HttpError(400, `Could not find an available skill id for draft "${draft.id}".`);
   }
 
   private async writeDraft(draft: SkillDraft): Promise<void> {

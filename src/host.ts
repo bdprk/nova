@@ -1108,7 +1108,11 @@ export class AgentHost {
     const agent = await conv.agent(this.context);
     const provider = change.provider ?? agent.model?.provider ?? this.setup.providerId;
     const modelId = change.modelId ?? agent.model?.modelId ?? this.setup.modelId;
-    assertModel(this.setup, provider, modelId);
+    try {
+      assertModel(this.setup, provider, modelId);
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : String(error));
+    }
     const thinking = change.thinkingLevel as never | undefined;
     await conv.configure(
       {
