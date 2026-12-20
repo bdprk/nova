@@ -3002,11 +3002,11 @@
       <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看或下载。换行保存的文本、笔记和代码都在这里。</div>
       <div class="ws-crumbs">${crumbs}</div>
       <div class="ws-search">
-        <input id="wsSearchQuery" type="search" placeholder="在此目录中搜索文件内容" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
+        <input id="wsSearchQuery" type="search" placeholder="" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
         <button class="btn small" id="wsSearchRun">搜索</button>
       </div>
       <div class="ws-actions">
-        <input id="wsNewName" type="text" placeholder="新文件名，例如 notes/ideas.md" autocomplete="off" />
+        <input id="wsNewName" type="text" placeholder="notes/ideas.md" autocomplete="off" />
         <button class="btn small" id="wsNewFile">新建文件</button>
       </div>
       ${renderWorkspaceSearch(ws.search)}
@@ -3397,7 +3397,7 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="searchQuery">在所有对话里找一句话</label>
-        <input id="searchQuery" type="search" placeholder="例如：部署 VPS（空格分隔多个词）" value="${escapeHtml(search.query)}" />
+        <input id="searchQuery" type="search" placeholder="" value="${escapeHtml(search.query)}" />
       </div>
       <div class="note">搜索你自己账号下的全部对话记录，只匹配你说过和 nova 回复过的内容，不碰工具输出。空格分隔的词需要同时出现，引号里的内容按整句匹配。</div>
       <div class="search-status" id="searchStatus"></div>
@@ -3543,7 +3543,7 @@
       <div class="note">导出的是你自己的记忆：纯 JSON，可读、可改、可备份。导入按文本去重，同一份文件导两次不会重复。</div>
       <div class="field">
         <label for="memoryText">新增一条长期记忆</label>
-        <textarea id="memoryText" placeholder="例如：我偏好简洁的中文回答，重要结论先给结论。"></textarea>
+        <textarea id="memoryText" placeholder=""></textarea>
       </div>
       <div class="field-row">
         <div class="field">
@@ -3570,7 +3570,7 @@
       </div>
       <div class="field">
         <label for="memoryTags">标签（逗号分隔，可选）</label>
-        <input id="memoryTags" placeholder="偏好, 工作" />
+        <input id="memoryTags" placeholder="" />
       </div>
       <button class="btn primary" id="addMemory">保存记忆</button>
       <div class="section-title">已保存 ${items.length} 条</div>
@@ -4052,11 +4052,11 @@
       <div class="apple-form-group">
         <div class="field">
           <label for="botName">名字</label>
-          <input id="botName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="小北" />
+          <input id="botName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="" />
         </div>
         <div class="field">
           <label for="botDescription">简介</label>
-          <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="写作搭档" />
+          <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="" />
         </div>
         <div class="field">
           <label for="botModel">模型</label>
@@ -4076,7 +4076,7 @@
       <div class="apple-form-group">
         <div class="field">
           <label for="botIdentity">角色设定</label>
-          <textarea id="botIdentity" rows="3" maxlength="20000" placeholder="角色定位与专长">${escapeHtml(draft.identity || "")}</textarea>
+          <textarea id="botIdentity" rows="3" maxlength="20000" placeholder="">${escapeHtml(draft.identity || "")}</textarea>
         </div>
       </div>
 
@@ -4088,15 +4088,15 @@
         <div class="apple-disclosure-body">
           <div class="field">
             <label for="botSoul">性格与风格</label>
-            <textarea id="botSoul" rows="2" maxlength="20000" placeholder="语气、节奏与表达风格">${escapeHtml(draft.soul || "")}</textarea>
+            <textarea id="botSoul" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.soul || "")}</textarea>
           </div>
           <div class="field">
             <label for="botAgents">工作方式</label>
-            <textarea id="botAgents" rows="2" maxlength="20000" placeholder="执行习惯与步骤">${escapeHtml(draft.agents || "")}</textarea>
+            <textarea id="botAgents" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.agents || "")}</textarea>
           </div>
           <div class="field">
             <label for="botTools">工具偏好</label>
-            <textarea id="botTools" rows="2" maxlength="20000" placeholder="优先使用的工具">${escapeHtml(draft.tools || "")}</textarea>
+            <textarea id="botTools" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.tools || "")}</textarea>
           </div>
         </div>
       </details>
@@ -4119,7 +4119,7 @@
           </div>
           <div class="field">
             <label for="botDelegateTools">委派工具</label>
-            <input id="botDelegateTools" value="${escapeHtml((draft.delegateTools || []).join(", "))}" placeholder="write_file" />
+            <input id="botDelegateTools" value="${escapeHtml((draft.delegateTools || []).join(", "))}" placeholder="" />
           </div>
         </div>
       </details>
@@ -4175,11 +4175,11 @@
       <div class="apple-form-group">
         <div class="field">
           <label for="groupName">名称</label>
-          <input id="groupName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="写作组" />
+          <input id="groupName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="" />
         </div>
         <div class="field">
           <label for="groupDescription">简介</label>
-          <input id="groupDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="起草与审稿" />
+          <input id="groupDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="" />
         </div>
       </div>
 
@@ -4829,8 +4829,8 @@
                )
                .join("")}</div>`
       }
-      <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder="weekly-review"/></div>
-      <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder="当用户要复盘本周工作时使用"/></div>
+      <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder=""/></div>
+      <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder=""/></div>
       <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder="1. 读取本周对话与工作区文件&#10;2. 输出完成项、阻塞项、下周计划"></textarea></div>
       <div class="field"><label for="skillTags">标签（逗号分隔）</label><input id="skillTags" placeholder="review, work"/></div>
       <button class="btn primary" id="addSkill">创建技能</button>
@@ -5213,7 +5213,7 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="reminderText">提醒内容</label>
-        <input id="reminderText" placeholder="例如：把周报发给团队" />
+        <input id="reminderText" placeholder="" />
       </div>
       <div class="field">
         <label for="reminderAt">时间</label>
@@ -5294,11 +5294,11 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="routineTitle">名称</label>
-        <input id="routineTitle" placeholder="早间简报" />
+        <input id="routineTitle" placeholder="" />
       </div>
       <div class="field">
         <label for="routinePrompt">每次执行的指令</label>
-        <textarea id="routinePrompt" placeholder="汇总今天的重要事项，先给结论。"></textarea>
+        <textarea id="routinePrompt" placeholder=""></textarea>
       </div>
       <div class="field">
         <label for="routineFrequency">频率</label>
@@ -5617,7 +5617,7 @@
         <form class="mcp-form" id="mcpAddForm">
           <div class="field">
             <label for="mcpName">插件名称</label>
-            <input id="mcpName" placeholder="例如：github、notion" required />
+            <input id="mcpName" placeholder="" required />
           </div>
           <div class="field">
             <label for="mcpTransport">连接方式</label>
@@ -5640,7 +5640,7 @@
           </div>
           <div class="field">
             <label for="mcpDesc">备注（可选）</label>
-            <input id="mcpDesc" placeholder="写一句用途，方便以后识别" />
+            <input id="mcpDesc" placeholder="" />
           </div>
           <div class="field-row">
             <button class="btn primary" type="submit" id="mcpAddSubmit">添加并连接</button>
@@ -6290,7 +6290,7 @@
       <div class="field"><label for="modelApiKey">3. API Key${
         model?.hasApiKey ? "（已保存，留空则不修改）" : ""
       }</label>
-        <input id="modelApiKey" type="password" autocomplete="off" placeholder="${model?.hasApiKey ? "••••••••" : "粘贴你的 sk-... 密钥"}" /></div>
+        <input id="modelApiKey" type="password" autocomplete="off" placeholder="${model?.hasApiKey ? "••••••••" : "sk-..."}" /></div>
       <details class="advanced-fold">
         <summary>高级选项（一般不用改）</summary>
         <div class="advanced-fold-body">
