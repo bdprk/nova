@@ -5517,16 +5517,30 @@
             <button type="button" data-theme-choice="light"><i aria-hidden="true"></i>浅色</button>
             <button type="button" data-theme-choice="dark"><i aria-hidden="true"></i>深色</button>
           </div>
-          <div class="display-options">
-            <label>光效<select class="nano-select" id="lightMode">
-              <option value="vivid">流光</option><option value="soft">柔和</option><option value="off">关闭</option>
-            </select></label>
-            <label>动效<select class="nano-select" id="motionMode">
-              <option value="auto">跟随系统</option><option value="reduce">减少</option>
-            </select></label>
-            <label>字号<select class="nano-select" id="readerSize">
-              <option value="compact">紧凑</option><option value="regular">标准</option><option value="large">偏大</option>
-            </select></label>
+          <div class="display-options apple-seg-list">
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">光效</span>
+              <div class="apple-seg" role="radiogroup" aria-label="光效">
+                <button type="button" data-appearance-key="light" data-appearance-val="vivid">流光</button>
+                <button type="button" data-appearance-key="light" data-appearance-val="soft">柔和</button>
+                <button type="button" data-appearance-key="light" data-appearance-val="off">关闭</button>
+              </div>
+            </div>
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">动效</span>
+              <div class="apple-seg" role="radiogroup" aria-label="动效">
+                <button type="button" data-appearance-key="motion" data-appearance-val="auto">跟随系统</button>
+                <button type="button" data-appearance-key="motion" data-appearance-val="reduce">减少</button>
+              </div>
+            </div>
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">字号</span>
+              <div class="apple-seg" role="radiogroup" aria-label="字号">
+                <button type="button" data-appearance-key="size" data-appearance-val="compact">紧凑</button>
+                <button type="button" data-appearance-key="size" data-appearance-val="regular">标准</button>
+                <button type="button" data-appearance-key="size" data-appearance-val="large">偏大</button>
+              </div>
+            </div>
           </div>
         </section>
         <div class="section-title">对话偏好</div>
@@ -5743,10 +5757,20 @@
         option.setAttribute("aria-pressed", String(option.dataset.themeChoice === appearance.theme));
         option.addEventListener("click", () => setAppearance("theme", option.dataset.themeChoice, option));
       }
-      for (const [id, key] of [["lightMode", "light"], ["motionMode", "motion"], ["readerSize", "size"]]) {
-        const field = $("#" + id, els.drawerBody);
-        field.value = appearance[key];
-        field.addEventListener("change", () => setAppearance(key, field.value, field));
+      for (const btn of $$("[data-appearance-key]", els.drawerBody)) {
+        const key = btn.dataset.appearanceKey;
+        const val = btn.dataset.appearanceVal;
+        const active = appearance[key] === val;
+        btn.setAttribute("aria-pressed", String(active));
+        btn.classList.toggle("is-active", active);
+        btn.addEventListener("click", () => {
+          setAppearance(key, val, btn);
+          for (const sibling of $$(`[data-appearance-key="${key}"]`, els.drawerBody)) {
+            const isNow = sibling.dataset.appearanceVal === val;
+            sibling.setAttribute("aria-pressed", String(isNow));
+            sibling.classList.toggle("is-active", isNow);
+          }
+        });
       }
       const modelSelect = $("#drawerModel", els.drawerBody);
       for (const model of state.models) {
