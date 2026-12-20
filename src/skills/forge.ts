@@ -11,6 +11,14 @@ export type SkillDraftSource = {
   entryIds?: number[];
 };
 
+/** A draft was already approved or discarded; the API maps this to 409. */
+export class DraftStateError extends Error {
+  constructor(id: string, status: string) {
+    super(`Draft ${id} is already ${status}.`);
+    this.name = "DraftStateError";
+  }
+}
+
 export type SkillDraft = {
   id: string;
   name: string;
@@ -301,7 +309,7 @@ export class SkillForge {
     const draftId = validateId(id);
     const draft = await this.get(draftId);
     if (draft === undefined) throw new NotFoundError(`Draft ${draftId} was not found.`);
-    if (draft.status !== "pending") throw new Error(`Draft ${draftId} is already ${draft.status}.`);
+    if (draft.status !== "pending") throw new DraftStateError(draftId, draft.status);
 
     const approvedSkillId = await this.createApprovedSkill(draft);
     const updated: SkillDraft = {
@@ -318,7 +326,7 @@ export class SkillForge {
     const draftId = validateId(id);
     const draft = await this.get(draftId);
     if (draft === undefined) throw new NotFoundError(`Draft ${draftId} was not found.`);
-    if (draft.status !== "pending") throw new Error(`Draft ${draftId} is already ${draft.status}.`);
+    if (draft.status !== "pending") throw new DraftStateError(draftId, draft.status);
     const updated: SkillDraft = { ...draft, status: "discarded", updatedAt: now };
     await this.writeDraft(updated);
     return updated;
