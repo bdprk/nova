@@ -4,6 +4,15 @@ import type { ServerResponse } from "node:http";
 import { sendEvent, sendJson, sseStart, readJson, HttpError, boolField, numberField, textField } from "../http.ts";
 import type { RouteHandler, RouteRequest, RouteDeps } from "./types.ts";
 
+/** Parses a positive integer query parameter, rejecting malformed values as 400. */
+function positiveIntegerParam(raw: string, name: string): number {
+  const value = Number(raw);
+  if (!Number.isSafeInteger(value) || value <= 0) {
+    throw new HttpError(400, `${name} must be a positive integer`);
+  }
+  return value;
+}
+
 /** `/api/conversations` and everything below it, including the live view stream. */
 export const handleConversations: RouteHandler = async (request: RouteRequest, deps: RouteDeps) => {
   const { host } = deps;
@@ -60,9 +69,9 @@ export const handleConversations: RouteHandler = async (request: RouteRequest, d
 
     if (action === "messages" && method === "GET") {
       const beforeRaw = url.searchParams.get("before");
-      const before = beforeRaw ? Number(beforeRaw) : undefined;
+      const before = beforeRaw ? positiveIntegerParam(beforeRaw, "before") : undefined;
       const limitRaw = url.searchParams.get("limit");
-      const limit = limitRaw ? Number(limitRaw) : 60;
+      const limit = limitRaw ? positiveIntegerParam(limitRaw, "limit") : 60;
       sendJson(res, 200, await host.messages(id, before, limit));
       return true;
     }
