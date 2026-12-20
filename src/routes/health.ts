@@ -102,6 +102,7 @@ export const handleBootstrap: RouteHandler = async (request: RouteRequest, deps:
     goals,
     mcp: host.mcp.getStatuses(),
     policy: host.policy.getConfig(),
+    permissionMode: host.policy.getPermissionMode(),
     memoryVectors: host.memorySearch.status,
   });
   return true;

@@ -1,12 +1,12 @@
 /* nova service worker: app-shell cache only. API and SSE are never cached. */
-const CACHE = "nova-shell-v5";
+const CACHE = "nova-shell-v7";
 const SHELL = ["/", "/app.js", "/styles.css", "/brand.svg", "/nova-bot.svg", "/favicon.svg", "/icon.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
-      .then((cache) => cache.addAll(SHELL))
+      .then((cache) => cache.addAll([...SHELL, "/bot-faces.js", "/ux-enhancements.js"]))
       .then(() => self.skipWaiting()),
   );
 });
@@ -15,7 +15,7 @@ self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
+      .then((keys) => Promise.all(keys.filter((key) => key.startsWith("nova-shell-") && key !== CACHE).map((key) => caches.delete(key))))
       .then(() => self.clients.claim()),
   );
 });
@@ -36,6 +36,7 @@ self.addEventListener("fetch", (event) => {
         }
         return response;
       })
-      .catch(() => caches.match(request).then((cached) => cached ?? caches.match("/"))),
+      .catch(async () => (await caches.match(request)) ??
+        (request.mode === "navigate" ? caches.match("/") : Response.error())),
   );
 });

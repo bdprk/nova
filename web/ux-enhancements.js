@@ -42,23 +42,11 @@
   }
 
   function focusComposer(prefill) {
-    const input = document.querySelector("#input, textarea");
-    if (!input) return false;
+    const input = document.getElementById("input");
+    if (!input || input.disabled) return false;
     if (typeof prefill === "string") {
-      const prev = input.value;
-      input.value = prefill;
+      input.value = input.value ? input.value + "\n" + prefill : prefill;
       input.dispatchEvent(new Event("input", { bubbles: true }));
-      if (prev && prev !== prefill) {
-        toastUndo({
-          message: "已填入意图模板",
-          durationMs: 5000,
-          onUndo: () => {
-            input.value = prev;
-            input.dispatchEvent(new Event("input", { bubbles: true }));
-            input.focus();
-          },
-        });
-      }
     }
     input.focus();
     return true;
@@ -119,12 +107,12 @@
     }
     if (offlineBanner) return;
     offlineBanner = el("div", { class: "ux-offline-banner", role: "alert" }, [
-      el("span", { text: "当前处于离线状态 — 消息将在恢复连接后可用，本地草稿已保留。" }),
+      el("span", { text: "网络已断开，恢复后会自动重连。请保留此页面，避免丢失草稿。" }),
       el("button", {
         type: "button",
         class: "ux-offline-retry",
-        text: "重试连接",
-        onclick: () => window.location.reload(),
+        text: "知道了",
+        onclick: () => offlineBanner?.remove(),
       }),
     ]);
     document.body.prepend(offlineBanner);
@@ -132,249 +120,165 @@
   window.addEventListener("online", syncOnlineState);
   window.addEventListener("offline", syncOnlineState);
 
-  // 3. Command Palette (Keyboard-first & command-driven)
-  const COMMANDS = [
-    {
-      id: "new-chat",
-      title: "新建对话",
-      hint: "从空白上下文开始一个新任务",
-      shortcut: "Alt+N",
-      keywords: "new chat conversation 新建 对话",
-      run: () => clickIfPresent(["#newChat"]),
-    },
-    {
-      id: "focus-input",
-      title: "聚焦输入框",
-      hint: "直接开始输入指令",
-      shortcut: "/",
-      keywords: "focus input composer 输入",
-      run: () => focusComposer(),
-    },
-    {
-      id: "search-chats",
-      title: "搜索历史对话",
-      hint: "按关键词过滤左侧对话列表",
-      shortcut: "",
-      keywords: "search chat history 搜索 历史",
-      run: () => {
-        const box = document.getElementById("chatSearch");
-        if (box) box.focus();
-      },
-    },
-    {
-      id: "open-settings",
-      title: "打开设置与沙箱状态",
-      hint: "查看模型、Docker 持久容器与安全策略",
-      shortcut: `${MOD}+,`,
-      keywords: "settings sandbox docker model 设置 沙箱",
-      run: () => clickIfPresent(["#settingsBtn"]),
-    },
-    {
-      id: "manage-bots",
-      title: "管理 Bot 与独立电脑",
-      hint: "创建、编辑或切换 Bot 身份与工作区",
-      shortcut: "",
-      keywords: "bots manage agent computer 助手 管理",
-      run: () => clickIfPresent(["#botManage", "#botSwitchBtn"]),
-    },
-    {
-      id: "open-inbox",
-      title: "打开收件箱与审批",
-      hint: "查看待处理审批、提醒和异步通知",
-      shortcut: "",
-      keywords: "inbox approvals notifications 收件箱 审批",
-      run: () => clickIfPresent(["#inboxBtn"]),
-    },
-    {
-      id: "toggle-theme",
-      title: "切换深浅主题",
-      hint: "在明亮与暗色外观之间切换",
-      shortcut: "",
-      keywords: "theme dark light 主题 深色 浅色",
-      run: () => clickIfPresent(["#themeToggle"]),
-    },
-    {
-      id: "intent-audit",
-      title: "意图：检查沙箱与当前 Bot 电脑状态",
-      hint: "询问当前隔离模式、网络策略和可用工具",
-      shortcut: "",
-      keywords: "sandbox status docker bot computer 沙箱 状态",
-      run: () => focusComposer("请调用 sandbox_status 检查当前沙箱隔离模式、工作区路径和网络策略。"),
-    },
-    {
-      id: "intent-doc",
-      title: "意图：整理文档并导出 PDF",
-      hint: "使用容器内 pandoc / LibreOffice 转换工作区文档",
-      shortcut: "",
-      keywords: "document pdf pandoc libreoffice 文档 转换",
-      run: () => focusComposer("请列出工作区里的 Markdown/Office 文档，并帮我把指定文档转换为 PDF。"),
-    },
-    {
-      id: "intent-web",
-      title: "意图：抓取网页并生成结构化摘要",
-      hint: "安全抓取公开网页并提炼要点",
-      shortcut: "",
-      keywords: "web fetch browser summary 网页 摘要",
-      run: () => focusComposer("请抓取这个网页并整理成 3 点核心结论与行动建议：https://"),
-    },
-    {
-      id: "reload-page",
-      title: "刷新状态",
-      hint: "重新同步后端会话与服务健康状态",
-      shortcut: "",
-      keywords: "refresh reload 刷新 同步",
-      run: () => window.location.reload(),
-    },
+  // Search titles locally, with an explicit option for full message search.
+  // Never store chat content or a search index outside this document.
+  const commands = [
+    ["新对话", "#newChat", "new chat", "Alt N"],
+    ["搜索消息", "#chatSearch", "search history 历史记录 对话", MOD + " ⇧ F"],
+    ["工作区", '[data-drawer="workspace"]', "files workspace 文件"],
+    ["画布", '[data-drawer="canvases"]', "canvas 页面"],
+    ["收件箱", "#inboxBtn", "inbox 审批 通知"],
+    ["执行记录", "#recorderBtn", "timeline recorder 飞行记录 工具 分叉"],
+    ["管理助手", "#botManage", "bot agent 群聊 机器人"],
+    ["提醒", '[data-drawer="reminders"]', "reminders 待办"],
+    ["目标", '[data-drawer="goals"]', "goals"],
+    ["渠道", '[data-drawer="channels"]', "channels"],
+    ["记忆", '[data-drawer="memory"]', "memory"],
+    ["技能", '[data-drawer="skills"]', "skills"],
+    ["设置", "#settingsBtn", "settings 模型 API MCP 权限", MOD + " ,"],
+    ["切换深浅主题", "#themeToggle", "theme dark light 外观 深色 浅色"],
   ];
-
-  let paletteBackdrop = null;
-  let selectedIndex = 0;
-  let filteredCommands = COMMANDS.slice();
+  const quickKey = document.querySelector("#quickOpen kbd");
+  if (quickKey) quickKey.textContent = MOD + " K";
+  let palette = null;
 
   function closePalette() {
-    if (!paletteBackdrop) return;
-    paletteBackdrop.remove();
-    paletteBackdrop = null;
+    if (!palette) return;
+    palette.close();
+    palette.remove();
+    palette = null;
   }
 
   function openPalette() {
-    if (paletteBackdrop) {
+    if (palette || !document.querySelector("#authGate[hidden]") || document.querySelector("dialog[open]")) return;
+    if (document.querySelector(".sidebar-open")) document.getElementById("sidebarClose").click();
+    const recent = Array.from(document.querySelectorAll("#chatList .chat-item"), (row) => ({
+      title: row.querySelector(".chat-title")?.textContent || "未命名对话",
+      type: row.classList.contains("has-draft") ? "草稿" : "对话",
+      keywords: "对话 chat",
+      run: () => Array.from(document.querySelectorAll("#chatList .chat-item"))
+        .find((item) => item.dataset.id === row.dataset.id)?.click(),
+    }));
+    const actions = commands.map(([title, selector, keywords, shortcut]) => ({
+      title, keywords, shortcut, selector,
+      run: () => clickIfPresent([selector]),
+    }));
+    const prompts = [
+      { title: "整理文档并导出 PDF", keywords: "文档 pdf", type: "草稿", run: () => focusComposer("请帮我把指定文档整理并转换为 PDF。") },
+      { title: "提炼网页要点", keywords: "web 网页 摘要", type: "草稿", run: () => focusComposer("帮我提炼这个网页的要点和行动建议：https://") },
+    ];
+    const input = el("input", {
+      type: "text", autocomplete: "off", role: "combobox", class: "ux-palette-input",
+      placeholder: "查找对话、功能或指令", "aria-label": "快速查找", "aria-autocomplete": "list",
+      "aria-expanded": "true", "aria-controls": "quickResults",
+    });
+    const list = el("div", { class: "ux-palette-list", id: "quickResults", role: "listbox" });
+    let index = 0;
+    let rows = [];
+    function choose(i) {
+      const prev = list.children[index];
+      prev?.classList.remove("is-active");
+      prev?.setAttribute("aria-selected", "false");
+      index = (i + rows.length) % rows.length;
+      const next = list.children[index];
+      if (!next) return;
+      next.classList.add("is-active");
+      next.setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", next.id);
+      next.scrollIntoView({ block: "nearest" });
+    }
+    function activate(i) {
+      const row = rows[i];
+      if (!row) return;
       closePalette();
-      return;
+      row.run();
     }
-    selectedIndex = 0;
-    filteredCommands = COMMANDS.slice();
-
-    const searchInput = el("input", {
-      type: "text",
-      class: "ux-palette-input",
-      placeholder: `输入指令或意图…（↑↓ 选择，Enter 执行，Esc 关闭）`,
-      "aria-label": "命令面板搜索",
-    });
-    const list = el("div", { class: "ux-palette-list", role: "listbox" });
-
-    function renderList() {
-      list.innerHTML = "";
-      if (filteredCommands.length === 0) {
-        list.appendChild(
-          el("div", { class: "ux-palette-empty", text: "没有匹配的指令，按 Enter 直接将该文本填入输入框。" }),
-        );
-        return;
-      }
-      filteredCommands.forEach((cmd, idx) => {
-        const item = el(
-          "button",
-          {
-            type: "button",
-            class: `ux-palette-item${idx === selectedIndex ? " is-active" : ""}`,
-            role: "option",
-            "aria-selected": idx === selectedIndex ? "true" : "false",
-            onclick: () => {
-              closePalette();
-              cmd.run();
-            },
-          },
-          [
-            el("div", { class: "ux-palette-item-main" }, [
-              el("span", { class: "ux-palette-item-title", text: cmd.title }),
-              el("span", { class: "ux-palette-item-hint", text: cmd.hint }),
-            ]),
-            cmd.shortcut ? el("kbd", { class: "ux-kbd", text: cmd.shortcut }) : null,
-          ],
-        );
-        list.appendChild(item);
+    function render() {
+      const value = input.value.trim();
+      const q = value.toLowerCase();
+      const match = (item) => (item.title + " " + item.keywords).toLowerCase().includes(q);
+      rows = q
+        ? [...recent.filter(match).slice(0, 12), ...actions.filter(match), ...prompts.filter(match),
+           { title: "搜索消息中的「" + value + "」", type: "全文", run: () => {
+             document.getElementById("chatSearch").click();
+             const field = document.getElementById("searchQuery");
+             if (!field) return;
+             field.value = value;
+             field.dispatchEvent(new Event("input", { bubbles: true }));
+             field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+           }},
+           { title: "放入输入框", type: "草稿", run: () => focusComposer(value) }]
+        : [...actions.slice(0, 2), ...recent.slice(0, 4), ...actions.slice(2), ...prompts];
+      list.replaceChildren();
+      rows.forEach((item, i) => {
+        const icon = item.selector && document.querySelector(item.selector + " svg")?.cloneNode(true);
+        const prefix = el("span", { class: "quick-icon", "aria-hidden": "true" });
+        if (icon) prefix.append(icon);
+        else prefix.innerHTML = '<svg class="icon" viewBox="0 0 24 24"><path d="M6 4h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3h-8l-6 3v-4a3 3 0 0 1-1-2V7a3 3 0 0 1 3-3Z"/></svg>';
+        const row = el("button", {
+          type: "button", id: "quickResult" + i, class: "ux-palette-item", role: "option",
+          "aria-selected": "false", tabindex: "-1", onclick: () => activate(i),
+        }, [prefix, el("span", { class: "ux-palette-item-title", text: item.title }),
+          item.shortcut ? el("kbd", { class: "ux-kbd", text: item.shortcut }) : el("small", { text: item.type || "" })]);
+        list.append(row);
       });
+      list.scrollTop = 0;
+      choose(0);
     }
-
-    searchInput.addEventListener("input", () => {
-      const q = searchInput.value.trim().toLowerCase();
-      filteredCommands = q
-        ? COMMANDS.filter((c) => `${c.title} ${c.hint} ${c.keywords}`.toLowerCase().includes(q))
-        : COMMANDS.slice();
-      selectedIndex = 0;
-      renderList();
-    });
-
-    searchInput.addEventListener("keydown", (e) => {
-      if (e.key === "ArrowDown") {
-        e.preventDefault();
-        selectedIndex = filteredCommands.length ? (selectedIndex + 1) % filteredCommands.length : 0;
-        renderList();
-      } else if (e.key === "ArrowUp") {
-        e.preventDefault();
-        selectedIndex = filteredCommands.length
-          ? (selectedIndex - 1 + filteredCommands.length) % filteredCommands.length
-          : 0;
-        renderList();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        const chosen = filteredCommands[selectedIndex];
-        const raw = searchInput.value.trim();
-        closePalette();
-        if (chosen) chosen.run();
-        else if (raw) focusComposer(raw);
-      } else if (e.key === "Escape") {
-        e.preventDefault();
-        closePalette();
+    input.addEventListener("input", render);
+    input.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.keyCode === 229) return;
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        choose(index + (event.key === "ArrowDown" ? 1 : -1));
+      } else if (event.key === "Enter") {
+        event.preventDefault();
+        activate(index);
       }
     });
-
-    const dialog = el("div", { class: "ux-palette-dialog", role: "dialog", "aria-modal": "true" }, [
-      el("div", { class: "ux-palette-header" }, [searchInput, el("kbd", { class: "ux-kbd", text: "Esc" })]),
-      list,
-      el("div", { class: "ux-palette-footer" }, [
-        el("span", { text: `快捷键：${MOD}+K 打开面板 · Alt+N 新建对话` }),
-      ]),
+    const close = el("button", { type: "button", class: "ux-kbd", text: "Esc", "aria-label": "关闭", onclick: closePalette });
+    palette = el("dialog", { class: "ux-palette-dialog", "aria-label": "快速查找" }, [
+      el("div", { class: "ux-palette-header" }, [input, close]), list,
+      el("div", { class: "ux-palette-footer", text: "↑ ↓ 选择　 ↵ 打开" }),
     ]);
-
-    paletteBackdrop = el(
-      "div",
-      {
-        class: "ux-palette-backdrop",
-        onclick: (e) => {
-          if (e.target === paletteBackdrop) closePalette();
-        },
-      },
-      [dialog],
-    );
-
-    renderList();
-    document.body.appendChild(paletteBackdrop);
-    searchInput.focus();
+    palette.addEventListener("cancel", (event) => { event.preventDefault(); closePalette(); });
+    palette.addEventListener("click", (event) => {
+      if (event.target === palette) closePalette();
+    });
+    document.body.append(palette);
+    render();
+    palette.showModal();
+    input.focus();
   }
 
-  // Global keyboard shortcuts
   window.addEventListener("keydown", (e) => {
-    const tag = (e.target?.tagName || "").toLowerCase();
-    const inEditable = tag === "input" || tag === "textarea" || e.target?.isContentEditable;
-
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+    if (e.defaultPrevented || e.isComposing || !document.querySelector("#authGate[hidden]")) return;
+    const mod = e.metaKey || e.ctrlKey;
+    const key = e.key.toLowerCase();
+    if (palette) {
+      if (mod && key === "k") {
+        e.preventDefault();
+        closePalette();
+      }
+      return;
+    }
+    if (document.querySelector('dialog[open], #canvasViewer:not([hidden]), #drawer.is-open')) return;
+    const editable = e.target?.matches?.("input, textarea, select") || e.target?.isContentEditable;
+    if (mod && key === "k") {
       e.preventDefault();
       openPalette();
-      return;
-    }
-    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z" && activeUndo && !inEditable) {
+    } else if (mod && key === ",") {
       e.preventDefault();
-      clearTimeout(activeUndo.timer);
-      activeUndo.node.remove();
-      const fn = activeUndo.onUndo;
-      activeUndo = null;
-      fn?.();
-      return;
-    }
-    if (e.altKey && e.key.toLowerCase() === "n") {
+      clickIfPresent(["#settingsBtn"]);
+    } else if (mod && key === "z" && activeUndo && !editable) {
+      e.preventDefault();
+      activeUndo.node.querySelector(".ux-undo-btn")?.click();
+    } else if (e.altKey && key === "n" && !e.repeat) {
       e.preventDefault();
       clickIfPresent(["#newChat"]);
-      return;
-    }
-    if (e.key === "/" && !inEditable && !paletteBackdrop) {
+    } else if (key === "/" && !editable && !mod && !e.altKey) {
       e.preventDefault();
       focusComposer();
-      return;
-    }
-    if (e.key === "Escape" && paletteBackdrop) {
-      e.preventDefault();
-      closePalette();
     }
   });
 
@@ -399,7 +303,8 @@
   window.addEventListener("DOMContentLoaded", () => {
     syncOnlineState();
     enrichSandboxBadges();
-    observer.observe(document.body, { childList: true, subtree: true });
+    const drawer = document.getElementById("drawerBody");
+    if (drawer) observer.observe(drawer, { childList: true, subtree: true });
   });
 
   window.NovaUX = {
