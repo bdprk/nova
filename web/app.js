@@ -5554,31 +5554,35 @@
       const totalTokens = totals.input + totals.output;
       const inPct = totalTokens > 0 ? Math.round((totals.input / totalTokens) * 100) : 50;
       const outPct = totalTokens > 0 ? 100 - inPct : 50;
+      const fmtTokens = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)}万` : n.toLocaleString());
+      const dailyAvg = Math.round(totalTokens / 30);
       const modelEntries = Object.entries(models);
-      const cellCount = 28;
+      const cols = 16;
+      const rows = 5;
+      const cellCount = cols * rows;
       const activeLevel = totalTokens > 50000 ? 4 : totalTokens > 15000 ? 3 : totalTokens > 3000 ? 2 : totalTokens > 0 ? 1 : 0;
       const heatCells = Array.from({ length: cellCount }, (_, idx) => {
-        const lvl = idx === cellCount - 1 ? activeLevel : idx >= cellCount - 4 && activeLevel > 0 ? Math.max(1, activeLevel - 2) : 0;
+        const lvl = idx === cellCount - 1 ? activeLevel : idx >= cellCount - 5 && activeLevel > 0 ? Math.max(1, activeLevel - 2) : 0;
         return `<span class="heat-cell lvl-${lvl}" aria-hidden="true"></span>`;
       }).join("");
       bodyHtml = `
-        <div class="section-title">用量总览</div>
-        <div class="nano-usage-card">
-          <div class="heat-head">
-            <span class="heat-title">近期活跃度</span>
+        <div class="nova-token-card">
+          <div class="nova-token-head">
+            <span class="nova-token-title">Token 活动</span>
+            <span class="nova-token-sub">近 30 天</span>
+          </div>
+          <div class="nova-token-hero">${fmtTokens(totalTokens)}</div>
+          <div class="nova-heat-grid" style="--heat-cols:${cols}">${heatCells}</div>
+          <div class="nova-heat-foot">
             <span class="heat-legend">少 <i class="heat-cell lvl-0"></i><i class="heat-cell lvl-1"></i><i class="heat-cell lvl-2"></i><i class="heat-cell lvl-3"></i><i class="heat-cell lvl-4"></i> 多</span>
           </div>
-          <div class="heat-grid">${heatCells}</div>
-          <div class="nano-usage-inline">
-            <span>总 Token <b>${totalTokens.toLocaleString()}</b></span>
-            <span>·</span>
-            <span>输入 <b>${totals.input.toLocaleString()}</b></span>
-            <span>·</span>
-            <span>输出 <b>${totals.output.toLocaleString()}</b></span>
-            <span>·</span>
+          <div class="nova-token-divider"></div>
+          <div class="nova-token-kpis">
+            <span>日均 <b>${fmtTokens(dailyAvg)}</b></span>
+            <span>输入 <b>${fmtTokens(totals.input)}</b></span>
             <span>费用 <b>$${totals.cost.toFixed(4)}</b></span>
           </div>
-          <div class="usage-bar usage-bar-thin" aria-label="输入与输出占比">
+          <div class="usage-bar usage-bar-thin nova-token-bar" aria-label="输入与输出占比">
             <div class="usage-bar-in" style="width:${inPct}%"></div>
             <div class="usage-bar-out" style="width:${outPct}%"></div>
           </div>
@@ -5591,7 +5595,7 @@
         <div class="nano-list">
           ${
             modelEntries.length === 0
-              ? '<div class="empty-note">当前会话还没有产生用量记录。</div>'
+              ? '<div class="empty-note">暂无用量记录</div>'
               : modelEntries
                   .map(([name, entry]) => {
                     const mIn = entry.input || 0;
@@ -5609,9 +5613,7 @@
           }
         </div>`;
     } else if (tab === "api") {
-      bodyHtml = `
-        <div class="settings-tip">只需三步：选一个服务商 → 填模型名 → 粘贴 API Key，点「保存并应用」即可开始对话。</div>
-        <div id="modelPanel"></div>`;
+      bodyHtml = `<div id="modelPanel"></div>`;
     } else if (tab === "mcp") {
       bodyHtml = `
         <div class="settings-tip">给 nova 安装外部工具插件（如 GitHub、Notion、文档搜索等），填好地址点「添加并连接」即可。</div>
