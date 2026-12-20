@@ -9363,3 +9363,90 @@ body,
 .messages {
   padding-top: 64px !important;
 }
+
+/* Apple Segmented Controls (Cross-Platform: Windows / Android / iOS) */
+.apple-seg-list {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+  margin-top: 14px !important;
+}
+
+.apple-seg-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.apple-seg-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  flex: none;
+}
+
+.apple-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(15, 23, 42, 0.04);
+}
+
+[data-theme="dark"] .apple-seg {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.06);
+}
+
+.apple-seg button {
+  padding: 5px 12px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 160ms var(--ease-continuity), color 160ms var(--ease-standard), box-shadow 160ms var(--ease-continuity), transform 140ms var(--ease-continuity);
+}
+
+.apple-seg button:hover {
+  color: var(--ink);
+}
+
+.apple-seg button:active {
+  transform: scale(0.96);
+}
+
+.apple-seg button.is-active {
+  background: #ffffff;
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08), 0 0.5px 1px rgba(15, 23, 42, 0.06);
+}
+
+[data-theme="dark"] .apple-seg button.is-active {
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+/* Snappy, Harmonized Button & Theme Transition Timing */
+:root {
+  --duration-drawer: 280ms;
+  --duration-page: 180ms;
+}
+
+button,
+.btn,
+.icon-btn,
+.nav-item,
+.bot-card,
+.theme-options button {
+  transition-duration: 160ms !important;
+}
