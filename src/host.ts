@@ -94,6 +94,7 @@ import {
   memoryToLegacyFact,
 } from "./memory/service.ts";
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
+import { MemoryHistoryStore } from "./memory/history.ts";
 import { MEMORY_SCOPES, normalizeScope, type MemoryItem, type MemoryKind, type MemoryQuery, type MemoryScope } from "./memory/types.ts";
 import { isMemoryExpired } from "./memory/service.ts";
 import { decideHeartbeat, heartbeatLine, type HeartbeatConfig, type HeartbeatInput } from "./heartbeat.ts";
@@ -269,6 +270,7 @@ export class AgentHost {
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
+  readonly memoryHistory: MemoryHistoryStore;
   readonly feedback: FeedbackService;
   readonly codemodeSandbox: CodemodeSandbox;
   /** Live profile the persona extension reads; replaced in place on save. */
@@ -295,6 +297,7 @@ export class AgentHost {
       channels: ChannelManager;
       forge: SkillForge;
       memorySearch: MemorySearch;
+      memoryHistory: MemoryHistoryStore;
       feedback: FeedbackService;
       codemodeSandbox: CodemodeSandbox;
     },
@@ -314,6 +317,7 @@ export class AgentHost {
     this.channels = services.channels;
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
+    this.memoryHistory = services.memoryHistory;
     this.feedback = services.feedback;
     this.codemodeSandbox = services.codemodeSandbox;
     this.botService = new BotService({
@@ -380,6 +384,8 @@ export class AgentHost {
         candidates: config.rerankCandidates,
       },
     });
+    const memoryHistory = new MemoryHistoryStore(join(config.dataDir, "memory-history.sqlite"));
+    memoryHistory.open();
     const codemodeSandbox = new CodemodeSandbox({
       memoryLimitBytes: 128 * 1024 * 1024,
       timeoutMs: 120_000,
@@ -389,7 +395,12 @@ export class AgentHost {
     const personaProfile = await loadPersona(config.dataDir);
     const persona = resolvePersona(config, personaProfile);
     registry.install(createPersonaExtension(persona));
-    registry.install(createMemoryExtension(memorySearch, { autoAcceptConfidence: config.memoryAutoAcceptConfidence }));
+    registry.install(
+      createMemoryExtension(memorySearch, {
+        autoAcceptConfidence: config.memoryAutoAcceptConfidence,
+        history: memoryHistory,
+      }),
+    );
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
@@ -535,10 +546,37 @@ export class AgentHost {
       channels,
       forge,
       memorySearch,
+      memoryHistory,
       feedback,
       codemodeSandbox,
     });
     hostRef = host;
+    memoryHistory.setSyncSource({
+      listSessions: async () => {
+        const chats = await harness.snapshot(ChatsDoc, context);
+        return (chats?.items ?? []).map((meta) => ({
+          id: meta.id,
+          title: meta.title,
+          createdAt: meta.createdAt,
+          updatedAt: meta.updatedAt,
+          archived: meta.archived,
+          ...(meta.internal !== undefined ? { internal: meta.internal } : {}),
+        }));
+      },
+      readEntries: async (conversationId) => {
+        const conv = await harness.conversation(asConversationId(conversationId), context);
+        if (!conv) return [];
+        const all = [];
+        let cursor: Parameters<typeof conv.entries>[2] = undefined;
+        while (true) {
+          const page = await conv.entries({ order: "ascending" }, 500, cursor, context);
+          all.push(...page.items);
+          if (!page.next || page.items.length === 0) break;
+          cursor = page.next;
+        }
+        return all;
+      },
+    });
     // The ask_bot tool reaches the bot catalog through the host, so the service
     // is created after the host exists and handed to the registry here.
     const handoffs = new HandoffService({
@@ -2408,6 +2446,7 @@ export class AgentHost {
     await this.executionRouter.disposeAll().catch(() => undefined);
     await this.codemodeSandbox.close().catch((error: unknown) => console.warn("[nova] codemode shutdown failed", error));
     this.memorySearch.index?.close();
+    this.memoryHistory.close();
     await this.harness.close(this.context);
   }
 
