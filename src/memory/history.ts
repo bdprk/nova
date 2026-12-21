@@ -2,13 +2,17 @@ import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { cosineSimilarity, type EmbeddingProvider } from "./embeddings.ts";
 
 const MAX_CONTENT_CHARS = 64_000;
-const MAX_SUMMARY_CHARS = 220;
 const MAX_SQL_ROWS = 100;
 const DEFAULT_SQL_ROWS = 50;
 const MAX_CELL_CHARS = 4_000;
 const SNIPPET_RADIUS = 120;
+const EMBED_BATCH = 32;
+const MAX_EMBED_ENTRIES = 2_000;
+const MAX_EMBED_TEXT_CHARS = 2_000;
+const MIN_SEMANTIC_SIMILARITY = 0.35;
 
 export type HistoryRole = "user" | "assistant" | "tool_result" | "event";
 
@@ -35,7 +39,14 @@ export type HistorySessionSummary = {
   readonly internal: boolean;
   readonly entryCount: number;
   readonly toolCallCount: number;
-  readonly summary: string;
+};
+
+export type StateMemoryEntry = {
+  readonly key: string;
+  readonly value: string;
+  readonly category: string;
+  readonly updatedAt: number;
+  readonly revision: number;
 };
 
 export type HistoryEntryRow = {
@@ -58,6 +69,8 @@ export type HistorySearchHit = {
   readonly isError: boolean;
   readonly createdAt: number;
   readonly snippet: string;
+  readonly matchType: "keyword" | "semantic";
+  readonly score?: number;
 };
 
 export type HistorySqlResult = {
@@ -83,6 +96,16 @@ function truncate(text: string, limit: number): string {
 
 function collapse(text: string): string {
   return text.replace(/\s+/g, " ").trim();
+}
+
+function toBlob(vector: readonly number[]): Uint8Array {
+  return new Uint8Array(Float32Array.from(vector).buffer);
+}
+
+function fromBlob(blob: Uint8Array): Float32Array {
+  const copy = new Uint8Array(blob.byteLength);
+  copy.set(blob);
+  return new Float32Array(copy.buffer);
 }
 
 function extractContentParts(content: unknown): {
@@ -262,7 +285,6 @@ function hasCjk(text: string): boolean {
  * Validates that a SQL query is strictly a single read-only SELECT/WITH/EXPLAIN statement.
  */
 export function validateReadOnlySql(rawSql: string): { ok: true; sql: string } | { ok: false; error: string } {
-  // Strip leading SQL comments (-- ... and /* ... */) and whitespace.
   let cleaned = rawSql.trim();
   while (true) {
     if (cleaned.startsWith("--")) {
@@ -279,11 +301,9 @@ export function validateReadOnlySql(rawSql: string): { ok: true; sql: string } |
     break;
   }
 
-  // Strip a single trailing semicolon.
   cleaned = cleaned.replace(/;\s*$/, "").trim();
   if (cleaned.length === 0) return { ok: false, error: "SQL query is empty." };
 
-  // Reject multiple statements (naive check outside single-quoted string literals).
   const withoutStrings = cleaned.replace(/'(?:''|[^'])*'/g, "''");
   if (withoutStrings.includes(";")) {
     return { ok: false, error: "Only a single SQL statement is allowed." };
@@ -303,27 +323,40 @@ export function validateReadOnlySql(rawSql: string): { ok: true; sql: string } |
 }
 
 /**
- * L1 + L2 SQLite history store ("The Bitter Lesson for Agent Memory").
+ * L1 State Memory (KV) + L2 Raw SQLite History Store.
  *
- * Stores all raw conversation turns, tool calls, and tool results in a derived
- * SQLite database (`memory-history.sqlite`) with FTS5 full-text search and a
- * read-only SQL query interface. The pi-durable database (`nova.sqlite`) stays
- * untouched as the source of truth; this store syncs incrementally on demand.
+ * - L1 (`state_memory`): Mutable key-value state where keys stay stable and only
+ *   values update (e.g. current project, schedule, location, active habits).
+ * - L2 (`sessions`, `entries`, `entries_fts`, `entry_vectors`): Full raw conversation
+ *   turns, tool calls, and tool results synced incrementally from pi-durable,
+ *   searchable via FTS5/LIKE, optional embedding cosine similarity, and read-only SQL.
  */
 export class MemoryHistoryStore {
   private readonly path: string;
   private db: DatabaseSync | undefined;
   private readOnlyDb: DatabaseSync | undefined;
   private syncSource: HistorySyncSource | undefined;
+  private embeddingProvider: EmbeddingProvider | undefined;
   private pendingSync: Promise<void> | undefined;
 
-  constructor(path: string, syncSource?: HistorySyncSource) {
+  constructor(
+    path: string,
+    options?: {
+      readonly syncSource?: HistorySyncSource;
+      readonly embeddingProvider?: EmbeddingProvider;
+    },
+  ) {
     this.path = path;
-    this.syncSource = syncSource;
+    this.syncSource = options?.syncSource;
+    this.embeddingProvider = options?.embeddingProvider;
   }
 
   setSyncSource(source: HistorySyncSource): void {
     this.syncSource = source;
+  }
+
+  setEmbeddingProvider(provider: EmbeddingProvider | undefined): void {
+    this.embeddingProvider = provider;
   }
 
   open(): void {
@@ -334,6 +367,14 @@ export class MemoryHistoryStore {
     const db = new DatabaseSync(this.path);
     db.exec(`
       PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS state_memory (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL,
+        category TEXT NOT NULL DEFAULT 'general',
+        updated_at INTEGER NOT NULL,
+        revision INTEGER NOT NULL DEFAULT 1
+      );
+      CREATE INDEX IF NOT EXISTS idx_state_memory_category ON state_memory(category);
       CREATE TABLE IF NOT EXISTS sessions (
         conversation_id TEXT PRIMARY KEY,
         title TEXT NOT NULL,
@@ -343,8 +384,7 @@ export class MemoryHistoryStore {
         internal INTEGER NOT NULL DEFAULT 0,
         entry_count INTEGER NOT NULL DEFAULT 0,
         tool_call_count INTEGER NOT NULL DEFAULT 0,
-        last_entry_id INTEGER NOT NULL DEFAULT 0,
-        summary TEXT NOT NULL DEFAULT ''
+        last_entry_id INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS entries (
         conversation_id TEXT NOT NULL,
@@ -368,6 +408,15 @@ export class MemoryHistoryStore {
         tool_name,
         content,
         tokenize='unicode61'
+      );
+      CREATE TABLE IF NOT EXISTS entry_vectors (
+        conversation_id TEXT NOT NULL,
+        entry_id INTEGER NOT NULL,
+        provider TEXT NOT NULL,
+        dim INTEGER NOT NULL,
+        vector BLOB NOT NULL,
+        updated_at INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, entry_id)
       );
     `);
     this.db = db;
@@ -395,9 +444,104 @@ export class MemoryHistoryStore {
     return this.db !== undefined;
   }
 
-  /**
-   * Incrementally syncs all new or updated sessions from the configured source.
-   */
+  // --- L1: State Memory (KV) ---
+
+  getState(key: string): StateMemoryEntry | undefined {
+    if (!this.db) return undefined;
+    const normalizedKey = key.trim();
+    if (normalizedKey.length === 0) return undefined;
+    const row = this.db
+      .prepare("SELECT key, value, category, updated_at, revision FROM state_memory WHERE key = ?")
+      .get(normalizedKey) as
+      | { key: string; value: string; category: string; updated_at: number; revision: number }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      key: row.key,
+      value: row.value,
+      category: row.category,
+      updatedAt: row.updated_at,
+      revision: row.revision,
+    };
+  }
+
+  listStates(
+    options: { readonly category?: string; readonly prefix?: string; readonly limit?: number } = {},
+  ): StateMemoryEntry[] {
+    if (!this.db) return [];
+    const limit = Math.min(100, Math.max(1, options.limit ?? 50));
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.category && options.category.trim().length > 0) {
+      clauses.push("category = ?");
+      params.push(options.category.trim());
+    }
+    if (options.prefix && options.prefix.trim().length > 0) {
+      clauses.push("key LIKE ?");
+      params.push(`${options.prefix.trim()}%`);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+    const rows = this.db
+      .prepare(
+        `SELECT key, value, category, updated_at, revision
+         FROM state_memory
+         ${where}
+         ORDER BY updated_at DESC, key ASC
+         LIMIT ?`,
+      )
+      .all(...params, limit) as Array<{
+      key: string;
+      value: string;
+      category: string;
+      updated_at: number;
+      revision: number;
+    }>;
+
+    return rows.map((row) => ({
+      key: row.key,
+      value: row.value,
+      category: row.category,
+      updatedAt: row.updated_at,
+      revision: row.revision,
+    }));
+  }
+
+  setState(
+    key: string,
+    value: string,
+    options: { readonly category?: string; readonly now?: number } = {},
+  ): StateMemoryEntry {
+    if (!this.db) throw new Error("History store is not open.");
+    const normalizedKey = key.trim();
+    if (normalizedKey.length === 0) throw new Error("State key cannot be empty.");
+    const normalizedValue = value.trim();
+    const category = options.category?.trim() || "general";
+    const now = options.now ?? Date.now();
+
+    this.db
+      .prepare(
+        `INSERT INTO state_memory (key, value, category, updated_at, revision)
+         VALUES (?, ?, ?, ?, 1)
+         ON CONFLICT(key) DO UPDATE SET
+           value = excluded.value,
+           category = CASE WHEN excluded.category <> 'general' THEN excluded.category ELSE state_memory.category END,
+           updated_at = excluded.updated_at,
+           revision = state_memory.revision + 1`,
+      )
+      .run(normalizedKey, normalizedValue, category, now);
+
+    return this.getState(normalizedKey)!;
+  }
+
+  deleteState(key: string): boolean {
+    if (!this.db) return false;
+    const result = this.db.prepare("DELETE FROM state_memory WHERE key = ?").run(key.trim());
+    return Number(result.changes) > 0;
+  }
+
+  // --- L2: Raw History Sync & Retrieval ---
+
   async sync(): Promise<void> {
     if (!this.db || !this.syncSource) return;
     if (this.pendingSync) return this.pendingSync;
@@ -432,17 +576,13 @@ export class MemoryHistoryStore {
     return this.pendingSync;
   }
 
-  /**
-   * Ingests a single session's metadata and raw entries into SQLite.
-   * Only appends entries newer than `last_entry_id` for fast incremental updates.
-   */
   ingestSession(meta: HistorySessionMeta, entries: readonly EntryRecord[]): void {
     if (!this.db) return;
     const db = this.db;
     const prev = db
-      .prepare("SELECT entry_count, tool_call_count, last_entry_id, summary FROM sessions WHERE conversation_id = ?")
+      .prepare("SELECT entry_count, tool_call_count, last_entry_id FROM sessions WHERE conversation_id = ?")
       .get(meta.id) as
-      | { entry_count: number; tool_call_count: number; last_entry_id: number; summary: string }
+      | { entry_count: number; tool_call_count: number; last_entry_id: number }
       | undefined;
 
     const lastEntryId = prev?.last_entry_id ?? 0;
@@ -468,7 +608,6 @@ export class MemoryHistoryStore {
     let newEntryCount = prev?.entry_count ?? 0;
     let newToolCallCount = prev?.tool_call_count ?? 0;
     let maxEntryId = lastEntryId;
-    let summary = prev?.summary ?? "";
 
     db.exec("BEGIN");
     try {
@@ -487,15 +626,12 @@ export class MemoryHistoryStore {
         newEntryCount += 1;
         newToolCallCount += item.toolCallCount;
         if (item.entryId > maxEntryId) maxEntryId = item.entryId;
-        if (summary.length === 0 && item.role === "user") {
-          summary = truncate(collapse(item.content), MAX_SUMMARY_CHARS);
-        }
       }
 
       db.prepare(
         `INSERT INTO sessions
-          (conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, last_entry_id, summary)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, last_entry_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(conversation_id) DO UPDATE SET
            title = excluded.title,
            updated_at = excluded.updated_at,
@@ -503,8 +639,7 @@ export class MemoryHistoryStore {
            internal = excluded.internal,
            entry_count = excluded.entry_count,
            tool_call_count = excluded.tool_call_count,
-           last_entry_id = excluded.last_entry_id,
-           summary = CASE WHEN excluded.summary <> '' THEN excluded.summary ELSE sessions.summary END`,
+           last_entry_id = excluded.last_entry_id`,
       ).run(
         meta.id,
         meta.title,
@@ -515,7 +650,6 @@ export class MemoryHistoryStore {
         newEntryCount,
         newToolCallCount,
         maxEntryId,
-        summary,
       );
       db.exec("COMMIT");
     } catch (error) {
@@ -524,7 +658,7 @@ export class MemoryHistoryStore {
     }
   }
 
-  /** L1 directory: list historical sessions newest-first. */
+  /** Lightweight session list (metadata only, no lossy summaries). */
   listSessions(
     options: {
       readonly limit?: number;
@@ -543,15 +677,14 @@ export class MemoryHistoryStore {
     if (!options.includeArchived) clauses.push("archived = 0");
     if (!options.includeInternal) clauses.push("internal = 0");
     if (options.query && options.query.trim().length > 0) {
-      const like = `%${options.query.trim().toLowerCase()}%`;
-      clauses.push("(LOWER(title) LIKE ? OR LOWER(summary) LIKE ?)");
-      params.push(like, like);
+      clauses.push("LOWER(title) LIKE ?");
+      params.push(`%${options.query.trim().toLowerCase()}%`);
     }
 
     const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
     const rows = this.db
       .prepare(
-        `SELECT conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, summary
+        `SELECT conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count
          FROM sessions
          ${where}
          ORDER BY updated_at DESC
@@ -566,7 +699,6 @@ export class MemoryHistoryStore {
       internal: number;
       entry_count: number;
       tool_call_count: number;
-      summary: string;
     }>;
 
     return rows.map((row) => ({
@@ -578,11 +710,63 @@ export class MemoryHistoryStore {
       internal: row.internal === 1,
       entryCount: row.entry_count,
       toolCallCount: row.tool_call_count,
-      summary: row.summary,
     }));
   }
 
-  /** L2 full-text search across all raw messages, tool calls, and tool results. */
+  /** Syncs embeddings for recent L2 raw entries when an EmbeddingProvider is configured. */
+  async syncEmbeddings(): Promise<void> {
+    const provider = this.embeddingProvider;
+    if (!this.db || !provider) return;
+    const db = this.db;
+
+    db.prepare("DELETE FROM entry_vectors WHERE provider <> ? OR dim <> ?").run(provider.id, provider.dim);
+
+    const missing = db
+      .prepare(
+        `SELECT e.conversation_id, e.entry_id, e.content
+         FROM entries e
+         LEFT JOIN entry_vectors v
+           ON v.conversation_id = e.conversation_id AND v.entry_id = e.entry_id
+         WHERE v.conversation_id IS NULL
+         ORDER BY e.created_at DESC, e.entry_id DESC
+         LIMIT ?`,
+      )
+      .all(MAX_EMBED_ENTRIES) as Array<{ conversation_id: string; entry_id: number; content: string }>;
+
+    if (missing.length === 0) return;
+
+    const upsert = db.prepare(
+      `INSERT OR REPLACE INTO entry_vectors (conversation_id, entry_id, provider, dim, vector, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+
+    const now = Date.now();
+    for (let i = 0; i < missing.length; i += EMBED_BATCH) {
+      const batch = missing.slice(i, i + EMBED_BATCH);
+      const texts = batch.map((row) => row.content.slice(0, MAX_EMBED_TEXT_CHARS));
+      let vectors: readonly (readonly number[])[] | undefined;
+      try {
+        vectors = await provider.embed(texts);
+      } catch {
+        return;
+      }
+      if (!vectors) return;
+      db.exec("BEGIN");
+      try {
+        for (let j = 0; j < batch.length; j++) {
+          const vec = vectors[j];
+          if (!vec || vec.length !== provider.dim) continue;
+          upsert.run(batch[j]!.conversation_id, batch[j]!.entry_id, provider.id, provider.dim, toBlob(vec), now);
+        }
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    }
+  }
+
+  /** Synchronous keyword/FTS5 search across raw L2 entries. */
   searchHistory(
     query: string,
     options: {
@@ -644,7 +828,6 @@ export class MemoryHistoryStore {
       }
     }
 
-    // Fallback to case-insensitive LIKE for CJK substrings, punctuation/flags, or empty FTS hits.
     if (rows.length === 0) {
       const terms = trimmed
         .toLowerCase()
@@ -678,7 +861,107 @@ export class MemoryHistoryStore {
       isError: row.is_error === 1,
       createdAt: row.created_at,
       snippet: makeSnippet(row.content, trimmed),
+      matchType: "keyword",
     }));
+  }
+
+  /**
+   * Hybrid L2 search: exact FTS5/LIKE keyword hits first, then embedding cosine
+   * similarity rescue for fuzzy / life-side / paraphrased queries.
+   */
+  async searchHistoryAsync(
+    query: string,
+    options: {
+      readonly limit?: number;
+      readonly conversationId?: string;
+      readonly role?: HistoryRole;
+      readonly toolName?: string;
+    } = {},
+  ): Promise<HistorySearchHit[]> {
+    const limit = Math.min(50, Math.max(1, options.limit ?? 10));
+    const keywordHits = this.searchHistory(query, options);
+    const provider = this.embeddingProvider;
+    if (!this.db || !provider || keywordHits.length >= limit) {
+      return keywordHits;
+    }
+
+    const trimmed = query.trim();
+    if (trimmed.length === 0) return keywordHits;
+
+    await this.syncEmbeddings();
+
+    let queryVector: readonly number[] | undefined;
+    try {
+      const embedded = await provider.embed([trimmed.slice(0, MAX_EMBED_TEXT_CHARS)]);
+      queryVector = embedded?.[0];
+    } catch {
+      return keywordHits;
+    }
+    if (!queryVector || queryVector.length !== provider.dim) return keywordHits;
+
+    const extraClauses: string[] = ["v.provider = ?", "v.dim = ?"];
+    const extraParams: Array<string | number> = [provider.id, provider.dim];
+    if (options.conversationId) {
+      extraClauses.push("e.conversation_id = ?");
+      extraParams.push(options.conversationId);
+    }
+    if (options.role) {
+      extraClauses.push("e.role = ?");
+      extraParams.push(options.role);
+    }
+    if (options.toolName) {
+      extraClauses.push("LOWER(COALESCE(e.tool_name, '')) LIKE ?");
+      extraParams.push(`%${options.toolName.toLowerCase()}%`);
+    }
+
+    const candidates = this.db
+      .prepare(
+        `SELECT e.conversation_id, s.title, e.entry_id, e.role, e.tool_name, e.is_error, e.content, e.created_at, v.vector
+         FROM entry_vectors v
+         JOIN entries e ON e.conversation_id = v.conversation_id AND e.entry_id = v.entry_id
+         LEFT JOIN sessions s ON s.conversation_id = e.conversation_id
+         WHERE ${extraClauses.join(" AND ")}`,
+      )
+      .all(...extraParams) as Array<{
+      conversation_id: string;
+      title: string | null;
+      entry_id: number;
+      role: HistoryRole;
+      tool_name: string | null;
+      is_error: number;
+      content: string;
+      created_at: number;
+      vector: Uint8Array;
+    }>;
+
+    const seen = new Set(keywordHits.map((h) => `${h.conversationId}:${h.entryId}`));
+    const semanticScored: Array<{ hit: HistorySearchHit; score: number }> = [];
+
+    for (const row of candidates) {
+      const key = `${row.conversation_id}:${row.entry_id}`;
+      if (seen.has(key)) continue;
+      const sim = cosineSimilarity(queryVector, fromBlob(row.vector));
+      if (sim < MIN_SEMANTIC_SIMILARITY) continue;
+      semanticScored.push({
+        score: sim,
+        hit: {
+          conversationId: row.conversation_id,
+          sessionTitle: row.title ?? row.conversation_id,
+          entryId: row.entry_id,
+          role: row.role,
+          ...(row.tool_name ? { toolName: row.tool_name } : {}),
+          isError: row.is_error === 1,
+          createdAt: row.created_at,
+          snippet: makeSnippet(row.content, trimmed),
+          matchType: "semantic",
+          score: Number(sim.toFixed(3)),
+        },
+      });
+    }
+
+    semanticScored.sort((a, b) => b.score - a.score || b.hit.createdAt - a.hit.createdAt);
+    const remaining = limit - keywordHits.length;
+    return [...keywordHits, ...semanticScored.slice(0, remaining).map((s) => s.hit)];
   }
 
   /** L2 raw session reader: read raw entries from a specific conversation. */
@@ -695,7 +978,7 @@ export class MemoryHistoryStore {
     const limit = Math.min(100, Math.max(1, options.limit ?? 20));
     const sessionRow = this.db
       .prepare(
-        `SELECT conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, summary
+        `SELECT conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count
          FROM sessions WHERE conversation_id = ?`,
       )
       .get(conversationId) as
@@ -708,7 +991,6 @@ export class MemoryHistoryStore {
           internal: number;
           entry_count: number;
           tool_call_count: number;
-          summary: string;
         }
       | undefined;
 
@@ -790,7 +1072,6 @@ export class MemoryHistoryStore {
               internal: sessionRow.internal === 1,
               entryCount: sessionRow.entry_count,
               toolCallCount: sessionRow.tool_call_count,
-              summary: sessionRow.summary,
             },
           }
         : {}),
@@ -807,7 +1088,7 @@ export class MemoryHistoryStore {
     };
   }
 
-  /** L2 read-only SQL query against `sessions`, `entries`, and `entries_fts`. */
+  /** L2 read-only SQL query against `state_memory`, `sessions`, `entries`, and `entries_fts`. */
   querySql(rawSql: string, options: { readonly limit?: number } = {}): HistorySqlResult {
     if (!this.db) throw new Error("History store is not open.");
     const validation = validateReadOnlySql(rawSql);

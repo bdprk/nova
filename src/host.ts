@@ -384,7 +384,9 @@ export class AgentHost {
         candidates: config.rerankCandidates,
       },
     });
-    const memoryHistory = new MemoryHistoryStore(join(config.dataDir, "memory-history.sqlite"));
+    const memoryHistory = new MemoryHistoryStore(join(config.dataDir, "memory-history.sqlite"), {
+      ...(memorySearch.index?.provider !== undefined ? { embeddingProvider: memorySearch.index.provider } : {}),
+    });
     memoryHistory.open();
     const codemodeSandbox = new CodemodeSandbox({
       memoryLimitBytes: 128 * 1024 * 1024,
