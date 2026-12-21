@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { EntryRecord } from "@earendil-works/pi-durable";
+import { createHashEmbeddingProvider, type EmbeddingProvider } from "./embeddings.ts";
 import { extractHistoryEntry, MemoryHistoryStore, validateReadOnlySql } from "./history.ts";
 
 function makeEntry(id: number, kind: string, model0?: Record<string, unknown>, data?: Record<string, unknown>): EntryRecord {
@@ -106,13 +107,12 @@ test("MemoryHistoryStore supports L1 listSessions, L2 searchHistory (FTS + CJK),
     await store.sync();
     assert.equal(readCount, 4); // only conv-c had entry_count === 0
 
-    // L1: listSessions
+    // L2: listSessions (metadata only, no summary)
     const sessions = store.listSessions();
     assert.equal(sessions.length, 2);
     assert.equal(sessions[0]?.conversationId, "conv-b");
     assert.equal(sessions[1]?.conversationId, "conv-a");
     assert.equal(sessions[1]?.toolCallCount, 1);
-    assert.match(sessions[1]?.summary ?? "", /内存泄漏/);
 
     const filtered = store.listSessions({ query: "leak" });
     assert.equal(filtered.length, 1);
@@ -146,6 +146,77 @@ test("MemoryHistoryStore supports L1 listSessions, L2 searchHistory (FTS + CJK),
     assert.equal(sqlRes.rows[0]?.cnt, 2);
 
     assert.throws(() => store.querySql("DELETE FROM entries"), /read-only/i);
+  } finally {
+    store.close();
+  }
+});
+
+test("L1 State Memory KV updates values in place and tracks revisions", () => {
+  const store = new MemoryHistoryStore(":memory:");
+  store.open();
+  try {
+    const created = store.setState("current_project", "nova memory refactor", { category: "work", now: 1000 });
+    assert.equal(created.key, "current_project");
+    assert.equal(created.value, "nova memory refactor");
+    assert.equal(created.category, "work");
+    assert.equal(created.revision, 1);
+
+    // Updating only value preserves category and increments revision
+    const updated = store.setState("current_project", "nova desktop release", { now: 2000 });
+    assert.equal(updated.value, "nova desktop release");
+    assert.equal(updated.category, "work");
+    assert.equal(updated.revision, 2);
+
+    store.setState("life.sleep_schedule", "23:30 - 07:30", { category: "life", now: 3000 });
+    assert.equal(store.listStates({ category: "life" }).length, 1);
+    assert.equal(store.listStates({ prefix: "life." }).length, 1);
+    assert.equal(store.getState("life.sleep_schedule")?.value, "23:30 - 07:30");
+
+    assert.equal(store.deleteState("current_project"), true);
+    assert.equal(store.getState("current_project"), undefined);
+    assert.equal(store.deleteState("current_project"), false);
+  } finally {
+    store.close();
+  }
+});
+
+test("L2 searchHistoryAsync rescues fuzzy life-side queries via embeddings", async () => {
+  // Deterministic semantic provider mapping related life concepts to close vectors
+  const semanticProvider: EmbeddingProvider = {
+    id: "test-semantic",
+    kind: "semantic",
+    dim: 2,
+    embed: async (texts) =>
+      texts.map((t) => {
+        if (/coffee|latte|espresso|咖啡|拿铁/i.test(t)) return [1, 0];
+        if (/gym|workout|running|健身|跑步/i.test(t)) return [0, 1];
+        return [0.1, 0.1];
+      }),
+  };
+
+  const store = new MemoryHistoryStore(":memory:", { embeddingProvider: semanticProvider });
+  store.open();
+  try {
+    store.ingestSession(
+      { id: "life-1", title: "Daily Chat", createdAt: 1000, updatedAt: 2000 },
+      [
+        makeEntry(1, "pi.user", { content: "今天下午在楼下喝了一杯冰拿铁，味道不错", timestamp: 1000 }),
+        makeEntry(2, "pi.user", { content: "晚上去健身房跑了五公里", timestamp: 2000 }),
+      ],
+    );
+
+    // Query uses "espresso" (no keyword overlap with "冰拿铁"), rescued by embedding cosine similarity
+    const hits = await store.searchHistoryAsync("espresso");
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0]?.entryId, 1);
+    assert.equal(hits[0]?.matchType, "semantic");
+    assert.ok((hits[0]?.score ?? 0) >= 0.9);
+
+    // Also verify built-in hash embedding provider works end-to-end
+    store.setEmbeddingProvider(createHashEmbeddingProvider());
+    const hashHits = await store.searchHistoryAsync("冰拿铁");
+    assert.equal(hashHits.length, 1);
+    assert.equal(hashHits[0]?.matchType, "keyword");
   } finally {
     store.close();
   }
