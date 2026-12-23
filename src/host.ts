@@ -54,7 +54,7 @@ import { createFilesExtension } from "./extensions/files.ts";
 import { createCanvasExtension } from "./extensions/canvases.ts";
 import { ApprovalDecision, computeApprovalActionId } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
-import { createPersonaExtension } from "./extensions/persona.ts";
+import { createClockExtension, createPersonaExtension } from "./extensions/persona.ts";
 import { loadPersona, resolvePersona, savePersona, type PersonaProfile, type PersonaRef } from "./persona/store.ts";
 import { createWebExtension } from "./extensions/web.ts";
 import { RoutineExtension, RoutineTask, nextRunAt, validateSchedule, type RoutineInput } from "./extensions/routines.ts";
@@ -554,6 +554,8 @@ export class AgentHost {
     });
     host.handoffs = handoffs;
     registry.install(createAskBotExtension(handoffs));
+    // Last: wall clock must not break the cacheable prompt prefix.
+    registry.install(createClockExtension());
     await host.ensureDocs();
     await host.feedback.resumePending();
     await host.migrateMemory();
