@@ -172,13 +172,15 @@ test("data timestamps are used when the message has none", () => {
   const timeline = buildTimeline([
     entry({ id: 1, kind: "app.routine", data: { title: "Run", runAt: 777 } }),
     entry({ id: 2, kind: "app.reminder", data: { text: "Ping", firedAt: 555 } }),
+    entry({ id: 3, kind: "app.canvas", data: { title: "Board", at: 999 } }),
+    entry({ id: 4, kind: "app.goal", data: { title: "Ship", at: 444 } }),
   ]);
   assert.deepEqual(
     timeline.items.map((item) => item.at),
-    [777, 555],
+    [777, 555, 999, 444],
   );
-  assert.equal(timeline.firstAt, 555);
-  assert.equal(timeline.lastAt, 777);
+  assert.equal(timeline.firstAt, 444);
+  assert.equal(timeline.lastAt, 999);
 });
 
 test("error tool results set isError and count in errors", () => {
