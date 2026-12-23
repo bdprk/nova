@@ -1069,6 +1069,13 @@
         });
         els.messageList.append(thinkingEl);
         if (following) followLatest();
+      } else if (els.messageList.lastElementChild !== thinkingEl) {
+        // A real transcript entry (or its date separator) can be appended after
+        // the optimistic user bubble. Keep the live thinking row below it so the
+        // order is always: user turn, thinking/answer, never thinking above
+        // the message that caused it.
+        els.messageList.append(thinkingEl);
+        if (following) followLatest();
       }
       const labelEl = thinkingEl.querySelector(".bloub-thinking-label");
       if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
