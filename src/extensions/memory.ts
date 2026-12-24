@@ -40,11 +40,88 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
   const historyTools = history
     ? [
         defineTool({
+          name: "set_state",
+          description:
+            "L1 State Memory (KV): set or update a mutable key-value state entry. Use L1 for things that change over time where the key stays stable and only the value updates (e.g. current_project, sleep_schedule, location, active_goal, health_status). For permanent profile/preferences use remember (L0).",
+          parameters: obj({
+            key: str({ description: "Stable state key (e.g. current_project, location, sleep_schedule).", minLength: 1, maxLength: 120 }),
+            value: str({ description: "Current value for this key.", minLength: 1, maxLength: 2000 }),
+            category: opt(str({ description: "Optional category (e.g. work, life, health, general).", maxLength: 40 })),
+          }),
+          replay: "safe",
+          execute: async (args, api) => {
+            const entry = history.setState(args.key, args.value, {
+              ...(args.category !== undefined ? { category: args.category } : {}),
+              now: api.now(),
+            });
+            return {
+              output: [{ type: "text", text: `Updated L1 state [${entry.key}] = ${entry.value} (rev ${entry.revision}).` }],
+              details: { key: entry.key, category: entry.category, revision: entry.revision },
+            };
+          },
+        }),
+        defineTool({
+          name: "get_state",
+          description:
+            "L1 State Memory (KV): read one state key or list current mutable state entries by category or key prefix.",
+          parameters: obj({
+            key: opt(str({ description: "Exact key to read; omit to list states." })),
+            category: opt(str({ description: "Optional category filter when listing." })),
+            prefix: opt(str({ description: "Optional key prefix filter when listing." })),
+            limit: opt(int({ minimum: 1, maximum: 100, description: "Max entries to return when listing (default 50)." })),
+          }),
+          execute: async (args) => {
+            if (args.key !== undefined && args.key.trim().length > 0) {
+              const entry = history.getState(args.key);
+              if (!entry) {
+                return {
+                  output: [{ type: "text", text: `No L1 state found for key "${args.key}".` }],
+                  details: { count: 0 },
+                };
+              }
+              return {
+                output: [{ type: "text", text: `[${entry.key}] (${entry.category}, rev ${entry.revision}): ${entry.value}` }],
+                details: { count: 1 },
+              };
+            }
+            const states = history.listStates({
+              ...(args.category !== undefined ? { category: args.category } : {}),
+              ...(args.prefix !== undefined ? { prefix: args.prefix } : {}),
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            });
+            if (states.length === 0) {
+              return {
+                output: [{ type: "text", text: "No L1 state entries yet." }],
+                details: { count: 0 },
+              };
+            }
+            const lines = states.map((s) => `- ${s.key} = ${s.value} (${s.category}, rev ${s.revision})`);
+            return {
+              output: [{ type: "text", text: `L1 State Memory (${states.length}):\n${lines.join("\n")}` }],
+              details: { count: states.length },
+            };
+          },
+        }),
+        defineTool({
+          name: "delete_state",
+          description: "L1 State Memory (KV): delete an obsolete state key.",
+          parameters: obj({
+            key: str({ description: "Exact state key to delete.", minLength: 1, maxLength: 120 }),
+          }),
+          replay: "safe",
+          execute: async (args) => {
+            const removed = history.deleteState(args.key);
+            return removed
+              ? { output: [{ type: "text", text: `Deleted L1 state "${args.key}".` }], details: { removed: true as boolean } }
+              : { isError: true, output: [{ type: "text", text: `No L1 state found for key "${args.key}".` }], details: { removed: false as boolean } };
+          },
+        }),
+        defineTool({
           name: "list_sessions",
           description:
-            "L1 memory directory: list historical conversation sessions (newest first) with titles, timestamps, entry/tool counts, and first-message previews. Use this to locate relevant past sessions before reading or searching them.",
+            "L2 session index: list historical conversation sessions (newest first) with titles, timestamps, and entry/tool counts.",
           parameters: obj({
-            query: opt(str({ description: "Optional substring filter on session title or preview." })),
+            query: opt(str({ description: "Optional substring filter on session title." })),
             limit: opt(int({ minimum: 1, maximum: 50, description: "Max sessions to return (default 20)." })),
             offset: opt(int({ minimum: 0, description: "Pagination offset (default 0)." })),
             include_archived: opt(bool({ description: "Include archived sessions (default false)." })),
@@ -65,8 +142,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
             }
             const lines = sessions.map((s) => {
               const updated = new Date(s.updatedAt).toISOString();
-              const preview = s.summary ? ` — ${s.summary}` : "";
-              return `- [${s.conversationId}] "${s.title}" (${updated}, ${s.entryCount} entries, ${s.toolCallCount} tool calls)${preview}`;
+              return `- [${s.conversationId}] "${s.title}" (${updated}, ${s.entryCount} entries, ${s.toolCallCount} tool calls)`;
             });
             return {
               output: [{ type: "text", text: `Historical sessions (${sessions.length}):\n${lines.join("\n")}` }],
@@ -77,9 +153,9 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
         defineTool({
           name: "search_history",
           description:
-            "L2 full-text search across all raw historical messages, tool calls (including exact commands/arguments), and tool results stored in SQLite. Use this when you need exact details, commands, error messages, or past tool outputs that are not in L0 memory.",
+            "L2 hybrid search across all raw historical messages, tool calls (including exact commands/arguments), and tool results in SQLite. Combines exact FTS5/keyword search with embedding semantic fuzzy search (great for life-side or paraphrased queries).",
           parameters: obj({
-            query: str({ description: "Keywords, command flags, error text, or phrase to search for.", minLength: 1 }),
+            query: str({ description: "Keywords, command flags, error text, or fuzzy description to search for.", minLength: 1 }),
             conversation_id: opt(str({ description: "Optional conversation ID to restrict search to." })),
             role: opt(oneOf(HISTORY_ROLES, { description: "Optional role filter: user, assistant, tool_result, or event." })),
             tool_name: opt(str({ description: "Optional tool name filter (e.g. bash, read_file)." })),
@@ -87,7 +163,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
           }),
           execute: async (args) => {
             await history.sync();
-            const hits = history.searchHistory(args.query, {
+            const hits = await history.searchHistoryAsync(args.query, {
               ...(args.conversation_id !== undefined ? { conversationId: args.conversation_id } : {}),
               ...(args.role !== undefined ? { role: args.role as HistoryRole } : {}),
               ...(args.tool_name !== undefined ? { toolName: args.tool_name } : {}),
@@ -103,7 +179,8 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
               const at = h.createdAt > 0 ? new Date(h.createdAt).toISOString() : "unknown-time";
               const tool = h.toolName ? ` tool=${h.toolName}` : "";
               const err = h.isError ? " [error]" : "";
-              return `- [${h.conversationId}#${h.entryId}] (${h.role}${tool}${err}, ${at}, "${h.sessionTitle}"): ${h.snippet}`;
+              const match = h.matchType === "semantic" ? ` [semantic ${h.score ?? ""}]` : "";
+              return `- [${h.conversationId}#${h.entryId}] (${h.role}${tool}${err}${match}, ${at}, "${h.sessionTitle}"): ${h.snippet}`;
             });
             return {
               output: [{ type: "text", text: `History matches for "${args.query}" (${hits.length}):\n${lines.join("\n")}` }],
@@ -154,7 +231,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
         defineTool({
           name: "query_memory_sql",
           description:
-            "L2 read-only SQL query against the SQLite history database. Available tables: sessions(conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, summary), entries(conversation_id, entry_id, kind, role, tool_name, is_error, content, created_at), entries_fts(conversation_id, entry_id, role, tool_name, content). Only SELECT/WITH/EXPLAIN queries are allowed.",
+            "L2 read-only SQL query against the SQLite memory database. Available tables: state_memory(key, value, category, updated_at, revision), sessions(conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count), entries(conversation_id, entry_id, kind, role, tool_name, is_error, content, created_at), entries_fts(conversation_id, entry_id, role, tool_name, content). Only SELECT/WITH/EXPLAIN queries are allowed.",
           parameters: obj({
             sql: str({ description: "Read-only SQL SELECT/WITH query.", minLength: 1, maxLength: 4000 }),
             limit: opt(int({ minimum: 1, maximum: 100, description: "Max rows to return (default 50)." })),
@@ -193,19 +270,30 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
     section("memory", async (input, context) => {
       const state = await input.read.snapshot(MemoryDoc, context);
       const items = state?.items ?? [];
+      const l1States = history ? history.listStates({ limit: 30 }) : [];
       const guidance = [
         "You have a 3-tier durable long-term memory system:",
-        "L0 (Cached profile & preferences): Curated facts, preferences, people, projects, and decisions shown below and searchable via recall(query). Use remember(text, kind, tags, scope) only for stable preferences, facts, or decisions worth keeping across chats. Do not store secrets, credentials, or one-off task details.",
+        "L0 (Stable profile & preferences): Rarely-changing facts, preferences, people, and decisions shown below and searchable via recall(query). Use remember(text, kind, tags, scope) for durable, long-lived knowledge. Do not store secrets or credentials.",
         ...(history
           ? [
-              "L1 (Session directory): Use list_sessions() to browse past conversations by title, date, and preview.",
-              "L2 (Full raw SQLite history): Every past message, tool call, and tool output is preserved verbatim in SQLite. Use search_history(query) for full-text search, read_session(conversation_id, around_entry_id) to inspect raw context, or query_memory_sql(sql) for read-only SQL queries over sessions and entries.",
+              "L1 (Mutable State Memory KV): Key-value state where keys stay stable and values update over time (e.g. current_project, location, sleep_schedule, active_plan). Use set_state(key, value, category), get_state(key), and delete_state(key).",
+              "L2 (Full raw SQLite history + embeddings): Every past message, tool call, and tool output is preserved verbatim without lossy summaries. Use search_history(query) (FTS5 + embedding fuzzy search for both technical and life-side queries), read_session(conversation_id, around_entry_id), list_sessions(), or query_memory_sql(sql).",
             ]
           : []),
         "Recall already respects scope boundaries: account, group, bot, and conversation.",
       ].join(" ");
-      if (items.length === 0) return `${guidance}\n\nNo saved L0 memories yet.`;
-      return `${guidance}\n\nSaved L0 memories (newest first):\n${recentItems(items).map(formatMemoryItem).join("\n")}`;
+      const parts: string[] = [guidance];
+      if (items.length === 0) {
+        parts.push("No saved L0 memories yet.");
+      } else {
+        parts.push(`Saved L0 memories (newest first):\n${recentItems(items).map(formatMemoryItem).join("\n")}`);
+      }
+      if (l1States.length > 0) {
+        parts.push(
+          `Current L1 state memory:\n${l1States.map((s) => `- ${s.key} = ${s.value} (${s.category})`).join("\n")}`,
+        );
+      }
+      return parts.join("\n\n");
     }),
   ],
   tools: [
