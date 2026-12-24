@@ -1,4 +1,5 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import {
   McpClient,
   StdioTransport,
@@ -221,6 +222,42 @@ export class McpManager {
 
   getLoadError(): string | undefined {
     return this.loadError;
+  }
+
+  /**
+   * Adds or replaces one server in the same `mcpServers` file an operator can
+   * edit by hand, then reloads. Used by the Settings → MCP form.
+   */
+  async saveServer(name: string, entry: Record<string, unknown>): Promise<void> {
+    const clean = name.trim();
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(clean)) {
+      throw new Error("MCP 服务器名称只能包含字母、数字、横线和下划线（1-64 位）。");
+    }
+    const config = await this.readConfigObject();
+    config.mcpServers[clean] = entry;
+    await mkdir(dirname(this.configPath), { recursive: true });
+    await writeFile(this.configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    await this.load();
+  }
+
+  async removeServer(name: string): Promise<void> {
+    const config = await this.readConfigObject();
+    if (!(name in config.mcpServers)) throw new NotFoundError(`Unknown MCP server "${name}"`);
+    delete config.mcpServers[name];
+    await writeFile(this.configPath, `${JSON.stringify(config, null, 2)}\n`, "utf8");
+    await this.load();
+  }
+
+  private async readConfigObject(): Promise<{ mcpServers: Record<string, unknown> }> {
+    try {
+      const text = (await readFile(this.configPath, "utf8")).replace(/^\uFEFF/, "");
+      const parsed = JSON.parse(text) as unknown;
+      if (!isRecord(parsed) || !isRecord(parsed.mcpServers)) return { mcpServers: {} };
+      return { mcpServers: { ...parsed.mcpServers } };
+    } catch (error) {
+      if (isMissing(error)) return { mcpServers: {} };
+      throw error;
+    }
   }
 
   async connect(name?: string): Promise<void> {

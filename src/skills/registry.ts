@@ -22,6 +22,14 @@ export type SkillError = {
   error: string;
 };
 
+/** A skill id is already taken; the API maps this to 409. */
+export class SkillAlreadyExistsError extends Error {
+  constructor(id: string) {
+    super(`Skill "${id}" already exists.`);
+    this.name = "SkillAlreadyExistsError";
+  }
+}
+
 const ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const MAX_ID_LENGTH = 64;
 const SKILL_FILE = "SKILL.md";
@@ -373,11 +381,11 @@ export class SkillRegistry {
     let id: string;
     if (input.id !== undefined && input.id.trim().length > 0) {
       id = sanitizeId(input.id);
-      if (await this.exists(id)) throw new Error(`Skill "${id}" already exists.`);
+      if (await this.exists(id)) throw new SkillAlreadyExistsError(id);
     } else {
       const base = slugify(name) || `skill-${randomUUID().slice(0, 8)}`;
       id = base;
-      if (await this.exists(id)) throw new Error(`Skill "${id}" already exists.`);
+      if (await this.exists(id)) throw new SkillAlreadyExistsError(id);
     }
 
     const dir = join(this.rootDir, id);

@@ -334,7 +334,7 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     baseUrl: process.env.NOVA_BASE_URL ?? file.baseUrl ?? stored.baseUrl,
     apiKey: process.env.NOVA_API_KEY ?? file.apiKey ?? stored.apiKey,
     modelWire: modelWire(process.env.NOVA_MODEL_WIRE ?? file.modelWire ?? stored.wire),
-    thinkingLevel: thinkingLevel(process.env.NOVA_THINKING ?? file.thinking, "medium"),
+    thinkingLevel: thinkingLevel(process.env.NOVA_THINKING ?? file.thinking, "low"),
     displayName: process.env.NOVA_DISPLAY_NAME ?? file.displayName ?? "there",
     persona: process.env.NOVA_PERSONA ?? file.persona,
     allowPrivateFetch: (process.env.NOVA_ALLOW_PRIVATE_FETCH ?? String(file.allowPrivateFetch ?? false)) === "true",
