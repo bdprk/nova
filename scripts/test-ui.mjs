@@ -599,6 +599,21 @@ try {
   check("the bot rail lists the group and its bots", rail.rows, 4);
   check("the topbar shows the group", rail.label, "Desk");
   check("the switcher lists the group, the default and both bots", rail.menuRows, 4);
+  const picker = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#newChat")?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#botPickerModal")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const modal = document.querySelector("#botPickerModal");
+      const labels = modal ? [...modal.querySelectorAll(".bot-switch-row strong")].map((node) => node.textContent || "") : [];
+      modal?.close();
+      return labels;
+    })()`,
+  );
+  check("the new-chat picker offers the default bot", picker.some((label) => label === "nova" || label.includes("默认")), true);
   check("bot rows render real SVG faces", rail.faces >= 3, true);
   check("the group row stacks member faces", rail.groupFaces >= 1, true);
   const groupEditorBots = await evaluate(
