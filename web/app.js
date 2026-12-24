@@ -4169,7 +4169,10 @@
     const editing = Boolean(group);
     const draft = group || { name: "", description: "", botIds: [], defaultBotId: "" };
     const selected = new Set(draft.botIds || []);
-    const selectedBots = state.bots.filter((bot) => selected.has(bot.id));
+    // The implicit default bot is not stored in the account's bot list, so the
+    // group API rejects it as a member. Do not offer it in the editor.
+    const groupBots = state.bots.filter((bot) => !bot.isDefault);
+    const selectedBots = groupBots.filter((bot) => selected.has(bot.id));
     return `<div class="bot-editor apple-subview" id="groupEditor">
       <div class="subview-nav">
         <button type="button" class="subview-back" id="groupBack" aria-label="返回我的 Bot">
@@ -4198,9 +4201,9 @@
           </div>
           <div class="group-members">
             ${
-              state.bots.length === 0
+              groupBots.length === 0
                 ? '<div class="empty-note">先创建一个 Bot，再建群聊。</div>'
-                : state.bots
+                : groupBots
                     .map(
                       (bot) => `<label class="group-member${selected.has(bot.id) ? " is-selected" : ""}">
                         <span class="group-member-avatar">${botAvatar(bot, "sm")}</span>
