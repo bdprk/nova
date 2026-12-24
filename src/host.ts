@@ -1045,7 +1045,7 @@ export class AgentHost {
   ): Promise<{ submissionId: string; conversationId: string }> {
     const conv = await this.conversation(rawId);
     const text = await this.routeGroupMessage(rawId, content.trim());
-    if (text.length === 0) throw new Error("Message is empty");
+    if (text.length === 0) throw new HttpError(400, "Message is empty");
     // A group keeps several speakers in one transcript. Record who holds the
     // floor before the turn, so a later mention cannot retroactively relabel
     // the answers that came before it.
@@ -1084,7 +1084,7 @@ export class AgentHost {
   ): Promise<AskResult> {
     const conv = await this.conversation(rawId);
     const text = await this.routeGroupMessage(rawId, content.trim());
-    if (text.length === 0) throw new Error("Message is empty");
+    if (text.length === 0) throw new HttpError(400, "Message is empty");
     // A group keeps several speakers in one transcript. Record who holds the
     // floor before the turn, so a later mention cannot retroactively relabel
     // the answers that came before it.
@@ -1150,7 +1150,11 @@ export class AgentHost {
     const agent = await conv.agent(this.context);
     const provider = change.provider ?? agent.model?.provider ?? this.setup.providerId;
     const modelId = change.modelId ?? agent.model?.modelId ?? this.setup.modelId;
-    assertModel(this.setup, provider, modelId);
+    try {
+      assertModel(this.setup, provider, modelId);
+    } catch (error) {
+      throw new HttpError(400, error instanceof Error ? error.message : String(error));
+    }
     const thinking = change.thinkingLevel as never | undefined;
     await conv.configure(
       {
@@ -1236,7 +1240,7 @@ export class AgentHost {
     } = {},
   ): Promise<MemoryItem> {
     const clean = text.trim();
-    if (clean.length === 0) throw new Error("Memory text is empty");
+    if (clean.length === 0) throw new HttpError(400, "Memory text is empty");
     const now = Date.now();
     const kind = options.kind ?? "fact";
     // A narrower scope needs an owner, and the drawer does not know the bot or
@@ -1315,7 +1319,7 @@ export class AgentHost {
       if (!item) return;
       if (change.text !== undefined) {
         const clean = change.text.trim();
-        if (clean.length === 0) throw new Error("Memory text is empty");
+        if (clean.length === 0) throw new HttpError(400, "Memory text is empty");
         item.text = clean;
       }
       if (change.tags !== undefined) item.tags = [...new Set(change.tags.map((tag) => tag.trim()).filter(Boolean))];
@@ -1730,9 +1734,9 @@ export class AgentHost {
   async addReminder(rawId: string, text: string, dueAt: number): Promise<ReminderItem> {
     const conv = await this.conversation(rawId);
     const clean = text.trim();
-    if (clean.length === 0) throw new Error("Reminder text is empty");
+    if (clean.length === 0) throw new HttpError(400, "Reminder text is empty");
     const now = Date.now();
-    if (!Number.isFinite(dueAt) || dueAt <= now) throw new Error("Reminder time must be in the future");
+    if (!Number.isFinite(dueAt) || dueAt <= now) throw new HttpError(400, "Reminder time must be in the future");
     const input: ReminderInput = { id: randomUUID(), text: clean, dueAt, createdAt: now };
     const item = await this.harness.commit(async (tx) => {
       const taskId = await tx.createTask(ReminderTask, input, {
@@ -1785,12 +1789,12 @@ export class AgentHost {
     const now = Date.now();
     const cleanTitle = title.trim();
     const cleanPrompt = prompt.trim();
-    if (cleanTitle.length === 0) throw new Error("Routine title is empty");
-    if (cleanPrompt.length === 0) throw new Error("Routine prompt is empty");
+    if (cleanTitle.length === 0) throw new HttpError(400, "Routine title is empty");
+    if (cleanPrompt.length === 0) throw new HttpError(400, "Routine prompt is empty");
     const problem = validateSchedule(schedule, now);
-    if (problem) throw new Error(problem);
+    if (problem) throw new HttpError(400, problem);
     const firstRunAt = nextRunAt(schedule, now + 1_000);
-    if (firstRunAt === undefined) throw new Error("Could not compute the first run");
+    if (firstRunAt === undefined) throw new HttpError(400, "Could not compute the first run");
     const input: RoutineInput = {
       id: randomUUID(),
       conversationId: Number(conv.id),
@@ -1889,7 +1893,7 @@ export class AgentHost {
     const state = await this.harness.snapshot(ApprovalsDoc, this.context);
     const item = state?.items.find((candidate) => candidate.id === id);
     if (!item) throw new NotFoundError("Unknown approval");
-    if (item.status !== "pending") throw new Error(`Approval is already ${item.status}`);
+    if (item.status !== "pending") throw new HttpError(409, `Approval is already ${item.status}`);
     const actualActionId = computeApprovalActionId(item.tool, item.summary, item.arguments);
     if (item.actionId && item.actionId !== actualActionId) {
       throw new HttpError(409, "Approval action hash mismatch");
@@ -2196,9 +2200,9 @@ export class AgentHost {
     const now = Date.now();
     const state = await this.harness.snapshot(GoalsDoc, this.context);
     const active = (state?.items ?? []).filter((item) => item.status === "active" || item.status === "paused");
-    if (active.length >= MAX_GOALS) throw new Error(`Too many active goals (limit ${MAX_GOALS}).`);
+    if (active.length >= MAX_GOALS) throw new HttpError(409, `Too many active goals (limit ${MAX_GOALS}).`);
     const criteria = (input.criteria ?? []).map((text) => text.trim()).filter((text) => text.length > 0);
-    if (criteria.length > MAX_CRITERIA) throw new Error(`At most ${MAX_CRITERIA} criteria are allowed.`);
+    if (criteria.length > MAX_CRITERIA) throw new HttpError(400, `At most ${MAX_CRITERIA} criteria are allowed.`);
     const goal = createGoal(
       {
         title: input.title,
@@ -2277,13 +2281,13 @@ export class AgentHost {
   async addGoalEvidence(id: string, text: string, kind: "note" | "link" | "file" | "check" = "note"): Promise<GoalItem> {
     return this.mutateGoal(id, (goal) => {
       const state = goal.evidence.length;
-      if (state >= MAX_EVIDENCE) throw new Error(`At most ${MAX_EVIDENCE} evidence items are allowed.`);
+      if (state >= MAX_EVIDENCE) throw new HttpError(400, `At most ${MAX_EVIDENCE} evidence items are allowed.`);
       return addEvidence(goal, { id: randomUUID(), text, kind, at: Date.now() });
     });
   }
 
   async setGoalStatus(id: string, status: GoalStatus, note?: string): Promise<GoalItem> {
-    if (!GOAL_STATUSES.includes(status)) throw new Error(`Unknown goal status: ${status}`);
+    if (!GOAL_STATUSES.includes(status)) throw new HttpError(400, `Unknown goal status: ${status}`);
     const updated = await this.mutateGoal(id, (goal) => setStatus(goal, status, Date.now(), note), {
       announce: true,
     });
@@ -2422,7 +2426,7 @@ export class AgentHost {
         }
       }
     }
-    if (userMessages.length === 0) throw new Error("Conversation has no user messages to learn from");
+    if (userMessages.length === 0) throw new HttpError(400, "Conversation has no user messages to learn from");
     const chats = await this.harness.snapshot(ChatsDoc, this.context);
     const meta = chats?.items.find((item) => item.id === rawId);
     const id = randomUUID();
