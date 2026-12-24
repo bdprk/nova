@@ -601,6 +601,26 @@ try {
   check("the switcher lists the group, the default and both bots", rail.menuRows, 4);
   check("bot rows render real SVG faces", rail.faces >= 3, true);
   check("the group row stacks member faces", rail.groupFaces >= 1, true);
+  const groupEditorBots = await evaluate(
+    cdp,
+    `(async () => {
+      document.querySelector("#botManage")?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#groupNew")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      document.querySelector("#groupNew")?.click();
+      for (let attempt = 0; attempt < 40; attempt += 1) {
+        if (document.querySelector("#groupEditor")) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      const ids = [...document.querySelectorAll("#groupEditor [data-group-member]")].map((input) => input.getAttribute("data-group-member"));
+      document.querySelector("#groupCancel")?.click();
+      document.querySelector("#drawerClose")?.click();
+      return ids;
+    })()`,
+  );
+  check("the group editor hides the implicit default bot", groupEditorBots.includes("default"), false);
   const groupUi = await evaluate(
     cdp,
     `(() => ({
