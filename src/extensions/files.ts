@@ -130,7 +130,7 @@ export function createFilesExtension(workspaceDir: string, policy?: PolicyLike) 
       defineTool({
         name: "write_file",
         description:
-          "Create or replace a UTF-8 text file in the workspace. Creates parent directories. Ask the user before replacing a file that already has content unless they asked for it.",
+          "Create or replace a UTF-8 text file in the workspace. Creates parent directories. Ask the user before writing, per the tool policy.",
         parameters: obj({
           path: str({ description: "Relative file path.", minLength: 1 }),
           content: str({ description: "Full text to write.", maxLength: MAX_WRITE_BYTES }),
@@ -147,10 +147,12 @@ export function createFilesExtension(workspaceDir: string, policy?: PolicyLike) 
             return errorResult(error instanceof Error ? error.message : String(error));
           }
           const exists = await stat(target).then((info) => info.isFile()).catch(() => false);
-          if (exists && !policyAllows(policy, { tool: "write_file", path: args.path })) {
+          // New files used to skip the gate, so an agent could create a path
+          // without the owner's consent even though write_file defaults to ask.
+          if (!policyAllows(policy, { tool: "write_file", path: args.path })) {
             const gate = await approvalGate(api, context, {
               tool: "write_file",
-              summary: `${args.append ? "Append to" : "Overwrite"} ${relative(workspaceDir, target)}`,
+              summary: `${args.append ? "Append to" : exists ? "Overwrite" : "Write"} ${relative(workspaceDir, target)}`,
               arguments: { path: args.path, append: args.append ?? false, bytes },
             });
             if (gate.kind === "park") return gate.park as never;

@@ -49,6 +49,7 @@
     "test:backup": "node scripts/test-backup.mjs",
     "test:work-validation": "node scripts/test-work-validation.mjs",
     "test:skill-conflicts": "node scripts/test-skill-conflicts.mjs",
+    "test:write-approval": "node scripts/test-write-approval.mjs",
     "test:live": "node scripts/test-live-model.mjs",
     "test:live:tools": "node scripts/test-live-tools.mjs",
     "test:generic": "node scripts/test-generic-provider.mjs",
