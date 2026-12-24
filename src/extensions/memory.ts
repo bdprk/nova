@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
-import { arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { bool, arr, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { MemoryDoc } from "../docs.ts";
+import type { HistoryRole, MemoryHistoryStore } from "../memory/history.ts";
 import {
   applySupersede,
   clampConfidence,
@@ -17,6 +18,7 @@ const MAX_ITEMS = 2_000;
 const SECTION_ITEMS = 30;
 const KINDS = ["fact", "preference", "person", "project", "decision", "procedure", "event"] as const;
 const SCOPES = ["account", "group", "bot", "conversation"] as const;
+const HISTORY_ROLES = ["user", "assistant", "tool_result", "event"] as const;
 
 function cleanTags(tags: readonly string[] | undefined): string[] {
   return [...new Set((tags ?? []).map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
@@ -29,9 +31,162 @@ function recentItems(items: readonly MemoryItem[]): MemoryItem[] {
 export type MemoryExtensionOptions = {
   /** Confidence at or above which a proposal is accepted without review; 0 disables. */
   autoAcceptConfidence?: number;
+  /** Optional L1/L2 SQLite history store for on-demand raw log retrieval. */
+  history?: MemoryHistoryStore;
 };
 
 export function createMemoryExtension(search: MemorySearch, options: MemoryExtensionOptions = {}) {
+  const history = options.history;
+  const historyTools = history
+    ? [
+        defineTool({
+          name: "list_sessions",
+          description:
+            "L1 memory directory: list historical conversation sessions (newest first) with titles, timestamps, entry/tool counts, and first-message previews. Use this to locate relevant past sessions before reading or searching them.",
+          parameters: obj({
+            query: opt(str({ description: "Optional substring filter on session title or preview." })),
+            limit: opt(int({ minimum: 1, maximum: 50, description: "Max sessions to return (default 20)." })),
+            offset: opt(int({ minimum: 0, description: "Pagination offset (default 0)." })),
+            include_archived: opt(bool({ description: "Include archived sessions (default false)." })),
+          }),
+          execute: async (args) => {
+            await history.sync();
+            const sessions = history.listSessions({
+              ...(args.query !== undefined ? { query: args.query } : {}),
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+              ...(args.offset !== undefined ? { offset: args.offset } : {}),
+              ...(args.include_archived !== undefined ? { includeArchived: args.include_archived } : {}),
+            });
+            if (sessions.length === 0) {
+              return {
+                output: [{ type: "text", text: "No historical sessions found." }],
+                details: { count: 0, ids: [] as string[] },
+              };
+            }
+            const lines = sessions.map((s) => {
+              const updated = new Date(s.updatedAt).toISOString();
+              const preview = s.summary ? ` — ${s.summary}` : "";
+              return `- [${s.conversationId}] "${s.title}" (${updated}, ${s.entryCount} entries, ${s.toolCallCount} tool calls)${preview}`;
+            });
+            return {
+              output: [{ type: "text", text: `Historical sessions (${sessions.length}):\n${lines.join("\n")}` }],
+              details: { count: sessions.length, ids: sessions.map((s) => s.conversationId) },
+            };
+          },
+        }),
+        defineTool({
+          name: "search_history",
+          description:
+            "L2 full-text search across all raw historical messages, tool calls (including exact commands/arguments), and tool results stored in SQLite. Use this when you need exact details, commands, error messages, or past tool outputs that are not in L0 memory.",
+          parameters: obj({
+            query: str({ description: "Keywords, command flags, error text, or phrase to search for.", minLength: 1 }),
+            conversation_id: opt(str({ description: "Optional conversation ID to restrict search to." })),
+            role: opt(oneOf(HISTORY_ROLES, { description: "Optional role filter: user, assistant, tool_result, or event." })),
+            tool_name: opt(str({ description: "Optional tool name filter (e.g. bash, read_file)." })),
+            limit: opt(int({ minimum: 1, maximum: 50, description: "Max hits to return (default 10)." })),
+          }),
+          execute: async (args) => {
+            await history.sync();
+            const hits = history.searchHistory(args.query, {
+              ...(args.conversation_id !== undefined ? { conversationId: args.conversation_id } : {}),
+              ...(args.role !== undefined ? { role: args.role as HistoryRole } : {}),
+              ...(args.tool_name !== undefined ? { toolName: args.tool_name } : {}),
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            });
+            if (hits.length === 0) {
+              return {
+                output: [{ type: "text", text: `No raw history matched "${args.query}".` }],
+                details: { count: 0 },
+              };
+            }
+            const lines = hits.map((h) => {
+              const at = h.createdAt > 0 ? new Date(h.createdAt).toISOString() : "unknown-time";
+              const tool = h.toolName ? ` tool=${h.toolName}` : "";
+              const err = h.isError ? " [error]" : "";
+              return `- [${h.conversationId}#${h.entryId}] (${h.role}${tool}${err}, ${at}, "${h.sessionTitle}"): ${h.snippet}`;
+            });
+            return {
+              output: [{ type: "text", text: `History matches for "${args.query}" (${hits.length}):\n${lines.join("\n")}` }],
+              details: { count: hits.length },
+            };
+          },
+        }),
+        defineTool({
+          name: "read_session",
+          description:
+            "L2 raw log reader: read exact raw entries (user messages, assistant replies, tool calls, tool results) from a historical session. Use around_entry_id after search_history to inspect full context around a hit.",
+          parameters: obj({
+            conversation_id: str({ description: "Conversation ID from list_sessions or search_history.", minLength: 1 }),
+            around_entry_id: opt(int({ minimum: 1, description: "Center the window around this entry_id." })),
+            after_entry_id: opt(int({ minimum: 0, description: "Read entries with entry_id > this value." })),
+            before_entry_id: opt(int({ minimum: 1, description: "Read entries with entry_id < this value." })),
+            limit: opt(int({ minimum: 1, maximum: 100, description: "Max entries to return (default 20)." })),
+          }),
+          execute: async (args) => {
+            await history.sync();
+            const result = history.readSession(args.conversation_id, {
+              ...(args.around_entry_id !== undefined ? { aroundEntryId: args.around_entry_id } : {}),
+              ...(args.after_entry_id !== undefined ? { afterEntryId: args.after_entry_id } : {}),
+              ...(args.before_entry_id !== undefined ? { beforeEntryId: args.before_entry_id } : {}),
+              ...(args.limit !== undefined ? { limit: args.limit } : {}),
+            });
+            if (result.entries.length === 0) {
+              return {
+                output: [{ type: "text", text: `No entries found for session ${args.conversation_id}.` }],
+                details: { count: 0 },
+              };
+            }
+            const header = result.session
+              ? `Session [${result.session.conversationId}] "${result.session.title}" (${result.session.entryCount} total entries):`
+              : `Session [${args.conversation_id}]:`;
+            const blocks = result.entries.map((e) => {
+              const at = e.createdAt > 0 ? new Date(e.createdAt).toISOString() : "unknown-time";
+              const tool = e.toolName ? ` tool=${e.toolName}` : "";
+              const err = e.isError ? " [error]" : "";
+              return `--- #${e.entryId} ${e.role}${tool}${err} (${at}) ---\n${e.content}`;
+            });
+            return {
+              output: [{ type: "text", text: `${header}\n\n${blocks.join("\n\n")}` }],
+              details: { count: result.entries.length },
+            };
+          },
+        }),
+        defineTool({
+          name: "query_memory_sql",
+          description:
+            "L2 read-only SQL query against the SQLite history database. Available tables: sessions(conversation_id, title, created_at, updated_at, archived, internal, entry_count, tool_call_count, summary), entries(conversation_id, entry_id, kind, role, tool_name, is_error, content, created_at), entries_fts(conversation_id, entry_id, role, tool_name, content). Only SELECT/WITH/EXPLAIN queries are allowed.",
+          parameters: obj({
+            sql: str({ description: "Read-only SQL SELECT/WITH query.", minLength: 1, maxLength: 4000 }),
+            limit: opt(int({ minimum: 1, maximum: 100, description: "Max rows to return (default 50)." })),
+          }),
+          execute: async (args) => {
+            await history.sync();
+            try {
+              const result = history.querySql(args.sql, {
+                ...(args.limit !== undefined ? { limit: args.limit } : {}),
+              });
+              const payload = JSON.stringify(
+                { columns: result.columns, rowCount: result.rows.length, truncated: result.truncated, rows: result.rows },
+                null,
+                2,
+              );
+              return {
+                output: [{ type: "text", text: payload }],
+                details: { rowCount: result.rows.length, truncated: result.truncated, error: null as string | null },
+              };
+            } catch (error) {
+              const msg = error instanceof Error ? error.message : String(error);
+              return {
+                isError: true,
+                output: [{ type: "text", text: `SQL error: ${msg}` }],
+                details: { rowCount: 0, truncated: false, error: msg },
+              };
+            }
+          },
+        }),
+      ]
+    : [];
+
   return defineExtension({
     name: "nova-memory",
   sections: [
@@ -39,14 +194,18 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
       const state = await input.read.snapshot(MemoryDoc, context);
       const items = state?.items ?? [];
       const guidance = [
-        "You have durable long-term memory. Some of it is shared across the whole account, some belongs to this bot, this group, or this chat.",
-        "Call recall(query) when past preferences, people, projects, or decisions could matter. Recall already respects the boundaries: you see account memory, this group's memory, this bot's private memory, and this conversation's, and nothing else.",
-        "Call remember(text, kind, tags, scope) when the user states a stable preference, fact, or decision worth keeping. Scope decides who can recall it later: account for things about the person that every assistant should know, bot for how this specialist should work, group for facts that belong to this team, conversation for this thread only.",
-        "Kinds: fact, preference, person, project, decision, procedure, event. Use preference for stable likes/dislikes and decision for choices the user made.",
-        "Do not store secrets, credentials, or one-off task details.",
+        "You have a 3-tier durable long-term memory system:",
+        "L0 (Cached profile & preferences): Curated facts, preferences, people, projects, and decisions shown below and searchable via recall(query). Use remember(text, kind, tags, scope) only for stable preferences, facts, or decisions worth keeping across chats. Do not store secrets, credentials, or one-off task details.",
+        ...(history
+          ? [
+              "L1 (Session directory): Use list_sessions() to browse past conversations by title, date, and preview.",
+              "L2 (Full raw SQLite history): Every past message, tool call, and tool output is preserved verbatim in SQLite. Use search_history(query) for full-text search, read_session(conversation_id, around_entry_id) to inspect raw context, or query_memory_sql(sql) for read-only SQL queries over sessions and entries.",
+            ]
+          : []),
+        "Recall already respects scope boundaries: account, group, bot, and conversation.",
       ].join(" ");
-      if (items.length === 0) return `${guidance}\n\nNo saved memories yet.`;
-      return `${guidance}\n\nSaved memories (newest first):\n${recentItems(items).map(formatMemoryItem).join("\n")}`;
+      if (items.length === 0) return `${guidance}\n\nNo saved L0 memories yet.`;
+      return `${guidance}\n\nSaved L0 memories (newest first):\n${recentItems(items).map(formatMemoryItem).join("\n")}`;
     }),
   ],
   tools: [
@@ -248,6 +407,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
         };
       },
     }),
+    ...historyTools,
     ],
   });
 }
