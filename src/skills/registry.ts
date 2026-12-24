@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { HttpError } from "../http.ts";
 
 export type SkillManifest = {
   id: string;
@@ -53,13 +54,13 @@ function slugify(input: string): string {
 
 function sanitizeId(input: string): string {
   const raw = input.trim();
-  if (raw.length === 0) throw new Error("Skill id is empty.");
+  if (raw.length === 0) throw new HttpError(400, "Skill id is empty.");
   if (raw.includes("/") || raw.includes("\\") || raw.includes("..") || raw.includes("\0")) {
-    throw new Error(`Invalid skill id "${input}": path separators and ".." are not allowed.`);
+    throw new HttpError(400, `Invalid skill id "${input}": path separators and ".." are not allowed.`);
   }
   const id = slugify(raw);
   if (!ID_PATTERN.test(id)) {
-    throw new Error(`Invalid skill id "${input}". Use letters, digits, "_" and "-" (maximum 64 characters).`);
+    throw new HttpError(400, `Invalid skill id "${input}". Use letters, digits, "_" and "-" (maximum 64 characters).`);
   }
   return id;
 }
@@ -370,9 +371,9 @@ export class SkillRegistry {
     const name = input.name.trim();
     const description = input.description.trim();
     const instructions = input.instructions.replace(/\r\n/g, "\n").trim();
-    if (name.length === 0) throw new Error("Skill name is empty.");
-    if (description.length === 0) throw new Error("Skill description is empty.");
-    if (instructions.length === 0) throw new Error("Skill instructions are empty.");
+    if (name.length === 0) throw new HttpError(400, "Skill name is empty.");
+    if (description.length === 0) throw new HttpError(400, "Skill description is empty.");
+    if (instructions.length === 0) throw new HttpError(400, "Skill instructions are empty.");
 
     const tags = [...new Set((input.tags ?? []).map((tag) => tag.trim()).filter((tag) => tag.length > 0))];
     const allowedTools = [...new Set((input.allowedTools ?? []).map((tool) => tool.trim()).filter((tool) => tool.length > 0))];
@@ -428,7 +429,7 @@ export class SkillRegistry {
   }
 
   private async readManifest(id: string): Promise<SkillManifest> {
-    if (!ID_PATTERN.test(id)) throw new Error(`Invalid skill id "${id}".`);
+    if (!ID_PATTERN.test(id)) throw new HttpError(400, `Invalid skill id "${id}".`);
     const dir = join(this.rootDir, id);
     const entryPath = join(dir, SKILL_FILE);
     const text = await readFile(entryPath, "utf8");
