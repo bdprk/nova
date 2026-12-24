@@ -251,3 +251,17 @@ test("event titles include a short data hint and details stringify data", () => 
   assert.equal(timeline.items[0]?.title, "app.routine: Morning");
   assert.equal(timeline.items[0]?.detail, '{"title":"Morning","runAt":10}');
 });
+
+test("goal and canvas events use their at field as the timeline time", () => {
+  const goalAt = 1_700_000_000_000;
+  const canvasAt = 1_700_000_060_000;
+  const timeline = buildTimeline([
+    entry({ id: 1, kind: "app.goal", data: { id: "g1", title: "Goal", at: goalAt } }),
+    entry({ id: 2, kind: "app.canvas", data: { id: "c1", title: "Canvas", at: canvasAt } }),
+  ]);
+
+  assert.equal(timeline.items[0]?.at, goalAt);
+  assert.equal(timeline.items[1]?.at, canvasAt);
+  assert.equal(timeline.firstAt, goalAt);
+  assert.equal(timeline.lastAt, canvasAt);
+});
