@@ -1,18 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200">
-  <!-- Monochrome version - works on any background -->
-  <rect x="8" y="8" width="184" height="184" rx="40" ry="40"
-        fill="none" stroke="currentColor" stroke-width="2"/>
-
-  <!-- Robot mark -->
-  <g fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
-    <path d="M100 52V38"/>
-    <circle cx="100" cy="34" r="6" fill="currentColor" stroke="none"/>
-    <rect x="46" y="56" width="108" height="82" rx="30" fill="none"/>
-    <rect x="62" y="78" width="76" height="44" rx="18"/>
-    <circle cx="84" cy="97" r="6" fill="currentColor" stroke="none"/>
-    <circle cx="116" cy="97" r="6" fill="currentColor" stroke="none"/>
-    <path d="M88 112 Q100 121 112 112"/>
-    <rect x="34" y="86" width="10" height="24" rx="5"/>
-    <rect x="156" y="86" width="10" height="24" rx="5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="nova">
+  <path d="M50 10 C80 10 90 20 90 50 C90 80 80 90 50 90 C20 90 10 80 10 50 C10 20 20 10 50 10 Z" fill="#141414"/>
+  <g transform="rotate(-7 50 50)">
+    <rect x="33" y="38" width="11" height="24" rx="5.5" fill="#ffffff"/>
+    <rect x="57" y="38" width="11" height="24" rx="5.5" fill="#ffffff"/>
   </g>
 </svg>

@@ -54,7 +54,7 @@ import { createFilesExtension } from "./extensions/files.ts";
 import { createCanvasExtension } from "./extensions/canvases.ts";
 import { ApprovalDecision, computeApprovalActionId } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
-import { createPersonaExtension } from "./extensions/persona.ts";
+import { createClockExtension, createPersonaExtension } from "./extensions/persona.ts";
 import { loadPersona, resolvePersona, savePersona, type PersonaProfile, type PersonaRef } from "./persona/store.ts";
 import { createWebExtension } from "./extensions/web.ts";
 import { RoutineExtension, RoutineTask, nextRunAt, validateSchedule, type RoutineInput } from "./extensions/routines.ts";
@@ -94,6 +94,7 @@ import {
   memoryToLegacyFact,
 } from "./memory/service.ts";
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
+import { MemoryHistoryStore } from "./memory/history.ts";
 import { MEMORY_SCOPES, normalizeScope, type MemoryItem, type MemoryKind, type MemoryQuery, type MemoryScope } from "./memory/types.ts";
 import { isMemoryExpired } from "./memory/service.ts";
 import { decideHeartbeat, heartbeatLine, type HeartbeatConfig, type HeartbeatInput } from "./heartbeat.ts";
@@ -269,6 +270,7 @@ export class AgentHost {
   readonly channels: ChannelManager;
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
+  readonly memoryHistory: MemoryHistoryStore;
   readonly feedback: FeedbackService;
   readonly codemodeSandbox: CodemodeSandbox;
   /** Live profile the persona extension reads; replaced in place on save. */
@@ -295,6 +297,7 @@ export class AgentHost {
       channels: ChannelManager;
       forge: SkillForge;
       memorySearch: MemorySearch;
+      memoryHistory: MemoryHistoryStore;
       feedback: FeedbackService;
       codemodeSandbox: CodemodeSandbox;
     },
@@ -314,6 +317,7 @@ export class AgentHost {
     this.channels = services.channels;
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
+    this.memoryHistory = services.memoryHistory;
     this.feedback = services.feedback;
     this.codemodeSandbox = services.codemodeSandbox;
     this.botService = new BotService({
@@ -380,6 +384,8 @@ export class AgentHost {
         candidates: config.rerankCandidates,
       },
     });
+    const memoryHistory = new MemoryHistoryStore(join(config.dataDir, "memory-history.sqlite"));
+    memoryHistory.open();
     const codemodeSandbox = new CodemodeSandbox({
       memoryLimitBytes: 128 * 1024 * 1024,
       timeoutMs: 120_000,
@@ -389,7 +395,12 @@ export class AgentHost {
     const personaProfile = await loadPersona(config.dataDir);
     const persona = resolvePersona(config, personaProfile);
     registry.install(createPersonaExtension(persona));
-    registry.install(createMemoryExtension(memorySearch, { autoAcceptConfidence: config.memoryAutoAcceptConfidence }));
+    registry.install(
+      createMemoryExtension(memorySearch, {
+        autoAcceptConfidence: config.memoryAutoAcceptConfidence,
+        history: memoryHistory,
+      }),
+    );
     registry.install(GoalsExtension);
     registry.install(createSkillsExtension(skills));
     registry.install(createMcpExtension(mcp));
@@ -420,7 +431,7 @@ export class AgentHost {
       handoffGrant: (conversationId) => hostRef?.handoffs.grantFor(conversationId),
     }));
     registry.install(ReminderExtension);
-    registry.install(createFilesExtension(config.workspaceDir));
+    registry.install(createFilesExtension(config.workspaceDir, policy));
     registry.install(createCanvasExtension(config.workspaceDir));
     registry.install(createWebExtension(config.allowPrivateFetch));
     registry.install(RoutineExtension);
@@ -535,10 +546,37 @@ export class AgentHost {
       channels,
       forge,
       memorySearch,
+      memoryHistory,
       feedback,
       codemodeSandbox,
     });
     hostRef = host;
+    memoryHistory.setSyncSource({
+      listSessions: async () => {
+        const chats = await harness.snapshot(ChatsDoc, context);
+        return (chats?.items ?? []).map((meta) => ({
+          id: meta.id,
+          title: meta.title,
+          createdAt: meta.createdAt,
+          updatedAt: meta.updatedAt,
+          archived: meta.archived,
+          ...(meta.internal !== undefined ? { internal: meta.internal } : {}),
+        }));
+      },
+      readEntries: async (conversationId) => {
+        const conv = await harness.conversation(asConversationId(conversationId), context);
+        if (!conv) return [];
+        const all = [];
+        let cursor: Parameters<typeof conv.entries>[2] = undefined;
+        while (true) {
+          const page = await conv.entries({ order: "ascending" }, 500, cursor, context);
+          all.push(...page.items);
+          if (!page.next || page.items.length === 0) break;
+          cursor = page.next;
+        }
+        return all;
+      },
+    });
     // The ask_bot tool reaches the bot catalog through the host, so the service
     // is created after the host exists and handed to the registry here.
     const handoffs = new HandoffService({
@@ -554,6 +592,8 @@ export class AgentHost {
     });
     host.handoffs = handoffs;
     registry.install(createAskBotExtension(handoffs));
+    // Last: wall clock must not break the cacheable prompt prefix.
+    registry.install(createClockExtension());
     await host.ensureDocs();
     await host.feedback.resumePending();
     await host.migrateMemory();
@@ -885,7 +925,7 @@ export class AgentHost {
    * are reported rather than streamed: this powers a viewer, not a download.
    */
   async readWorkspaceFile(rawPath: string): Promise<WorkspaceFile> {
-    if (rawPath.trim().length === 0) throw new Error("A file path is required.");
+    if (rawPath.trim().length === 0) throw new HttpError(400, "A file path is required.");
     const target = await resolveSafe(this.config.workspaceDir, rawPath, true).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new NotFoundError("Unknown file");
       throw error;
@@ -893,12 +933,12 @@ export class AgentHost {
     const { readFile, stat } = await import("node:fs/promises");
     const info = await stat(target).catch(() => undefined);
     if (!info) throw new NotFoundError("Unknown file");
-    if (!info.isFile()) throw new Error("Not a file.");
+    if (!info.isFile()) throw new HttpError(400, "Not a file.");
     if (info.size > WORKSPACE_READ_LIMIT) {
-      throw new Error(`File is ${info.size} bytes; the viewer reads at most ${WORKSPACE_READ_LIMIT}.`);
+      throw new HttpError(413, `File is ${info.size} bytes; the viewer reads at most ${WORKSPACE_READ_LIMIT}.`);
     }
     const buffer = await readFile(target);
-    if (buffer.includes(0)) throw new Error("This looks like a binary file.");
+    if (buffer.includes(0)) throw new HttpError(400, "This looks like a binary file.");
     return { path: rawPath.trim(), text: buffer.toString("utf8"), bytes: buffer.length, truncated: false };
   }
 
@@ -2412,6 +2452,7 @@ export class AgentHost {
     await this.executionRouter.disposeAll().catch(() => undefined);
     await this.codemodeSandbox.close().catch((error: unknown) => console.warn("[nova] codemode shutdown failed", error));
     this.memorySearch.index?.close();
+    this.memoryHistory.close();
     await this.harness.close(this.context);
   }
 
