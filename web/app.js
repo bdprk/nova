@@ -5265,7 +5265,13 @@
           method: "POST",
           body: JSON.stringify({ conversationId: state.activeId, text, dueAt }),
         });
-        state.reminders.items.push(data.reminder);
+        // A live nova.reminders event can arrive between the POST response
+        // and this handler, already carrying the new reminder. Merge by id so
+        // the drawer never shows the same reminder twice.
+        const reminderList = state.reminders.items;
+        const reminderIndex = reminderList.findIndex((item) => item.id === data.reminder.id);
+        if (reminderIndex >= 0) reminderList[reminderIndex] = data.reminder;
+        else reminderList.push(data.reminder);
         renderReminderDrawer();
         renderCounts();
         toast("提醒已设置", formatRelative(dueAt));
@@ -5390,7 +5396,13 @@
           method: "POST",
           body: JSON.stringify({ conversationId: state.activeId, title, prompt, schedule }),
         });
-        state.routines.items.push(data.routine);
+        // A live nova.routines event can arrive between the POST response
+        // and this handler, already carrying the new routine. Merge by id so
+        // the drawer never shows the same routine twice.
+        const routineList = state.routines.items;
+        const routineIndex = routineList.findIndex((item) => item.id === data.routine.id);
+        if (routineIndex >= 0) routineList[routineIndex] = data.routine;
+        else routineList.push(data.routine);
         renderRoutineDrawer();
         renderCounts();
         toast("日常已创建", data.routine.nextRunAt ? formatRelative(data.routine.nextRunAt) : title);
