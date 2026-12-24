@@ -1,27 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <defs>
-    <linearGradient id="bg" x1="16" y1="12" x2="112" y2="116" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3b82f6"/>
-      <stop offset="52%" stop-color="#2563eb"/>
-      <stop offset="100%" stop-color="#1d4ed8"/>
-    </linearGradient>
-    <linearGradient id="visor" x1="28" y1="42" x2="100" y2="90" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#0f172a"/>
-      <stop offset="100%" stop-color="#020617"/>
-    </linearGradient>
-    <linearGradient id="eye" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#e0f2fe"/>
-      <stop offset="55%" stop-color="#60a5fa"/>
-      <stop offset="100%" stop-color="#38bdf8"/>
-    </linearGradient>
-  </defs>
-  <line x1="64" y1="28" x2="64" y2="15" stroke="#2563eb" stroke-width="6" stroke-linecap="round"/>
-  <circle cx="64" cy="12" r="7.5" fill="#38bdf8"/>
-  <rect x="16" y="28" width="96" height="84" rx="30" fill="url(#bg)"/>
-  <rect x="28" y="45" width="72" height="46" rx="18" fill="url(#visor)"/>
-  <rect x="41" y="57" width="13" height="18" rx="6.5" fill="url(#eye)"/>
-  <circle cx="49" cy="62" r="2.8" fill="#ffffff"/>
-  <rect x="74" y="57" width="13" height="18" rx="6.5" fill="url(#eye)"/>
-  <circle cx="82" cy="62" r="2.8" fill="#ffffff"/>
-  <path d="M56 80 Q64 86 72 80" fill="none" stroke="#7dd3fc" stroke-width="3.5" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="nova">
+  <path d="M50 10 C80 10 90 20 90 50 C90 80 80 90 50 90 C20 90 10 80 10 50 C10 20 20 10 50 10 Z" fill="#3b93f0"/>
+  <g transform="rotate(-7 50 50)">
+    <rect x="33" y="38" width="11" height="24" rx="5.5" fill="#ffffff"/>
+    <rect x="57" y="38" width="11" height="24" rx="5.5" fill="#ffffff"/>
+  </g>
 </svg>

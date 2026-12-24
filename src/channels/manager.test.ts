@@ -246,3 +246,48 @@ test("a group reply names its speaker with one prefix", () => {
   assert.equal(speakerLine("hi"), "hi");
   assert.equal(speakerLine("hi", "  "), "hi");
 });
+
+test("the scheduled flush replays a queued reply without a new inbound message", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-outbox-"));
+  const manager = new ChannelManager({ dataDir, host });
+  await manager.start();
+
+  const sent: string[] = [];
+  (manager as unknown as { adapters: Map<string, unknown> }).adapters.set("telegram", {
+    id: "telegram",
+    label: "Telegram",
+    async start() {},
+    async stop() {},
+    async sendText(_target: unknown, text: string) {
+      sent.push(text);
+    },
+    onMessage() {},
+    status() {
+      return { status: "connected" };
+    },
+  });
+  const store = (manager as unknown as {
+    textOutbox: {
+      enqueue(id: ChannelId, target: { chatId: string }, text: string, now?: number): void;
+      due(id: ChannelId): unknown[];
+    };
+  }).textOutbox;
+  store.enqueue("telegram", { chatId: "chat-1" }, "queued reply", 0);
+
+  await (manager as unknown as { flushDueOutbox(): Promise<void> }).flushDueOutbox();
+
+  assert.deepEqual(sent, ["queued reply"]);
+  assert.equal(store.due("telegram").length, 0);
+  await manager.stop();
+});
+
+test("start schedules the outbox flush timer and stop clears it", async () => {
+  const dataDir = await mkdtemp(join(tmpdir(), "nova-outbox-"));
+  const manager = new ChannelManager({ dataDir, host });
+
+  await manager.start();
+  assert.ok((manager as unknown as { outboxTimer?: unknown }).outboxTimer);
+
+  await manager.stop();
+  assert.equal((manager as unknown as { outboxTimer?: unknown }).outboxTimer, undefined);
+});

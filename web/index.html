@@ -2,8 +2,8 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="color-scheme" content="light" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#fcfcfc" />
     <title>nova</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
@@ -11,10 +11,10 @@
     <link rel="apple-touch-icon" href="/icon.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="nova" />
-    <link rel="stylesheet" href="/styles.css" />
-    <script src="/bot-faces.js"></script>
-    <script defer src="/app.js"></script>
-    <script defer src="/ux-enhancements.js"></script>
+    <link rel="stylesheet" href="/styles.css?v=20261220" />
+    <script src="/bot-faces.js?v=20261220"></script>
+    <script defer src="/app.js?v=20261223"></script>
+    <script defer src="/ux-enhancements.js?v=20261220"></script>
   </head>
   <body>
     <div class="app" id="app">
@@ -37,14 +37,26 @@
         <div class="brand">
           <span class="brand-mark" aria-hidden="true"><img src="/brand.svg" alt="" /></span>
           <h1>nova</h1>
+          <button class="icon-btn sidebar-collapse-btn" id="sidebarCollapseBtn" type="button" title="收起侧边栏" aria-label="收起侧边栏">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
+          </button>
           <button class="icon-btn sidebar-close" id="sidebarClose" title="收起侧栏" aria-label="收起侧栏">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
           </button>
         </div>
 
-        <button class="new-chat" id="newChat">
+        <div class="new-chat-actions">
+        <button type="button" class="new-chat" id="newChat" title="新对话 (Alt+N)">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
           <span>新对话</span>
+        </button>
+        <button type="button" class="web-only choose-assistant" id="chooseAssistant" title="选择助手或群聊" aria-label="选择助手或群聊" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </button>
+        </div>
+        <button type="button" class="web-only quick-open" id="quickOpen" aria-haspopup="dialog">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+          快速查找<kbd>Ctrl K</kbd>
         </button>
 
         <div class="bot-rail" id="botRail">
@@ -63,7 +75,7 @@
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4z"/><path d="M4 13h4l2 3h4l2-3h4"/></svg>
             <span class="rail-badge" id="inboxBadge" hidden>0</span>
           </button>
-          <button class="rail-add" id="chatSearch" title="搜索对话 (Ctrl+K)" aria-label="搜索对话">
+          <button class="rail-add" id="chatSearch" title="搜索消息 (Ctrl+Shift+F)" aria-label="搜索对话">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
           </button>
         </div>
@@ -77,76 +89,59 @@
 
         <nav class="nav" id="nav">
           <span class="nav-pill" id="navPill" aria-hidden="true"></span>
-          <button class="nav-item" data-drawer="memory" data-tip="记忆">
+          <button class="nav-item web-only" data-drawer="workspace" data-tip="工作区">
             <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z"/><path d="M18.5 16.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8.8-2.2z"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8.5V6.5a2 2 0 0 1 2-2h4.2l2 2.5H19a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
             </span>
-            <span>记忆</span>
-            <span class="nav-count" id="memoryCount">0</span>
+            <span>工作区</span>
           </button>
           <button class="nav-item" data-drawer="reminders" data-tip="提醒">
             <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 6-2.5 7.5-2.5 7.5h17S18 14 18 8"/><path d="M10 19a2 2 0 0 0 4 0"/></svg>
             </span>
             <span>提醒</span>
             <span class="nav-count" id="reminderCount">0</span>
           </button>
-          <button class="nav-item" data-drawer="routines" data-tip="日常">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h12a4 4 0 0 1 4 4v0"/><path d="M7 5L4 8l3 3"/><path d="M20 16H8a4 4 0 0 1-4-4v0"/><path d="M17 19l3-3-3-3"/></svg>
-            </span>
-            <span>日常</span>
-            <span class="nav-count" id="routineCount">0</span>
-          </button>
           <button class="nav-item" data-drawer="goals" data-tip="目标">
             <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="M12 4V2M12 22v-2M4 12H2M22 12h-2"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3.5"/><path d="M12 4v2m0 12v2M4 12h2m12 0h2"/></svg>
             </span>
             <span>目标</span>
             <span class="nav-count" id="goalCount">0</span>
           </button>
           <button class="nav-item" data-drawer="channels" data-tip="渠道">
             <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v10H8l-4 4V5z"/><path d="M8 9h8M8 12h5"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5a7 7 0 0 1 14 0"/><path d="M8.5 15.5a3.5 3.5 0 0 1 7 0"/><circle cx="12" cy="18" r="1.2"/></svg>
             </span>
             <span>渠道</span>
             <span class="nav-count" id="channelCount">0</span>
           </button>
+          <button class="nav-item" data-drawer="memory" data-tip="记忆">
+            <span class="icon-frame">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4.5 13.8 9.2 18.5 11 13.8 12.8 12 17.5 10.2 12.8 5.5 11 10.2 9.2z"/></svg>
+            </span>
+            <span>记忆</span>
+            <span class="nav-count" id="memoryCount">0</span>
+          </button>
           <button class="nav-item" data-drawer="skills" data-tip="技能">
             <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.2 4.8L19 10l-4.8 2.2L12 17l-2.2-4.8L5 10l4.8-2.2L12 3z"/><path d="M6 18h12"/></svg>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="2"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="2"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="2"/></svg>
             </span>
             <span>技能</span>
             <span class="nav-count" id="skillCount">0</span>
           </button>
-          <button class="nav-item" data-drawer="workspace" data-tip="工作区">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H19a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H9l-6 3V7.5z"/></svg>
-            </span>
-            <span>工作区</span>
-          </button>
-          <button class="nav-item" data-drawer="canvases" data-tip="画布">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M3.5 9.5h17M9.5 9.5v10"/></svg>
-            </span>
-            <span>画布</span>
-            <span class="nav-count" id="canvasCount" data-zero="true">0</span>
-          </button>
-          <button class="nav-item" data-drawer="notifications" data-tip="通知">
-            <span class="icon-frame">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 9.5a5.5 5.5 0 0 1 11 0c0 4 1.5 5.5 1.5 5.5H5s1.5-1.5 1.5-5.5"/><path d="M10 18.5a2 2 0 0 0 4 0"/></svg>
-            </span>
-            <span>通知</span>
-            <span class="nav-count badge" id="notificationCount">0</span>
-          </button>
           <button class="nav-item" data-drawer="search" data-tip="搜索" hidden></button>
         </nav>
 
+
         <div class="sidebar-footer">
-          <button class="footer-status-btn" id="settingsBtn" title="状态与设置" aria-label="状态与设置">
-            <span class="status-dot" id="statusDot"></span>
-            <span class="footer-status-text" id="statusLabel">在线</span>
-            <svg class="icon footer-settings-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+          <button class="web-only icon-btn canvas-link" data-drawer="canvases" aria-label="画布" title="画布">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M10 9v11"/></svg>
+          </button>
+          <button class="footer-status-btn" id="settingsBtn" title="设置" aria-label="设置">
+            <span class="status-dot" id="statusDot" hidden></span>
+            <svg class="icon footer-gear-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span class="footer-status-text" id="statusLabel">设置</span>
           </button>
         </div>
       </aside>
@@ -158,6 +153,9 @@
           <button class="icon-btn menu-btn" id="menuBtn" title="菜单" aria-label="菜单">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg>
           </button>
+          <button class="icon-btn sidebar-toggle-btn" id="sidebarToggle" type="button" title="收起/展开侧边栏" aria-label="收起或展开侧边栏">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><path d="M9.5 4.5v15"/></svg>
+          </button>
           <h2 id="chatTitle">nova</h2>
           <div class="topbar-actions">
             <div class="bot-switch" id="botSwitch">
@@ -168,7 +166,7 @@
               </button>
               <div class="bot-switch-list" id="botSwitchList" role="listbox" hidden></div>
             </div>
-            <label class="model-picker" title="当前对话的模型">
+            <label class="model-picker" title="当前对话的模型" hidden>
               <span class="sr-only">模型</span>
               <select id="modelSelect"></select>
               <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
@@ -180,7 +178,7 @@
               <svg class="icon icon-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>
               <svg class="icon icon-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/></svg>
             </button>
-            <button class="icon-btn recorder-btn" id="recorderBtn" title="飞行记录" aria-label="飞行记录">
+            <button class="icon-btn recorder-btn web-only" id="recorderBtn" title="执行记录" aria-label="执行记录">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
             </button>
             <button class="stop-btn" id="stopBtn" hidden>停止</button>
@@ -191,32 +189,77 @@
           <div class="message-column" id="messageList"></div>
           <div class="empty-state" id="emptyState" hidden>
             <div class="empty-hero">
-              <div class="empty-robot" id="emptyRobot" role="img" aria-label="nova robot"></div>
+              <div class="nova-orbit">
+                <div class="orbit-light web-only" aria-hidden="true"><i></i><i></i><i></i></div>
+                <button class="empty-robot" type="button" id="emptyRobot" aria-label="和 nova 打个招呼"></button>
+              </div>
               <div class="empty-wordmark" id="emptyWordmark"><span>nova</span></div>
+              <p class="start-question">今天想一起做点什么？</p>
             </div>
           </div>
         </section>
 
         <footer class="composer">
+          <button id="jumpLatest" type="button" class="web-only jump-latest" hidden aria-label="回到最新消息" title="回到最新消息">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+            <span hidden>新消息</span>
+          </button>
           <div class="approval-bar" id="approvalBar" hidden></div>
-          <div class="activity" id="activity" hidden><span></span></div>
+          <div class="activity" id="activity" hidden>
+            <button class="run-detail" id="runDetail" title="查看本次对话的执行记录" type="button">
+              <span class="run-beacon" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+              <span id="runLabel">正在处理</span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+          </div>
           <div class="composer-members" id="composerMembers" hidden></div>
           <div class="composer-box" id="composerBox" data-drop="1">
+            <div class="light-edge web-only" aria-hidden="true"></div>
             <div class="composer-drop" id="composerDrop" hidden>松开，把文件放进工作区</div>
-            <button class="attach-btn" id="attachBtn" title="添加文件到工作区" aria-label="添加文件">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.3-8.3"/></svg>
-            </button>
-            <input id="attachInput" type="file" multiple hidden />
             <textarea id="input" rows="1" placeholder="给 nova 发消息" aria-label="消息"></textarea>
-            <button class="send-btn" id="sendBtn" title="发送" aria-label="发送" disabled>
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
-            </button>
+            <div class="composer-toolbar">
+              <div class="composer-tools">
+                <button class="attach-btn" id="attachBtn" title="添加文件到工作区" aria-label="添加文件">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.3-8.3"/></svg>
+                </button>
+                <input id="attachInput" type="file" multiple hidden />
+                <div class="composer-select" id="permissionSelectWrap">
+                  <button class="composer-pill permission-pill" id="permissionModeBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="执行权限">
+                    <svg class="icon permission-icon" id="permissionModeIcon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 4.4-2.8 8.4-7 10-4.2-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8L15 9.5"/></svg>
+                    <span id="permissionModeLabel">每次询问</span>
+                    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
+                  </button>
+                  <div class="composer-menu" id="permissionMenu" role="menu" hidden></div>
+                </div>
+              </div>
+              <div class="composer-tools">
+                <div class="composer-select" id="modelSelectWrap">
+                  <button class="composer-pill model-pill" id="modelMenuBtn" type="button" aria-haspopup="menu" aria-expanded="false" title="选择模型">
+                    <span class="model-dot" aria-hidden="true"></span>
+                    <span id="modelButtonLabel">模型</span>
+                    <svg class="icon chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4 4 4-4"/></svg>
+                  </button>
+                  <div class="composer-menu model-menu" id="modelMenu" role="menu" hidden></div>
+                </div>
+                <button class="voice-btn" id="voiceBtn" type="button" title="语音输入（浏览器本地识别，不走 API）" aria-label="语音输入" aria-pressed="false">
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+                </button>
+                <button class="send-btn" id="sendBtn" title="发送" aria-label="发送" disabled>
+                  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="starters" role="group" aria-label="起草消息">
+            <button type="button" data-start="帮我按优先级安排今天的任务，预留休息时间。我的待办有："><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="4"/><path d="M8 3v4m8-4v4M3 10h18m-13 5 3 2 5-4"/></svg>安排今天</button>
+            <button type="button" data-start="把下面的内容整理成要点、待确认的问题和下一步行动："><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14M5 12h14M5 19h8"/></svg>整理要点</button>
+            <button type="button" data-start="和我一起发散想法，给出三个不同方向，并为每个方向设计一个小实验。主题是："><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6"/></svg>找灵感</button>
           </div>
         </footer>
       </main>
 
       <div class="overlay" id="overlay" hidden></div>
-      <aside class="drawer" id="drawer" hidden aria-labelledby="drawerTitle">
+      <aside class="drawer" id="drawer" role="dialog" aria-modal="true" hidden aria-labelledby="drawerTitle">
         <div class="drawer-head">
           <h2 id="drawerTitle">设置</h2>
           <button class="icon-btn" id="drawerClose" aria-label="关闭" title="关闭">
@@ -246,7 +289,7 @@
         </div>
       </section>
 
-<div class="auth-gate" id="authGate" hidden>
+    <div class="auth-gate" id="authGate" role="dialog" aria-modal="true" aria-labelledby="authSubtitle" hidden>
       <div class="auth-card">
         <div class="auth-brand">
           <span class="auth-mark" aria-hidden="true"><img src="/brand.svg" alt="" /></span>

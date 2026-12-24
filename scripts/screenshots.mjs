@@ -590,8 +590,13 @@ try {
   await waitFor(
     async () => {
       await evaluate(cdp, `document.querySelector('#settingsBtn')?.click()`);
-      return evaluate(cdp, "document.querySelectorAll('#adminPanel .admin-user').length >= 2");
+      return evaluate(cdp, `!!document.querySelector('[data-settings-tab="admin"]')`);
     },
+    "the admin tab",
+  );
+  await evaluate(cdp, `document.querySelector('[data-settings-tab="admin"]').click()`);
+  await waitFor(
+    () => evaluate(cdp, "document.querySelectorAll('#adminPanel .admin-user').length >= 2"),
     "the member list",
   );
   await waitFor(

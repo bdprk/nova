@@ -11,6 +11,59 @@ export const handleMcp: RouteHandler = async (request: RouteRequest, deps: Route
     return true;
   }
 
+  if (path === "/api/mcp/servers" && method === "PUT") {
+    const body = await readJson(req);
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    if (!name) throw new HttpError(400, "name is required");
+    const transport = body.transport === "stdio" ? "stdio" : "http";
+    const entry: Record<string, unknown> = {};
+    if (typeof body.description === "string" && body.description.trim() !== "") {
+      entry.description = body.description.trim();
+    }
+    if (transport === "stdio") {
+      const command = typeof body.command === "string" ? body.command.trim() : "";
+      if (!command) throw new HttpError(400, "command is required for a stdio server");
+      entry.command = command;
+      if (typeof body.args === "string" && body.args.trim() !== "") {
+        entry.args = body.args.trim().split(/\s+/);
+      } else if (Array.isArray(body.args)) {
+        entry.args = body.args.map((value) => String(value));
+      }
+    } else {
+      const url = typeof body.url === "string" ? body.url.trim() : "";
+      if (!url) throw new HttpError(400, "url is required for an HTTP server");
+      entry.url = url;
+      if (body.headers !== undefined) {
+        if (typeof body.headers !== "object" || body.headers === null || Array.isArray(body.headers)) {
+          throw new HttpError(400, "headers must be an object");
+        }
+        entry.headers = body.headers;
+      }
+    }
+    if (body.enabled === false) entry.enabled = false;
+    await host.mcp.saveServer(name, entry);
+    let connectError: string | undefined;
+    if (body.enabled !== false) {
+      try {
+        await host.mcp.connect(name);
+      } catch (error) {
+        connectError = error instanceof Error ? error.message : String(error);
+      }
+    }
+    host.events.log("mcp.server_saved", { name, transport });
+    sendJson(res, 200, { servers: host.mcp.getStatuses(), ...(connectError ? { error: connectError } : {}) });
+    return true;
+  }
+
+  const serverMatch = path.match(/^\/api\/mcp\/servers\/([^/]+)$/);
+  if (serverMatch && method === "DELETE") {
+    const name = decodeURIComponent(serverMatch[1] ?? "");
+    await host.mcp.removeServer(name);
+    host.events.log("mcp.server_removed", { name });
+    sendJson(res, 200, { servers: host.mcp.getStatuses() });
+    return true;
+  }
+
   const connectMatch = path.match(/^\/api\/mcp\/([^/]+)\/connect$/);
   if (connectMatch && method === "POST") {
     const name = decodeURIComponent(connectMatch[1] ?? "");

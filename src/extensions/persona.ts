@@ -150,8 +150,9 @@ export function createPersonaExtension(profile: PersonaRef) {
         { tag: false },
       ),
       // Static prefix sections come first in canonical order so provider
-      // prompt caching can reuse the prefix across turns; dynamic turn facts
-      // such as the wall clock stay at the tail.
+      // prompt caching can reuse the prefix across turns. The wall clock is a
+      // separate extension installed last by the host, so every section that
+      // rarely changes stays ahead of it in the cacheable prefix.
       section(
         "bot_profile",
         async (input, context) => {
@@ -216,10 +217,6 @@ export function createPersonaExtension(profile: PersonaRef) {
         },
         { tag: false },
       ),
-      section("now", () => {
-        const parts = localParts(undefined);
-        return `Current local time: ${parts.iso} (${parts.human}; timezone ${parts.zone}).\nUse this for relative dates, reminders, and anything time-sensitive. Do not assume UTC.`;
-      }),
     ],
     tools: [
       defineTool({
@@ -247,6 +244,26 @@ export function createPersonaExtension(profile: PersonaRef) {
             };
           }
         },
+      }),
+    ],
+  });
+}
+
+/**
+ * The wall clock section, installed after every other extension so its
+ * second-precision timestamp sits at the tail of the system prompt. Putting
+ * it earlier invalidates provider prefix caches on every turn.
+ */
+export function createClockExtension() {
+  return defineExtension({
+    name: "nova-clock",
+    sections: [
+      section("now", () => {
+        const parts = localParts(undefined);
+        // Day precision: sub-day timestamps invalidate provider prompt caches
+        // on every turn/minute; call current_time when exact time matters.
+        const date = parts.iso.slice(0, 10);
+        return `Current local date: ${date} (timezone ${parts.zone}).\nCall current_time when you need the exact time of day. Do not assume UTC.`;
       }),
     ],
   });

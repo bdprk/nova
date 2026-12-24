@@ -5,9 +5,23 @@ import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
 import { approvalGate } from "./approval.ts";
 import { resolveSafe } from "../workspace/paths.ts";
 import { searchWorkspace, type WorkspaceSearchResult } from "../workspace/search.ts";
+import type { PolicyContext, PolicyDecision } from "../policy/engine.ts";
 
 const MAX_WRITE_BYTES = 2 * 1024 * 1024;
 const SKIP_DIRS = new Set(["node_modules", ".git", "dist", ".cache"]);
+
+/** The small slice of PolicyEngine this extension needs to honour allow mode. */
+type PolicyLike = {
+  evaluate: (context: PolicyContext) => PolicyDecision;
+  getConfig: () => { defaultAction: "allow" | "ask" | "deny" };
+};
+
+function policyAllows(policy: PolicyLike | undefined, context: PolicyContext): boolean {
+  if (!policy) return false;
+  const decision = policy.evaluate(context);
+  if (decision.action === "allow") return true;
+  return decision.action === "default" && policy.getConfig().defaultAction === "allow";
+}
 
 function errorResult(text: string) {
   return { isError: true, output: [{ type: "text" as const, text }] };
@@ -49,7 +63,7 @@ async function listTree(base: string, depth: number): Promise<{ text: string; co
   return { text: lines.length === 0 ? "(empty directory)" : lines.join("\n"), count };
 }
 
-export function createFilesExtension(workspaceDir: string) {
+export function createFilesExtension(workspaceDir: string, policy?: PolicyLike) {
   return defineExtension({
     name: "nova-files",
     sections: [
@@ -133,7 +147,7 @@ export function createFilesExtension(workspaceDir: string) {
             return errorResult(error instanceof Error ? error.message : String(error));
           }
           const exists = await stat(target).then((info) => info.isFile()).catch(() => false);
-          if (exists) {
+          if (exists && !policyAllows(policy, { tool: "write_file", path: args.path })) {
             const gate = await approvalGate(api, context, {
               tool: "write_file",
               summary: `${args.append ? "Append to" : "Overwrite"} ${relative(workspaceDir, target)}`,
@@ -173,16 +187,18 @@ export function createFilesExtension(workspaceDir: string) {
           } catch (error) {
             return errorResult(error instanceof Error ? error.message : String(error));
           }
-          const gate = await approvalGate(api, context, {
-            tool: "edit_file",
-            summary: `Edit ${relative(workspaceDir, target)}`,
-            arguments: {
-              path: args.path,
-              replace_all: args.replace_all ?? false,
-              old_text: args.old_text.slice(0, 300),
-              new_text: args.new_text.slice(0, 300),
-            },
-          });
+          const gate = policyAllows(policy, { tool: "edit_file", path: args.path })
+            ? ({ kind: "allowed" } as const)
+            : await approvalGate(api, context, {
+                tool: "edit_file",
+                summary: `Edit ${relative(workspaceDir, target)}`,
+                arguments: {
+                  path: args.path,
+                  replace_all: args.replace_all ?? false,
+                  old_text: args.old_text.slice(0, 300),
+                  new_text: args.new_text.slice(0, 300),
+                },
+              });
           if (gate.kind === "park") return gate.park as never;
           if (gate.kind !== "allowed") return errorResult(gate.message);
           const original = await readFile(target, "utf8");

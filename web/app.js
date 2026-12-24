@@ -105,8 +105,15 @@
     canvasView: { open: false, id: null, title: "", opener: null },
     drawer: null,
     drawerTrigger: null,
+    settingsTab: "general",
+    permissionMode: "ask",
     pendingRender: false,
+    drafts: new Map(),
+    loadVersion: 0,
+    creating: false,
     lastDay: null,
+    turnTools: [],
+    recorderEntry: null,
   };
 
   const els = {
@@ -127,8 +134,16 @@
     composerBox: $("#composerBox"),
     composerDrop: $("#composerDrop"),
     sendBtn: $("#sendBtn"),
+    voiceBtn: $("#voiceBtn"),
     stopBtn: $("#stopBtn"),
     modelSelect: $("#modelSelect"),
+    modelMenuBtn: $("#modelMenuBtn"),
+    modelButtonLabel: $("#modelButtonLabel"),
+    modelMenu: $("#modelMenu"),
+    permissionModeBtn: $("#permissionModeBtn"),
+    permissionModeLabel: $("#permissionModeLabel"),
+    permissionModeIcon: $("#permissionModeIcon"),
+    permissionMenu: $("#permissionMenu"),
     compactBtn: $("#compactBtn"),
     statusDot: $("#statusDot"),
     statusLabel: $("#statusLabel"),
@@ -152,6 +167,8 @@
     canvasClose: $("#canvasClose"),
     toasts: $("#toasts"),
     activity: $("#activity"),
+    runLabel: $("#runLabel"),
+    jump: $("#jumpLatest"),
     approvalBar: $("#approvalBar"),
     topbar: $("#topbar"),
     nav: $("#nav"),
@@ -183,6 +200,8 @@
 
   const ICON_PATHS = {
     close: '<path d="M6 6l12 12M18 6L6 18"/>',
+    archive: '<path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4"/>',
+    reply: '<path d="m10 5-7 6 7 6v-4c6 0 8 1 11 5-1-7-4-10-11-10z"/>',
     trash: '<path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13"/>',
     clock: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/>',
     arrow: '<path d="M12 19V5M6 11l6-6 6 6"/>',
@@ -247,73 +266,152 @@
   }
 
   function prefersReducedMotion() {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return document.documentElement.dataset.motion === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   }
 
   function canUseViewTransition() {
     return Boolean(document.startViewTransition) && document.visibilityState === "visible" && !prefersReducedMotion();
   }
 
-  // A drawer transition owns the single `drawer-origin` name. Starting a second
-  // one while the first is still running puts that name on two elements at once,
-  // which Chrome rejects. Track the owner so later opens/closes fall back to the
-  // CSS animation instead of racing.
-  let drawerTransitionActive = false;
-
-  function withViewTransition(update, kind) {
-    if (!canUseViewTransition()) {
-      update();
-      return;
-    }
-    const root = document.documentElement;
-    if (kind === "drawer") root.classList.add("vt-drawer");
-    let applied = false;
-    const run = () => {
-      if (applied) return;
-      applied = true;
-      update();
-    };
-    try {
-      const transition = document.startViewTransition(run);
-      transition.ready.catch(() => {
-        run();
-      });
-      transition.finished.catch(() => {
-        if (!applied) run();
-        if (kind === "drawer") root.classList.remove("vt-drawer");
-      });
-    } catch {
-      if (kind === "drawer") root.classList.remove("vt-drawer");
-      run();
-    }
+  // Pin the reading position only while the reader is following the answer.
+  // Both markdown reflow and changes to the composer can resize the viewport.
+  let following = true;
+  function followLatest() {
+    following = true;
+    els.jump.hidden = true;
+    $("span", els.jump).hidden = true;
+    els.messages.scrollTop = els.messages.scrollHeight;
   }
+
+  function syncReadingPosition() {
+    const { scrollTop, clientHeight, scrollHeight } = els.messages;
+    const distance = scrollHeight - scrollTop - clientHeight;
+    following = distance <= 36;
+    els.jump.hidden = following || !clientHeight || !els.emptyState.hidden;
+    if (following) $("span", els.jump).hidden = true;
+    els.topbar.classList.toggle("scrolled", scrollTop > 8);
+  }
+
+  const readingObserver = new ResizeObserver(() => {
+    if (following) followLatest();
+    else syncReadingPosition();
+  });
+  readingObserver.observe(els.messageList);
+  readingObserver.observe(els.messages);
+  // Mobile viewport changes can reset scrollTop before ResizeObserver fires.
+  window.addEventListener("resize", () => {
+    if (following) followLatest();
+  }, { passive: true });
+  els.jump.addEventListener("click", () => {
+    followLatest();
+    if (matchMedia("(pointer: fine)").matches) els.input.focus({ preventScroll: true });
+  });
 
   function inlineMarkdown(text) {
     const escaped = escapeHtml(text);
-    const codeParts = escaped.split(/(`[^`]+`)/g);
-    return codeParts
-      .map((part) => {
-        if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-          return `<code>${part.slice(1, -1)}</code>`;
-        }
-        let output = part;
-        output = output.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
-          return `<a href="${url}" target="_blank" rel="noreferrer noopener">${label}</a>`;
-        });
-        output = output.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-        output = output.replace(/__([^_]+)__/g, "<strong>$1</strong>");
-        output = output.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
-        output = output.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-        return output;
-      })
-      .join("");
+    const codes = [];
+    let output = escaped.replace(/`([^`\n]+)`/g, (_m, inner) => {
+      const idx = codes.push(`<code>${inner}</code>`) - 1;
+      return `\uE000CODE${idx}\uE001`;
+    });
+    output = output.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, (_m, label, url) => {
+      return `<a href="${url}" target="_blank" rel="noreferrer noopener">${label}</a>`;
+    });
+    output = output.replace(/\*\*(.+?)\*\*/g, (_m, inner) => `<strong>${inner.trim()}</strong>`);
+    output = output.replace(/__(.+?)__/g, (_m, inner) => `<strong>${inner.trim()}</strong>`);
+    output = output.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+    output = output.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    return output.replace(/\uE000CODE(\d+)\uE001/g, (_m, idx) => codes[Number(idx)] ?? "");
+  }
+
+  const CODE_LANG_LABELS = {
+    py: "Python",
+    python: "Python",
+    js: "JavaScript",
+    javascript: "JavaScript",
+    ts: "TypeScript",
+    typescript: "TypeScript",
+    tsx: "TSX",
+    jsx: "JSX",
+    sh: "Bash",
+    bash: "Bash",
+    shell: "Shell",
+    zsh: "Zsh",
+    json: "JSON",
+    html: "HTML",
+    xml: "XML",
+    css: "CSS",
+    sql: "SQL",
+    go: "Go",
+    rs: "Rust",
+    rust: "Rust",
+    yaml: "YAML",
+    yml: "YAML",
+    md: "Markdown",
+    markdown: "Markdown",
+    c: "C",
+    cpp: "C++",
+    java: "Java",
+  };
+
+  function highlightCode(rawCode, lang) {
+    const escaped = escapeHtml(rawCode);
+    const l = (lang || "").toLowerCase();
+    const isHashComment = ["py", "python", "sh", "bash", "shell", "zsh", "yaml", "yml"].includes(l);
+    const isSql = l === "sql";
+    const kwSets = {
+      python: "def|class|return|if|elif|else|for|while|in|not|and|or|import|from|as|try|except|finally|with|lambda|pass|break|continue|True|False|None|async|await|yield|raise",
+      js: "function|const|let|var|return|if|else|for|while|of|in|class|extends|new|import|export|from|default|try|catch|finally|async|await|true|false|null|undefined|typeof|switch|case|break|throw|interface|type",
+      bash: "if|then|else|elif|fi|for|do|done|while|case|esac|function|export|local|return|echo|cd|ls|rm|mkdir|cp|mv|cat|grep|sed|awk|curl|git|npm|node|python|python3|sudo",
+      sql: "SELECT|FROM|WHERE|INSERT|INTO|VALUES|UPDATE|SET|DELETE|CREATE|TABLE|DROP|ALTER|JOIN|LEFT|RIGHT|INNER|ON|GROUP|BY|ORDER|LIMIT|AS|AND|OR|NOT|NULL|DISTINCT|COUNT|SUM|AVG",
+      go: "func|package|import|return|if|else|for|range|type|struct|interface|var|const|go|defer|chan|map|select|case|default|true|false|nil|switch|break|continue",
+      rust: "fn|let|mut|pub|struct|enum|impl|trait|for|in|while|loop|if|else|match|return|use|mod|crate|async|await|true|false|Some|None|Ok|Err|const|type|where",
+    };
+    const kwGroup =
+      l === "py" || l === "python"
+        ? kwSets.python
+        : ["js", "javascript", "ts", "typescript", "jsx", "tsx"].includes(l)
+          ? kwSets.js
+          : ["sh", "bash", "shell", "zsh"].includes(l)
+            ? kwSets.bash
+            : isSql
+              ? kwSets.sql
+              : l === "go"
+                ? kwSets.go
+                : l === "rs" || l === "rust"
+                  ? kwSets.rust
+                  : `${kwSets.python}|${kwSets.js}`;
+
+    const commentPart = isHashComment
+      ? "(#[^\\n]*)"
+      : isSql
+        ? "(--[^\\n]*)"
+        : "(\\/\\/[^\\n]*|\\/\\*[\\s\\S]*?\\*\\/)";
+    const tokenRe = new RegExp(
+      `${commentPart}|(&quot;(?:\\\\.|[^&]|&(?!quot;))*?&quot;|&#39;(?:\\\\.|[^&]|&(?!#39;))*?&#39;|\`[^\`]*\`)|\\b(${kwGroup})\\b|\\b(\\d+(?:\\.\\d+)?)\\b|\\b([a-zA-Z_]\\w*)(?=\\s*\\()`,
+      isSql ? "gi" : "g",
+    );
+    return escaped.replace(tokenRe, (m, cmt, str, kw, num, fn) => {
+      if (cmt) return `<span class="hl-cmt">${cmt}</span>`;
+      if (str) return `<span class="hl-str">${str}</span>`;
+      if (kw) return `<span class="hl-kw">${kw}</span>`;
+      if (num) return `<span class="hl-num">${num}</span>`;
+      if (fn) return `<span class="hl-fn">${fn}</span>`;
+      return m;
+    });
   }
 
   function codeBlockHtml(code, lang) {
     const language = (lang || "").replace(/[^\w+-]/g, "").slice(0, 20);
-    return `<div class="code-wrap${language ? " has-lang" : ""}"><pre><code>${escapeHtml(code)}</code></pre>${
-      language ? `<span class="code-lang">${escapeHtml(language)}</span>` : ""
-    }<button class="copy-code" type="button">复制</button></div>`;
+    const displayLang = CODE_LANG_LABELS[language.toLowerCase()] || (language ? language.toUpperCase() : "纯文本");
+    const highlighted = highlightCode(code, language);
+    return `<div class="code-wrap${language ? " has-lang" : ""}">
+      <div class="code-head">
+        <span class="code-lang"><svg class="code-lang-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9l-3 3 3 3M16 9l3 3-3 3M14 5l-4 14"/></svg>${escapeHtml(displayLang)}</span>
+        <button class="copy-code" type="button" title="复制代码" aria-label="复制代码"><svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>复制</span></button>
+      </div>
+      <pre><code>${highlighted}</code></pre>
+    </div>`;
   }
 
   function renderMarkdown(source) {
@@ -516,6 +614,47 @@
     return card;
   }
 
+  function assistantAvatar(wrapper) {
+    const avatar = document.createElement("div");
+    avatar.className = "avatar";
+    const speaker = state.speaker
+      ? state.bots.find((bot) => bot.id === state.speaker.botId) || state.speaker
+      : activeBot();
+    if (speaker && !speaker.isDefault) {
+      avatar.classList.add("face");
+      const shape = speaker.avatarShape || faceOf(speaker);
+      if (shape && window.NovaFaces?.faceSvg) {
+        avatar.innerHTML = window.NovaFaces.faceSvg(shape, speaker.color);
+      } else {
+        avatar.innerHTML = `<img src="/brand.svg" alt="" class="avatar-brand" />`;
+      }
+      avatar.title = speaker.name || "nova";
+      wrapper.dataset.speaker = speaker.name || "";
+    } else {
+      avatar.classList.add("face");
+      avatar.innerHTML = `<img src="/brand.svg" alt="" class="avatar-brand" />`;
+      avatar.title = speaker?.name || "nova";
+      wrapper.dataset.speaker = speaker?.name || "";
+    }
+    return avatar;
+  }
+
+  function draftAction(text, quote) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "draft-action web-only";
+    button.title = quote ? "引用这条回复" : "重新编辑";
+    button.setAttribute("aria-label", button.title);
+    button.innerHTML = iconSvg(quote ? "reply" : "repeat");
+    button.addEventListener("click", () => {
+      if (els.input.disabled) return;
+      const value = quote ? text.replace(/^/gm, "> ") + "\n\n" : text;
+      appendDraft(state.activeId, value);
+      els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+    });
+    return button;
+  }
+
   function createEntryElement(entry) {
     if (!entry || typeof entry !== "object") return null;
     if (entry.kind === "pi.system") return null;
@@ -528,6 +667,7 @@
     }
 
     if (entry.kind === "pi.user") {
+      state.turnTools = [];
       const message = entry.model?.[0];
       const text = contentText(message?.content);
       if (!text) return null;
@@ -547,8 +687,10 @@
       copyBtn.type = "button";
       copyBtn.className = "copy-msg";
       copyBtn.dataset.copyText = text;
-      copyBtn.textContent = "复制";
-      meta.append(time, copyBtn);
+      copyBtn.title = "复制这条消息";
+      copyBtn.setAttribute("aria-label", "复制这条消息");
+      copyBtn.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="copy-label">复制</span>`;
+      meta.append(time, copyBtn, draftAction(text, false));
       inner.append(bubble, meta);
       wrapper.append(inner);
       return wrapper;
@@ -565,24 +707,14 @@
 
       const wrapper = document.createElement("div");
       wrapper.className = "message assistant";
-      const avatar = document.createElement("div");
-      avatar.className = "avatar";
-      const speaker = state.speaker
-        ? state.bots.find((bot) => bot.id === state.speaker.botId) || state.speaker
-        : null;
-      if (speaker) {
-        avatar.classList.add("face");
-        const shape = speaker.avatarShape || faceOf(speaker);
-        if (shape) avatar.innerHTML = (window.NovaFaces?.faceSvg?.(shape, speaker.color) ?? "");
-        else avatar.textContent = speaker.name ? speaker.name.slice(0, 1) : "n";
-        avatar.title = speaker.name || "";
-        wrapper.dataset.speaker = speaker.name || "";
-      } else {
-        avatar.textContent = "n";
-      }
+      const avatar = assistantAvatar(wrapper);
       const body = document.createElement("div");
       body.className = "body";
 
+      if (state.turnTools.length) {
+        body.append(toolSummary(state.turnTools));
+        state.turnTools = [];
+      }
       if (thinking) {
         const details = document.createElement("details");
         details.className = "thinking";
@@ -609,17 +741,18 @@
       copyBtn.type = "button";
       copyBtn.className = "copy-msg";
       copyBtn.dataset.copyText = text;
-      copyBtn.textContent = "复制";
-      meta.append(time, copyBtn);
+      copyBtn.title = "复制这条消息";
+      copyBtn.setAttribute("aria-label", "复制这条消息");
+      copyBtn.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="copy-label">复制</span>`;
+      meta.append(time, copyBtn, draftAction(text, true), buildFeedbackRow(entry.id));
       body.append(meta);
-      body.append(buildFeedbackRow(entry.id));
       wrapper.append(avatar, body);
       return wrapper;
     }
 
     if (entry.kind === "pi.tool-result") {
-      // Tool execution internals remain inspectable in Flight Recorder rather than
-      // leaking raw tool names and payloads into the main conversation stream.
+      const result = entry.model?.[0];
+      if (result) state.turnTools.push({ id: entry.id, name: result.toolName, error: result.isError === true });
       return null;
     }
 
@@ -786,7 +919,7 @@
     if (!prependInto && state.lastDay && state.lastDay !== dayKey(timestamp)) {
       container.append(dateSeparator(timestamp));
     } else if (!prependInto && !state.lastDay) {
-      container.prepend(dateSeparator(timestamp));
+      container.append(dateSeparator(timestamp));
     }
     container.append(element);
   }
@@ -810,6 +943,8 @@
     els.messageList.classList.add("no-anim");
     els.messageList.replaceChildren();
     state.rendered.clear();
+    state.speaker = null;
+    state.turnTools = [];
     state.lastDay = null;
     const earlier = document.createElement("button");
     earlier.className = "load-earlier";
@@ -823,51 +958,132 @@
     setTimeout(() => els.messageList.classList.remove("no-anim"), 0);
   }
 
-  function streamingElement() {
+  function renderLive() {
+    const generation = state.live?.generation;
+    const text = contentText(generation?.message?.content);
     let element = $("#streamingMessage");
+    if (!text) {
+      element?.remove();
+      return;
+    }
     if (!element) {
       element = document.createElement("div");
       element.id = "streamingMessage";
       element.className = "message assistant streaming";
-      element.innerHTML = '<div class="avatar">n</div><div class="body"><div class="thinking" hidden></div><div class="prose"></div><div class="time"></div></div>';
+      element.innerHTML = '<div class="body"><div class="prose"></div></div>';
+      element.prepend(assistantAvatar(element));
+      els.messageList.append(element);
     }
-    return element;
+    // Keep completed paragraphs and code blocks in place during streaming.
+    // This preserves text selection and the horizontal offset of wide tables.
+    if (element.renderedText === text) return;
+    const prose = $(".prose", element);
+    const template = document.createElement("template");
+    template.innerHTML = renderMarkdown(text);
+    const next = template.content;
+    let prior = prose.firstChild;
+    while (prior && next.firstChild && prior.isEqualNode(next.firstChild)) {
+      next.firstChild.remove();
+      prior = prior.nextSibling;
+    }
+    while (prose.lastChild && prior) {
+      if (prior === prose.lastChild) prior = null;
+      prose.lastChild.remove();
+    }
+    prose.append(next);
+    element.renderedText = text;
+    if (!following) $("span", els.jump).hidden = false;
   }
 
-  function renderLive() {
-    const existing = $("#streamingMessage");
+  // Only surface facts supplied by the active stream. The recorder retains
+  // the detailed trace; raw parameters and tool output stay out of the chat.
+  const toolLabels = new Map(Object.entries({
+    read_file: "阅读文件", list_files: "查看工作区", search_files: "查找文件",
+    write_file: "写入文件", edit_file: "编辑文件", ask_bot: "与助手协作",
+    run_command: "运行命令", web_search: "搜索网页", web_fetch: "阅读网页",
+    memory_search: "检索记忆", create_canvas: "创建画布", mcp_call: "使用扩展工具",
+  }));
+
+  function toolLabel(name) {
+    return toolLabels.get(name) || "使用工具";
+  }
+
+  function toolSummary(tools) {
+    const button = document.createElement("button");
+    const failures = tools.filter((tool) => tool.error);
+    const text = document.createElement("span");
+    button.type = "button";
+    button.className = "tool-summary web-only";
+    button.title = "查看执行记录";
+    const count = tools.length;
+    const label = count === 1 ? toolLabel(tools[0].name) : "调用工具 " + count + " 次";
+    text.textContent = failures.length ? label + " · " + failures.length + " 次出错" : label;
+    button.classList.toggle("has-errors", !!failures.length);
+    button.innerHTML = iconSvg("clock");
+    button.append(text);
+    button.insertAdjacentHTML("beforeend", iconSvg("chevron"));
+    button.addEventListener("click", () => {
+      state.recorderEntry = (failures[0] || tools.at(-1)).id;
+      openDrawer("recorder", button);
+    });
+    return button;
+  }
+
+  function runPhase() {
     const live = state.live;
-    const generation = live?.generation;
-    const message = generation?.message;
-    const text = message ? contentText(message.content) : "";
-    const thinking = message
-      ? message.content.filter((block) => block.type === "thinking").map((block) => block.thinking).join("\n")
-      : "";
-    const running = Boolean(live?.run);
-    if (!running && !generation) {
-      existing?.remove();
-      return;
+    if (!live?.run) return ["idle", ""];
+    if (state.approvals.items?.some((a) => a.status === "pending" && a.conversationId === state.activeId)) {
+      return ["approval", "等待你的确认"];
     }
-    if (!running && !text && !thinking) {
-      existing?.remove();
-      return;
+    if (live.generation?.retry) return ["retry", "正在重试"];
+    if (live.compactions?.some((c) => c.blocking)) return ["working", "整理上下文"];
+    const tools = [...(live.tools || []), ...(live.nestedTools || [])].filter((t) => t.status !== "done");
+    if (tools.length) {
+      const label = tools.length > 1 ? "运行 " + tools.length + " 个工具" : toolLabel(tools[0].name);
+      return ["working", label];
     }
+    if (live.run.afterRun) return ["working", "整理结果"];
+    if ($("#streamingMessage")) return ["writing", "正在回复"];
+    return ["thinking", live.run.turns ? "整理思路" : "正在思考"];
+  }
 
-    if (!text && !generation?.retry) {
-      existing?.remove();
-      return;
+  function renderPhase() {
+    const [phase, label] = runPhase();
+    if (document.body.dataset.phase !== phase) document.body.dataset.phase = phase;
+    const showInStream = (phase === "thinking" || phase === "working" || phase === "retry") && !$("#streamingMessage");
+    els.activity.hidden = phase === "idle" || phase === "approval" || showInStream;
+    if (els.runLabel.textContent !== label) els.runLabel.textContent = label;
+    let thinkingEl = $("#thinkingMessage");
+    if (showInStream) {
+      if (!thinkingEl) {
+        thinkingEl = document.createElement("div");
+        thinkingEl.id = "thinkingMessage";
+        thinkingEl.className = "message assistant bloub-thinking-row";
+        thinkingEl.innerHTML = `<button type="button" class="bloub-thinking-pill" title="查看本次对话的执行记录">
+          <span class="bloub-thinking-avatar">${botAvatar(activeBot(), "sm")}</span>
+          <span class="bloub-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="bloub-thinking-label"></span>
+        </button>`;
+        thinkingEl.querySelector(".bloub-thinking-pill")?.addEventListener("click", () => {
+          $("#runDetail")?.click();
+        });
+        els.messageList.append(thinkingEl);
+        if (following) followLatest();
+      } else if (els.messageList.lastElementChild !== thinkingEl) {
+        // A real transcript entry (or its date separator) can be appended after
+        // the optimistic user bubble. Keep the live thinking row below it so the
+        // order is always: user turn, thinking/answer, never thinking above
+        // the message that caused it.
+        els.messageList.append(thinkingEl);
+        if (following) followLatest();
+      }
+      const labelEl = thinkingEl.querySelector(".bloub-thinking-label");
+      if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+    } else {
+      thinkingEl?.remove();
     }
-
-    const element = streamingElement();
-    const thinkingBox = $(".thinking", element);
-    const prose = $(".prose", element);
-    const time = $(".time", element);
-    thinkingBox.hidden = true;
-    thinkingBox.textContent = "";
-    if (text) prose.innerHTML = renderMarkdown(text);
-    else prose.innerHTML = "";
-    time.textContent = generation?.retry ? `重试中：${generation.retry.error}` : "";
-    if (!element.isConnected) els.messageList.append(element);
+    const announcement = label ? activeBot().name + " · " + label : "";
+    if (els.srStatus.textContent !== announcement) els.srStatus.textContent = announcement;
   }
 
   function renderRunState() {
@@ -880,14 +1096,16 @@
         notice.className = "notice warn";
         els.messageList.append(notice);
       }
-      notice.textContent = `上一轮没有完成：${failure.reason}${failure.detail ? ` — ${failure.detail}` : ""}`;
+      const stopped = failure.reason === "aborted";
+      notice.classList.toggle("stopped", stopped);
+      const label = { no_model: "还没有配置模型", interrupted: "连接中断", turn_limit: "达到本轮上限", model_error: "模型请求失败" };
+      notice.textContent = stopped ? "已停止回复" : "本轮未完成 · " + (label[failure.reason] || failure.reason) + (failure.detail ? " — " + failure.detail : "");
     } else {
       notice?.remove();
     }
     els.stopBtn.hidden = !state.busy;
-    els.emptyState.hidden = state.entries.length > 0 || state.busy;
-    els.activity.hidden = !state.busy;
-    els.srStatus.textContent = state.busy ? `${activeBot().name} 正在处理` : "";
+    els.emptyState.hidden = state.busy || !!failure || !!els.messageList.querySelector("[data-entry-id], #streamingMessage");
+    renderPhase();
   }
 
   function renderMessages(forceFull = false) {
@@ -895,13 +1113,15 @@
     const earlier = $("#loadEarlier");
     if (earlier) earlier.hidden = !state.hasMore;
     const last = state.entries[state.entries.length - 1];
-    if (!state.fullRender && last && !state.rendered.has(last.id)) {
+    if (last && !state.rendered.has(last.id)) {
+      if (!following) $("span", els.jump).hidden = false;
       for (const entry of state.entries) {
         if (entry.id <= (last.id || 0)) appendRenderedEntry(entry);
       }
     }
     renderLive();
     renderRunState();
+    if (following) followLatest();
   }
 
   function mergeEntries(entries) {
@@ -975,7 +1195,8 @@
       button.type = "button";
       button.className = "feedback-btn";
       button.dataset.feedbackValue = value;
-      button.textContent = value === "helpful" ? "有帮助" : "没帮助";
+      button.setAttribute("aria-label", value === "helpful" ? "有帮助" : "没帮助");
+      button.innerHTML = '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10l4-7c1-1 3 .5 3 2.5L14 9h5a2 2 0 0 1 2 2.5l-2 7A2 2 0 0 1 17 20H8zm0 0H4v10h4"/></svg>';
       button.title = value === "helpful" ? "标记这条回答有帮助" : "标记这条回答没帮助";
       button.setAttribute("aria-pressed", String(item?.value === value));
       if (item?.value === value) button.classList.add("active");
@@ -1025,7 +1246,10 @@
     // requestAnimationFrame can be paused there, so defer with a task.
     setTimeout(() => {
       state.pendingRender = false;
-      renderAll();
+      // A token changes the transcript, not the sidebar, a focused menu,
+      // or the approval buttons. Replacing those nodes loses local state.
+      renderMessages();
+      renderStatus();
     }, 0);
   }
 
@@ -1040,13 +1264,17 @@
   }
 
   function renderApprovals() {
+    renderPhase();
     const pending = (state.approvals.items || []).filter((item) => item.status === "pending");
     if (pending.length === 0) {
       els.approvalBar.hidden = true;
       els.approvalBar.replaceChildren();
       return;
     }
-    const item = pending[0];
+    const item = pending.find((approval) => approval.conversationId === state.activeId) || pending[0];
+    const origin = item.conversationId !== state.activeId
+      ? state.conversations.find((chat) => chat.id === item.conversationId)?.title || "其他对话"
+      : "";
     els.approvalBar.hidden = false;
     // Show what the agent wants, what it applies to, and that it is one action.
     // The previous one-line form silenced the other pending approvals; a count
@@ -1058,29 +1286,52 @@
     const via = item.viaBotId
       ? `<span class="approval-via">委派任务 · ${escapeHtml(item.viaBotId)} 需要你决定</span>`
       : "";
-    els.approvalBar.innerHTML = `<div class="approval-text"><span class="approval-dot"></span><div class="approval-copy"><strong>${escapeHtml(
-      item.summary || item.tool,
-    )}</strong>${target ? `<span class="approval-target">${escapeHtml(String(target))}</span>` : ""}${via}<span class="approval-scope">仅此一次${extra ? ` · ${extra}` : ""}</span></div></div><div class="approval-actions"><button class="btn" data-approval="deny">拒绝</button><button class="btn" data-approval="allow" data-approval-scope="session">本会话允许</button>${
-      // A permanent grant is not offered for delete/send/spend: the middle rung
-      // exists precisely so the user never has to choose between "once" and
-      // "forever" for something irreversible.
-      item.tool === "run_command" || item.tool === "delete_skill" || item.tool === "mcp_call"
-        ? ""
-        : `<button class="btn" data-approval="allow" data-approval-scope="always">始终允许</button>`
-    }<button class="btn primary" data-approval="allow">允许一次</button></div>`;
+    const onceOnly = ["run_command", "delete_skill", "mcp_call"].includes(item.tool);
+    let summary = item.summary || item.tool;
+    if (target && item.tool === "write_file") summary = item.arguments.append ? "向文件追加内容" : "覆盖已有文件";
+    if (target && item.tool === "edit_file") summary = "修改文件";
+    els.approvalBar.innerHTML = `
+      <div class="approval-text">
+        <div class="approval-copy">
+          <span class="approval-scope"><i class="approval-dot"></i>${origin ? escapeHtml(origin) + " · " : ""}等待确认${extra}</span>
+          <strong>${escapeHtml(summary)}</strong>
+          ${target ? `<span class="approval-target" dir="auto">${escapeHtml(String(target))}</span>` : ""}${via}
+        </div>
+      </div>
+      <div class="approval-actions">
+        <select class="approval-choice" aria-label="授权范围">
+          <option value="once">仅这一次</option>
+          <option value="session">服务重启前</option>
+          ${onceOnly ? "" : '<option value="always">始终允许</option>'}
+        </select>
+        <button class="btn" type="button" data-approval="deny">拒绝</button>
+        <button class="btn primary" type="button" data-approval="allow">允许一次</button>
+      </div>
+      <div class="approval-hint" role="status" hidden></div>`;
+    const choice = $(".approval-choice", els.approvalBar);
+    const permit = $('[data-approval="allow"]', els.approvalBar);
+    const hint = $(".approval-hint", els.approvalBar);
+    choice.addEventListener("change", () => {
+      const once = choice.value === "once";
+      const permanent = choice.value === "always";
+      permit.textContent = once ? "允许一次" : permanent ? "始终允许" : "授权工具";
+      hint.hidden = once;
+      hint.textContent = once ? "" : `${permanent ? "长期生效" : "服务重启前生效"}，所有对话使用 ${item.tool} 都将免确认。`;
+    });
     $$("[data-approval]", els.approvalBar).forEach((button) => {
       button.addEventListener("click", async () => {
         const allow = button.getAttribute("data-approval") === "allow";
-        const scope = button.getAttribute("data-approval-scope") || "once";
-        button.disabled = true;
+        const scope = allow ? choice.value : "once";
+        choice.disabled = true;
+        for (const option of $$("[data-approval]", els.approvalBar)) option.disabled = true;
         try {
           const result = await api(`/api/approvals/${encodeURIComponent(item.id)}/decision`, {
             method: "POST",
-            body: JSON.stringify({ allow, scope }),
+            body: JSON.stringify({ allow, scope, actionId: item.actionId }),
           });
           item.status = result.status;
           if (result.trusted) {
-            toast("已记下", scope === "always" ? `以后不再询问 ${result.trusted}` : `本会话不再询问 ${result.trusted}`, "success");
+            toast("已记下", scope === "always" ? `以后不再询问 ${result.trusted}` : `服务重启前不再询问 ${result.trusted}`, "success");
           }
           renderApprovals();
         } catch (error) {
@@ -1133,6 +1384,8 @@
       button.tabIndex = 0;
       button.className = `chat-item${conversation.id === state.activeId ? " active" : ""}`;
       button.dataset.id = conversation.id;
+      if (conversation.id === state.activeId) button.setAttribute("aria-current", "true");
+      if (conversation.id !== state.activeId && state.drafts.has(conversation.id)) button.classList.add("has-draft");
       // The row carries the identity too: with several bots and groups, the
       // title alone does not say who is going to answer.
       const agent = chatAgent(conversation);
@@ -1152,7 +1405,8 @@
       if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
-      title.textContent = conversation.title || "未命名对话";
+      title.textContent = displayTitle(conversation);
+      title.title = title.textContent;
       const meta = document.createElement("span");
       meta.className = "chat-meta";
       const updated = new Date(conversation.updatedAt);
@@ -1162,7 +1416,8 @@
       archive.type = "button";
       archive.className = "chat-archive";
       archive.title = "归档";
-      archive.innerHTML = iconSvg("trash");
+      archive.setAttribute("aria-label", "归档对话");
+      archive.innerHTML = iconSvg("archive");
       archive.addEventListener("click", (event) => {
         event.stopPropagation();
         void archiveConversation(conversation.id);
@@ -1173,6 +1428,7 @@
         else closeSidebar();
       });
       button.addEventListener("keydown", (event) => {
+        if (event.target !== button) return;
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
           if (conversation.id !== state.activeId) void loadConversation(conversation.id);
@@ -1212,7 +1468,8 @@
       if (agent.color) avatar.style.setProperty('--bot-color', agent.color);
       const title = document.createElement("span");
       title.className = "chat-title";
-      title.textContent = conversation.title || "未命名对话";
+      title.textContent = displayTitle(conversation);
+      title.title = title.textContent;
       const restore = document.createElement("button");
       restore.type = "button";
       restore.className = "chat-restore";
@@ -1248,6 +1505,12 @@
     } catch (error) {
       toast("删除失败", error.message, "error");
     }
+  }
+
+  function displayTitle(chat) {
+    if (chat?.title === "Home") return "主页";
+    if (chat?.title === "New chat") return "新对话";
+    return chat?.title || "未命名对话";
   }
 
   function activeConversation() {
@@ -1362,11 +1625,15 @@
       els.botSwitchAvatar.classList.remove("face");
       els.botSwitchAvatar.innerHTML = groupFaces(group);
       els.botSwitchAvatar.style.setProperty("--bot-color", "#0f766e");
+    } else if (active.isDefault) {
+      els.botSwitchAvatar.classList.add("face");
+      els.botSwitchAvatar.innerHTML = `<img src="/brand.svg" alt="" class="avatar-brand" />`;
+      els.botSwitchAvatar.style.setProperty("--bot-color", "#2563eb");
     } else {
-      const shape = active.isDefault ? "nova" : (faceOf(active) || "nova");
+      const shape = faceOf(active) || "nova";
       const color = /^#[0-9a-f]{6}$/i.test(active.color || "") ? active.color : "#2563eb";
       els.botSwitchAvatar.classList.add("face");
-      els.botSwitchAvatar.innerHTML = window.NovaFaces?.faceSvg?.(shape, color) ?? "";
+      els.botSwitchAvatar.innerHTML = window.NovaFaces?.faceSvg?.(shape, color) ?? `<img src="/brand.svg" alt="" class="avatar-brand" />`;
       els.botSwitchAvatar.style.setProperty("--bot-color", color);
     }
     if (!els.botSwitchList) return;
@@ -1421,12 +1688,12 @@
       toast("先打开一个对话", "Bot 是绑定在对话上的", "error");
       return;
     }
+    const conversation = activeConversation();
     try {
       const data = await api(`/api/conversations/${encodeURIComponent(state.activeId)}/bot`, {
         method: "PUT",
         body: JSON.stringify({ botId: botId === "default" ? "" : botId }),
       });
-      const conversation = activeConversation();
       if (conversation) {
         delete conversation.group;
         if (data.bot) {
@@ -1442,6 +1709,7 @@
           delete conversation.bot;
         }
       }
+      if (conversation !== activeConversation()) return;
       renderBots();
       renderHeader();
       renderSidebar();
@@ -1456,12 +1724,12 @@
       toast("先打开一个对话", "群聊是绑定在对话上的", "error");
       return;
     }
+    const conversation = activeConversation();
     try {
       const data = await api(`/api/conversations/${encodeURIComponent(state.activeId)}/group`, {
         method: "PUT",
         body: JSON.stringify({ groupId: groupId || "" }),
       });
-      const conversation = activeConversation();
       if (conversation) {
         if (data.group) {
           conversation.group = {
@@ -1482,6 +1750,7 @@
           delete conversation.bot;
         }
       }
+      if (conversation !== activeConversation()) return;
       renderBots();
       renderHeader();
       renderSidebar();
@@ -1540,9 +1809,17 @@
   function renderHeader() {
     const conversation = activeConversation();
     const evidence = Boolean(conversation?.internal);
-    els.chatTitle.textContent = evidence ? `证据 · ${conversation.title}` : conversation?.title || "nova";
+    els.chatTitle.textContent = conversation ? (evidence ? "证据 · " : "") + displayTitle(conversation) : "nova";
+    els.chatTitle.title = els.chatTitle.textContent;
     const name = activeBot().name;
     const group = activeGroup();
+    const hero = $(".empty-hero");
+    const question = $(".start-question", hero);
+    const hour = new Date().getHours();
+    const greeting = hour < 5 ? "夜深了" : hour < 11 ? "早上好" : hour < 14 ? "中午好" : hour < 18 ? "下午好" : "晚上好";
+    hero.classList.toggle("is-default", !evidence && !group && activeBot().isDefault);
+    question.textContent = group ? "今天想和大家聊什么？" : activeBot().isDefault ? greeting + "，想做点什么？" : "今天想一起做点什么？";
+    els.emptyRobot.setAttribute("aria-label", "和 " + (group?.name || name) + " 打个招呼");
     if (evidence) {
       // Read-only: a receiver session is opened to inspect the evidence of a
       // handed-off task, not to become another chat the person types into.
@@ -1596,58 +1873,51 @@
         els.modelSelect.value = value;
       }
     }
+    renderModelButton();
     renderBotSwitch();
-    els.sendBtn.disabled = evidence || els.input.value.trim().length === 0;
+    els.sendBtn.disabled = evidence || !state.activeId || !els.input.value.trim();
   }
 
   function renderCounts() {
+    const goals = state.goals.items.filter((goal) => goal.status !== "done" && goal.status !== "cancelled").length;
+    if (els.goalCount) {
+      els.goalCount.textContent = String(goals);
+      els.goalCount.dataset.zero = String(goals === 0);
+    }
     const scheduled = state.reminders.items.filter((item) => item.status === "scheduled").length;
-    const activeRoutines = state.routines.items.filter((item) => item.status === "active").length;
-    const activeGoals = (state.goals?.items || []).filter((item) => item.status === "active" || item.status === "paused").length;
     const unread = state.notifications.items.filter((item) => !item.read).length;
     const memories = state.memory.items?.length ?? state.memory.facts?.length ?? 0;
     const connectedChannels = (state.channels || []).filter((item) => item.status === "connected").length;
     const enabledChannels = (state.channels || []).filter((item) => item.enabled).length;
-    els.memoryCount.textContent = String(memories);
-    els.reminderCount.textContent = String(scheduled);
-    els.routineCount.textContent = String(activeRoutines);
-    els.goalCount.textContent = String(activeGoals);
-    els.goalCount.dataset.zero = String(activeGoals === 0);
-    els.channelCount.textContent = `${connectedChannels}/${enabledChannels}`;
-    els.channelCount.dataset.zero = String(enabledChannels === 0);
-    els.channelCount.title = `${connectedChannels} connected, ${enabledChannels} enabled`;
-    els.skillCount.textContent = String((state.skills || []).length);
-    els.skillCount.dataset.zero = String((state.skills || []).length === 0);
-    els.notificationCount.textContent = String(unread);
-    els.notificationCount.dataset.count = String(unread);
-    els.notificationCount.dataset.zero = String(unread === 0);
-    els.memoryCount.dataset.zero = String(memories === 0);
-    els.reminderCount.dataset.zero = String(scheduled === 0);
-    els.routineCount.dataset.zero = String(activeRoutines === 0);
+    if (els.memoryCount) {
+      els.memoryCount.textContent = String(memories);
+      els.memoryCount.dataset.zero = String(memories === 0);
+    }
+    if (els.reminderCount) {
+      els.reminderCount.textContent = String(scheduled);
+      els.reminderCount.dataset.zero = String(scheduled === 0);
+    }
+    if (els.channelCount) {
+      els.channelCount.textContent = `${connectedChannels}/${enabledChannels}`;
+      els.channelCount.dataset.zero = String(enabledChannels === 0);
+      els.channelCount.title = `${connectedChannels} connected, ${enabledChannels} enabled`;
+    }
+    if (els.skillCount) {
+      els.skillCount.textContent = String((state.skills || []).length);
+      els.skillCount.dataset.zero = String((state.skills || []).length === 0);
+    }
+    if (els.notificationCount) {
+      els.notificationCount.textContent = String(unread);
+      els.notificationCount.dataset.count = String(unread);
+      els.notificationCount.dataset.zero = String(unread === 0);
+    }
   }
 
   function renderStatus() {
     document.body.dataset.agentState = state.busy ? "speaking" : "idle";
-    if (!state.globalOpen) {
-      els.statusDot.className = "status-dot offline";
-      if (els.statusLabel) els.statusLabel.textContent = "连接断开";
-      els.statusBtn.title = "连接断开，正在重试";
-      els.statusBtn.setAttribute("aria-label", "连接断开，正在重试");
-      return;
-    }
-    if (state.busy) {
-      els.statusDot.className = "status-dot busy";
-      if (els.statusLabel) els.statusLabel.textContent = "正在思考…";
-      els.statusBtn.title = "正在处理";
-      els.statusBtn.setAttribute("aria-label", "正在处理");
-      return;
-    }
-    els.statusDot.className = "status-dot";
-    const model = state.health?.modelName ? String(state.health.modelName) : "";
-    if (els.statusLabel) els.statusLabel.textContent = model || "在线";
-    const label = model ? `在线 · ${model}` : "在线";
-    els.statusBtn.title = `${label}（点击打开设置）`;
-    els.statusBtn.setAttribute("aria-label", `${label}，打开设置`);
+    if (els.statusLabel) els.statusLabel.textContent = "设置";
+    els.statusBtn.title = "设置";
+    els.statusBtn.setAttribute("aria-label", "设置");
   }
 
   const api = authRequest;
@@ -1657,15 +1927,30 @@
   function toast(title, body, kind = "info") {
     const element = document.createElement("div");
     element.className = `toast${kind === "error" ? " error" : ""}`;
-    element.innerHTML = '<span class="toast-icon"></span><div><strong></strong><p></p></div>';
+    element.innerHTML = '<span class="toast-icon"></span><div class="toast-content"><strong></strong><p></p></div><button type="button" class="toast-close" aria-label="关闭"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>';
     $("strong", element).textContent = title;
-    $("p", element).textContent = body || "";
-    els.toasts.append(element);
-    setTimeout(() => {
+    const p = $("p", element);
+    if (body) p.textContent = body;
+    else p.hidden = true;
+    let dismissed = false;
+    const dismiss = () => {
+      if (dismissed) return;
+      dismissed = true;
+      clearTimeout(timer);
       element.style.opacity = "0";
-      element.style.transform = "translateY(6px)";
-      setTimeout(() => element.remove(), 250);
-    }, 6500);
+      element.style.transform = "translate3d(0, 6px, 0) scale(0.97)";
+      setTimeout(() => element.remove(), 200);
+    };
+    let timer = setTimeout(dismiss, 4200);
+    element.addEventListener("mouseenter", () => clearTimeout(timer));
+    element.addEventListener("mouseleave", () => {
+      if (!dismissed) timer = setTimeout(dismiss, 2200);
+    });
+    $(".toast-close", element)?.addEventListener("click", (e) => {
+      e.stopPropagation();
+      dismiss();
+    });
+    els.toasts.append(element);
   }
 
   function browserNotify(title, body) {
@@ -1730,6 +2015,12 @@
   }
 
   function showGate(note) {
+    for (const child of authEls.app.children) {
+      if (child !== authEls.gate && !child.inert) {
+        child.dataset.authLocked = "";
+        child.inert = true;
+      }
+    }
     authEls.gate.hidden = false;
     authEls.app.classList.add("locked");
     authEls.note.hidden = !note;
@@ -1738,8 +2029,13 @@
   }
 
   function hideGate() {
+    for (const child of authEls.app.querySelectorAll(":scope > [data-auth-locked]")) {
+      child.inert = false;
+      delete child.dataset.authLocked;
+    }
     authEls.gate.hidden = true;
     authEls.app.classList.remove("locked");
+    syncSidebar();
   }
 
   authEls.switchBtn.addEventListener("click", () => {
@@ -1812,6 +2108,7 @@
       state.skillDrafts = data.skillDrafts || [];
       state.mcp = data.mcp || [];
       state.policy = data.policy || null;
+      state.permissionMode = data.permissionMode === "allow" || data.permissionMode === "plan" ? data.permissionMode : "ask";
       state.sandbox = data.health?.sandbox || null;
       state.reminders = data.reminders || { items: [] };
       state.routines = data.routines || { items: [] };
@@ -1824,7 +2121,9 @@
       state.usage = data.usage;
       for (const item of state.notifications.items || []) state.knownNotifications.add(item.id);
       fillModels();
-      const requested = localStorage.getItem("nova.active");
+      renderPermissionMode();
+      let requested;
+      try { requested = localStorage.getItem("nova.active"); } catch {}
       const first = state.conversations.find((conversation) => !conversation.archived && conversation.id === requested)
         || state.conversations.find((conversation) => !conversation.archived);
       if (first) await loadConversation(first.id, { animate: false });
@@ -1870,6 +2169,77 @@
     $("#setupOpen", notice)?.addEventListener("click", () => openDrawer("settings"));
   }
 
+  const PERMISSION_MODES = {
+    ask: {
+      label: "每次询问",
+      short: "每次询问",
+      description: "修改文件或执行命令前先征求你的同意",
+      icon: '<path d="M12 3l7 3v5c0 4.4-2.8 8.4-7 10-4.2-1.6-7-5.6-7-10V6l7-3z"/><path d="M9.5 12l1.8 1.8L15 9.5"/>',
+    },
+    allow: {
+      label: "完全访问",
+      short: "完全访问",
+      description: "自动执行修改和命令，不再逐项确认",
+      icon: '<path d="M12 3l7 3v5c0 4.4-2.8 8.4-7 10-4.2-1.6-7-5.6-7-10V6l7-3z"/><path d="M12 8v4M12 16h.01"/>',
+    },
+    plan: {
+      label: "规划模式",
+      short: "规划",
+      description: "只读分析，不修改文件、不执行命令",
+      icon: '<circle cx="12" cy="12" r="8"/><path d="M12 8v4l2.5 1.5"/>',
+    },
+  };
+
+  function renderModelButton() {
+    const conversation = activeConversation();
+    const name = conversation?.agent?.modelName || els.modelSelect.selectedOptions[0]?.textContent || "选择模型";
+    if (els.modelButtonLabel) {
+      els.modelButtonLabel.textContent = name;
+      els.modelMenuBtn.title = "选择模型 · " + name;
+    }
+  }
+
+  function renderModelMenu() {
+    if (!els.modelMenu) return;
+    const conversation = activeConversation();
+    const currentValue = conversation
+      ? `${conversation.agent.provider}|${conversation.agent.modelId}`
+      : els.modelSelect.value;
+    const models = state.models || [];
+    const items = models
+      .map((model) => {
+        const value = `${model.provider}|${model.id}`;
+        const active = value === currentValue;
+        return `<button class="composer-menu-item${active ? " active" : ""}" data-model-value="${escapeHtml(value)}" role="menuitemradio" aria-checked="${active}">
+          <span class="menu-item-copy"><strong>${escapeHtml(model.name)}</strong><small>${escapeHtml(model.provider)} · ${Math.round((model.contextWindow || 0) / 1000)}k 上下文</small></span>
+          <svg class="icon menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+        </button>`;
+      })
+      .join("");
+    const thinking = conversation?.agent?.thinkingLevel || "medium";
+    els.modelMenu.innerHTML = `
+      <div class="composer-menu-head">选择模型</div>
+      <div class="composer-menu-list">${items || '<div class="composer-menu-empty">还没有可用模型</div>'}</div>
+      <div class="composer-menu-sep"></div>
+      <label class="composer-menu-field"><span>思考强度</span>
+        <select id="thinkingSelect">
+          ${["off", "minimal", "low", "medium", "high", "xhigh", "max"]
+            .map((level) => `<option value="${level}"${level === thinking ? " selected" : ""}>${level}</option>`)
+            .join("")}
+        </select>
+      </label>`;
+    for (const button of $$("[data-model-value]", els.modelMenu)) {
+      button.addEventListener("click", () => {
+        els.modelSelect.value = button.getAttribute("data-model-value") || "";
+        els.modelSelect.dispatchEvent(new Event("change"));
+        closeComposerMenus();
+      });
+    }
+    $("#thinkingSelect", els.modelMenu)?.addEventListener("change", (event) => {
+      void changeAgent({ thinkingLevel: event.target.value });
+    });
+  }
+
   function fillModels() {
     els.modelSelect.replaceChildren();
     for (const model of state.models) {
@@ -1879,43 +2249,123 @@
       option.title = `${model.provider}/${model.id} · ${Math.round(model.contextWindow / 1000)}k`;
       els.modelSelect.append(option);
     }
+    renderModelMenu();
+    renderModelButton();
+  }
+
+  function renderPermissionMode() {
+    const mode = PERMISSION_MODES[state.permissionMode] ? state.permissionMode : "ask";
+    const entry = PERMISSION_MODES[mode];
+    if (els.permissionModeLabel) els.permissionModeLabel.textContent = entry.short;
+    if (els.permissionModeIcon) {
+      els.permissionModeIcon.innerHTML = entry.icon;
+    }
+    if (els.permissionModeBtn) {
+      els.permissionModeBtn.dataset.mode = mode;
+      els.permissionModeBtn.title = `${entry.label} · ${entry.description}`;
+    }
+    renderPermissionMenu();
+  }
+
+  function renderPermissionMenu() {
+    if (!els.permissionMenu) return;
+    els.permissionMenu.innerHTML = `
+      <div class="composer-menu-head">执行权限</div>
+      ${Object.entries(PERMISSION_MODES)
+        .map(
+          ([value, item]) => `<button class="composer-menu-item${state.permissionMode === value ? " active" : ""}" data-permission-mode="${value}" role="menuitemradio" aria-checked="${state.permissionMode === value}">
+            <span class="menu-item-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${item.icon}</svg></span>
+            <span class="menu-item-copy"><strong>${item.label}</strong><small>${item.description}</small></span>
+            <svg class="icon menu-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>
+          </button>`,
+        )
+        .join("")}`;
+    for (const button of $$("[data-permission-mode]", els.permissionMenu)) {
+      button.addEventListener("click", () => {
+        void setPermissionMode(button.getAttribute("data-permission-mode") || "ask");
+        closeComposerMenus();
+      });
+    }
+  }
+
+  async function setPermissionMode(mode) {
+    if (!PERMISSION_MODES[mode]) return;
+    try {
+      await api("/api/permission-mode", { method: "PUT", body: JSON.stringify({ mode }) });
+      state.permissionMode = mode;
+      renderPermissionMode();
+      if (state.drawer === "settings") renderSettingsDrawer();
+      toast("执行权限已切换", PERMISSION_MODES[mode].label);
+    } catch (error) {
+      toast("切换失败", error.message, "error");
+    }
+  }
+
+  function closeComposerMenus() {
+    if (els.modelMenu) els.modelMenu.hidden = true;
+    if (els.permissionMenu) els.permissionMenu.hidden = true;
+    els.modelMenuBtn?.setAttribute("aria-expanded", "false");
+    els.permissionModeBtn?.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleComposerMenu(menu) {
+    const target = menu === "model" ? els.modelMenu : els.permissionMenu;
+    const open = target?.hidden === false;
+    closeComposerMenus();
+    if (!target || open) return;
+    if (menu === "model") renderModelMenu();
+    else renderPermissionMenu();
+    target.hidden = false;
+    (menu === "model" ? els.modelMenuBtn : els.permissionModeBtn)?.setAttribute("aria-expanded", "true");
   }
 
   async function loadConversation(id, options = {}) {
-    closeStream();
+    // Keep the current stream alive until its replacement is ready. A delayed
+    // response must never take over a newer selection.
+    const version = ++state.loadVersion;
     try {
-      const page = await api(`/api/conversations/${encodeURIComponent(id)}/messages?limit=80`);
-      const apply = () => {
-        state.activeId = id;
-        state.entries = [];
-        state.entryMap.clear();
-        state.rendered.clear();
-        state.lastDay = null;
-        state.live = null;
-        state.busy = false;
-        state.docs = {};
-        // The previous chat's speaker must not paint the next chat's answers.
-        state.speaker = null;
-        state.oldestId = null;
-        state.hasMore = false;
-        state.fullRender = true;
-        localStorage.setItem("nova.active", id);
-        const existing = state.conversations.find((conversation) => conversation.id === id);
-        if (existing) Object.assign(existing, page.conversation);
-        // An evidence session is filtered from the rail, but the header needs
-        // its identity while it is open. Pushing it back is harmless: the rail
-        // filter hides any conversation carrying internal.
-        else if (page.conversation) state.conversations.push(page.conversation);
-        mergeEntries(page.entries || []);
-        state.hasMore = Boolean(page.hasMore);
-        renderAll();
-        openStream(id);
-        els.messages.scrollTop = els.messages.scrollHeight;
-      };
-      if (options.animate === false) apply();
-      else withViewTransition(apply, "page");
+      const page = await api("/api/conversations/" + encodeURIComponent(id) + "/messages?limit=80");
+      if (version !== state.loadVersion) return false;
+      closeStream();
+      closeSidebar();
+      closeBotMenu();
+      closeComposerMenus();
+      stopDictation();
+      if (state.activeId && !els.input.disabled && els.input.value) {
+        state.drafts.set(state.activeId, els.input.value);
+      }
+      state.activeId = id;
+      state.entries = [];
+      state.entryMap.clear();
+      state.rendered.clear();
+      state.lastDay = null;
+      state.live = null;
+      state.busy = false;
+      state.docs = {};
+      state.speaker = null;
+      state.oldestId = null;
+      state.fullRender = true;
+      try { localStorage.setItem("nova.active", id); } catch {}
+      const existing = activeConversation();
+      if (existing) Object.assign(existing, page.conversation);
+      else if (page.conversation) state.conversations.push(page.conversation);
+      els.input.value = activeConversation()?.internal ? "" : state.drafts.get(id) || "";
+      state.drafts.delete(id);
+      mergeEntries(page.entries || []);
+      state.hasMore = Boolean(page.hasMore);
+      renderAll();
+      resizeInput();
+      openStream(id);
+      followLatest();
+      if (options.animate !== false && !prefersReducedMotion()) {
+        const target = els.emptyState.hidden ? els.messageList : $(".empty-hero");
+        target.animate?.([{ opacity: .32, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+          { duration: 265, easing: "cubic-bezier(.22,1,.36,1)" });
+      }
+      return true;
     } catch (error) {
-      toast("打开对话失败", error.message, "error");
+      if (version === state.loadVersion) toast("打开对话失败", error.message, "error");
+      return false;
     }
   }
 
@@ -1923,6 +2373,7 @@
     const source = new EventSource(eventUrl(`/api/conversations/${encodeURIComponent(id)}/stream`));
     state.activeStream = source;
     source.addEventListener("open", () => {
+      if (state.activeStream !== source) return;
       state.streamOpen = true;
       renderStatus();
     });
@@ -1933,25 +2384,16 @@
       } catch {
         return;
       }
-      if (state.activeId !== id) return;
+      if (state.activeStream !== source || state.activeId !== id) return;
       const fresh = mergeEntries(payload.entries || []);
       state.docs = payload.docs || state.docs;
       state.live = state.docs["pi.live"] || null;
       state.busy = Boolean(state.live?.run);
-      if (payload.mode === "full" && state.entries.length === 0) state.fullRender = true;
-      if (fresh) {
-        const last = state.entries[state.entries.length - 1];
-        if (last && state.rendered.has(last.id)) {
-          renderLive();
-          renderRunState();
-          renderHeader();
-          renderStatus();
-          return;
-        }
-      }
+      if (fresh && state.rendered.has(state.entries.at(-1)?.id)) state.fullRender = true;
       scheduleRender();
     });
     source.addEventListener("error", () => {
+      if (state.activeStream !== source) return;
       state.streamOpen = false;
       renderStatus();
     });
@@ -2067,6 +2509,10 @@
         const existing = state.conversations.find((conversation) => conversation.id === meta.id);
         if (existing) {
           existing.title = meta.title;
+          if (existing.id === state.activeId && !existing.internal) {
+            els.chatTitle.textContent = displayTitle(existing);
+            els.chatTitle.title = els.chatTitle.textContent;
+          }
           existing.updatedAt = meta.updatedAt;
           existing.archived = meta.archived;
         }
@@ -2081,13 +2527,19 @@
   }
 
   async function createConversation() {
+    if (state.creating || !authEls.gate.hidden) return;
+    state.creating = true;
+    $("#newChat").disabled = true;
     try {
       const data = await api("/api/conversations", { method: "POST", body: JSON.stringify({}) });
       state.conversations.push(data.conversation);
-      await loadConversation(data.conversation.id);
-      closeSidebar();
+      const loaded = await loadConversation(data.conversation.id);
+      if (loaded && matchMedia("(pointer:fine)").matches) els.input.focus();
     } catch (error) {
       toast("新建对话失败", error.message, "error");
+    } finally {
+      state.creating = false;
+      $("#newChat").disabled = false;
     }
   }
 
@@ -2146,6 +2598,9 @@
   }
 
   async function uploadDroppedFiles(files) {
+    const id = state.activeId;
+    const owner = auth.user;
+    if (!id || els.input.disabled) return;
     const list = [...files].filter((file) => file && file.size > 0);
     if (list.length === 0) return;
     const paths = [];
@@ -2162,12 +2617,7 @@
         toast("上传失败", error.message, "error");
       }
     }
-    if (paths.length === 0) return;
-    const note = paths.map((path) => `@${path}`).join(" ");
-    if (els.input.value.trim().length === 0) els.input.value = note;
-    else els.input.value = `${els.input.value.trim()} ${note}`;
-    els.input.dispatchEvent(new Event("input"));
-    els.input.focus();
+    if (paths.length && auth.user === owner) appendDraft(id, paths.map((path) => "@" + path).join(" "), " ");
   }
 
   function bindComposerDrop() {
@@ -2234,26 +2684,40 @@
     });
   }
 
-  async function sendMessage(text) {
-    if (activeConversation()?.internal) {
-      toast("这是委派证据", "只读视图；切回其他对话后可继续输入", "info");
-      return;
+  // Drafts live only in this page, keyed by conversation. An upload or a
+  // failed send can finish after the person has moved to another thread.
+  function appendDraft(id, text, separator = "\n") {
+    const current = id === state.activeId;
+    const draft = current ? els.input.value : state.drafts.get(id) || "";
+    const next = draft ? draft + separator + text : text;
+    if (current) {
+      els.input.value = next;
+      resizeInput();
+      els.input.focus();
+    } else {
+      state.drafts.set(id, next);
+      renderSidebar();
     }
-    if (!state.activeId || text.trim().length === 0) return;
+  }
+
+  async function sendMessage(text) {
+    if (activeConversation()?.internal || els.input.disabled) return;
+    const id = state.activeId;
+    if (!id || !text.trim() || !authEls.gate.hidden) return;
+    const owner = auth.user;
+    stopDictation();
     els.input.value = "";
     resizeInput();
-    renderHeader();
-    const requestId = crypto.randomUUID();
+    followLatest();
     try {
-      await api(`/api/conversations/${encodeURIComponent(state.activeId)}/messages`, {
+      await api("/api/conversations/" + encodeURIComponent(id) + "/messages", {
         method: "POST",
-        body: JSON.stringify({ text, requestId }),
+        body: JSON.stringify({ text, requestId: crypto.randomUUID() }),
       });
-      els.messages.scrollTop = els.messages.scrollHeight;
     } catch (error) {
-      els.input.value = text;
-      resizeInput();
-      toast("发送失败", error.message, "error");
+      if (auth.user !== owner) return;
+      appendDraft(id, text);
+      toast("发送失败，已放回草稿", error.message, "error");
     }
   }
 
@@ -2282,12 +2746,12 @@
 
   async function changeAgent(patch) {
     if (!state.activeId) return;
+    const conversation = activeConversation();
     try {
       await api(`/api/conversations/${encodeURIComponent(state.activeId)}`, {
         method: "PATCH",
         body: JSON.stringify(patch),
       });
-      const conversation = activeConversation();
       if (conversation && patch.modelId) {
         const model = state.models.find((entry) => entry.id === patch.modelId && entry.provider === patch.provider);
         if (model) {
@@ -2297,7 +2761,7 @@
         }
       }
       if (conversation && patch.thinkingLevel) conversation.agent.thinkingLevel = patch.thinkingLevel;
-      renderHeader();
+      if (conversation === activeConversation()) renderHeader();
     } catch (error) {
       toast("设置失败", error.message, "error");
       renderHeader();
@@ -2305,33 +2769,56 @@
   }
 
   async function loadEarlier() {
-    if (!state.activeId || !state.oldestId) return;
+    const id = state.activeId;
+    const button = $("#loadEarlier");
+    if (!id || !state.oldestId || button?.disabled) return;
+    if (button) button.disabled = true;
     try {
-      const page = await api(
-        `/api/conversations/${encodeURIComponent(state.activeId)}/messages?before=${state.oldestId}&limit=80`,
-      );
+      const page = await api("/api/conversations/" + encodeURIComponent(id) + "/messages?before=" + state.oldestId + "&limit=80");
+      if (state.activeId !== id) return;
+      const anchor = $("[data-entry-id]", els.messageList);
+      const top = anchor?.getBoundingClientRect().top;
       mergeEntries(page.entries || []);
       state.hasMore = Boolean(page.hasMore);
-      state.fullRender = true;
-      renderAll();
-      els.messages.scrollTop = 40;
+      following = false;
+      renderMessages(true);
+      const restored = anchor && $('[data-entry-id="' + anchor.dataset.entryId + '"]', els.messageList);
+      if (restored) els.messages.scrollTop += restored.getBoundingClientRect().top - top;
+      syncReadingPosition();
     } catch (error) {
       toast("加载失败", error.message, "error");
+    } finally {
+      if (button) button.disabled = false;
     }
   }
 
   function resizeInput() {
     els.input.style.height = "auto";
     els.input.style.height = `${Math.min(180, els.input.scrollHeight)}px`;
-    els.sendBtn.disabled = els.input.value.trim().length === 0;
+    els.sendBtn.disabled = els.input.disabled || !state.activeId || !els.input.value.trim();
   }
+
+  const narrowSidebar = matchMedia("(max-width: 900px)");
+  function syncSidebar() {
+    els.sidebar.inert = !authEls.gate.hidden || (narrowSidebar.matches
+      ? !els.app.classList.contains("sidebar-open")
+      : document.body.classList.contains("sidebar-collapsed"));
+  }
+  narrowSidebar.addEventListener("change", closeSidebar);
 
   function openSidebar() {
     els.app.classList.add("sidebar-open");
+    $("#menuBtn").setAttribute("aria-expanded", "true");
+    els.sidebar.inert = false;
+    $("#sidebarClose").focus({ preventScroll: true });
   }
 
   function closeSidebar() {
+    const wasOpen = els.app.classList.contains("sidebar-open");
     els.app.classList.remove("sidebar-open");
+    $("#menuBtn").setAttribute("aria-expanded", "false");
+    if (wasOpen) $("#menuBtn").focus({ preventScroll: true });
+    syncSidebar();
   }
 
   function moveNavPill(button) {
@@ -2359,130 +2846,63 @@
     pill.classList.add("moving");
   }
 
+  let drawerCloseTimer = 0;
+
+  function drawerDurationMs() {
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return 150;
+    if (window.matchMedia?.("(max-width: 768px)").matches) return 340;
+    return 220;
+  }
+
   function openDrawer(name, trigger) {
-    if (state.drawer === name && !els.drawer.hidden) return;
+    if (!authEls.gate.hidden) return;
+    if (state.drawer === name && !els.drawer.hidden && els.drawer.classList.contains("is-open")) return;
+    if (drawerCloseTimer) {
+      clearTimeout(drawerCloseTimer);
+      drawerCloseTimer = 0;
+    }
     state.drawer = name;
     state.drawerTrigger = trigger || null;
+    closeComposerMenus();
+    closeBotMenu();
+    els.drawerBody.scrollTop = 0;
     renderDrawer();
-    const navButton = trigger && trigger.matches?.("[data-drawer]") ? trigger : null;
-    const apply = () => {
-      els.drawer.hidden = false;
-      els.overlay.hidden = false;
-      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
-      if (navButton) navButton.classList.add("active");
-      moveNavPill(navButton);
-      els.drawerTitle.tabIndex = -1;
-      els.drawerTitle.focus({ preventScroll: true });
-    };
+    const navButton = trigger && trigger.matches?.(".nav-item[data-drawer]") ? trigger : null;
     closeSidebar();
-    const fallback = () => {
-      els.drawer.classList.add("drawer-enter");
-      els.overlay.classList.add("overlay-enter");
-      apply();
-      setTimeout(() => {
-        els.drawer.classList.remove("drawer-enter");
-        els.overlay.classList.remove("overlay-enter");
-      }, 320);
-    };
-    if (!canUseViewTransition() || !trigger || drawerTransitionActive) {
-      fallback();
-      return;
-    }
-    drawerTransitionActive = true;
-    const root = document.documentElement;
-    root.classList.add("vt-drawer");
-    trigger.style.viewTransitionName = "drawer-origin";
-    let applied = false;
-    const cleanup = () => {
-      drawerTransitionActive = false;
-      trigger.style.viewTransitionName = "";
-      els.drawer.style.viewTransitionName = "";
-      root.classList.remove("vt-drawer");
-    };
-    const update = () => {
-      if (applied) return;
-      applied = true;
-      trigger.style.viewTransitionName = "";
-      els.drawer.style.viewTransitionName = "drawer-origin";
-      apply();
-    };
-    try {
-      const transition = document.startViewTransition(update);
-      transition.ready.catch(() => {
-        if (!applied) {
-          cleanup();
-          fallback();
-        }
-      });
-      transition.finished.then(cleanup, cleanup);
-    } catch {
-      cleanup();
-      fallback();
-    }
+    els.drawer.hidden = false;
+    els.overlay.hidden = false;
+    void els.drawer.offsetWidth;
+    els.drawer.classList.add("is-open");
+    els.overlay.classList.add("is-open");
+    $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
+    if (navButton) navButton.classList.add("active");
+    moveNavPill(navButton);
+    els.drawerTitle.tabIndex = -1;
+    const first = name === "search" ? $("#searchQuery") : null;
+    (first || els.drawerTitle).focus({ preventScroll: true });
   }
 
   function closeDrawer() {
-    if (els.drawer.hidden) return;
+    if (els.drawer.hidden && !els.drawer.classList.contains("is-open")) return;
     const trigger = state.drawerTrigger;
-    const apply = () => {
-      els.drawer.hidden = true;
-      els.overlay.hidden = true;
-      state.drawer = null;
-      state.drawerTrigger = null;
-      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
-      moveNavPill(null);
-    };
-    if (!canUseViewTransition() || !trigger || drawerTransitionActive) {
-      apply();
-      trigger?.focus?.({ preventScroll: true });
-      return;
-    }
-    drawerTransitionActive = true;
-    const root = document.documentElement;
-    root.classList.add("vt-drawer");
-    els.drawer.style.viewTransitionName = "drawer-origin";
-    let applied = false;
-    const cleanup = () => {
-      drawerTransitionActive = false;
-      trigger.style.viewTransitionName = "";
-      els.drawer.style.viewTransitionName = "";
-      root.classList.remove("vt-drawer");
-    };
-    const update = () => {
-      if (applied) return;
-      applied = true;
-      els.drawer.hidden = true;
-      els.overlay.hidden = true;
-      state.drawer = null;
-      state.drawerTrigger = null;
-      trigger.style.viewTransitionName = "drawer-origin";
-      $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
-      moveNavPill(null);
-    };
-    try {
-      const transition = document.startViewTransition(update);
-      transition.ready.catch(() => {
-        if (!applied) {
-          apply();
-        }
-      });
-      transition.finished.then(
-        () => {
-          if (!applied) apply();
-          cleanup();
-          trigger.focus?.({ preventScroll: true });
-        },
-        () => {
-          if (!applied) apply();
-          cleanup();
-          trigger.focus?.({ preventScroll: true });
-        },
-      );
-    } catch {
-      apply();
-      cleanup();
-      trigger.focus?.({ preventScroll: true });
-    }
+    state.drawer = null;
+    state.recorderEntry = null;
+    state.drawerTrigger = null;
+    $$(".nav-item.active").forEach((item) => item.classList.remove("active"));
+    moveNavPill(null);
+    els.drawer.classList.remove("is-open");
+    els.overlay.classList.remove("is-open");
+    if (drawerCloseTimer) clearTimeout(drawerCloseTimer);
+    drawerCloseTimer = setTimeout(() => {
+      drawerCloseTimer = 0;
+      if (!els.drawer.classList.contains("is-open")) {
+        els.drawer.hidden = true;
+        els.overlay.hidden = true;
+      }
+    }, drawerDurationMs());
+    const restore = trigger?.getClientRects().length && !(els.sidebar.contains(trigger) && matchMedia("(max-width:900px)").matches)
+      ? trigger : els.input;
+    restore?.focus?.({ preventScroll: true });
   }
 
   function formatRelative(timestamp) {
@@ -2526,7 +2946,7 @@
         })
         .catch(() => undefined);
     }
-    const titles = { search: "搜索", inbox: "收件箱", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", canvases: "画布", notifications: "通知", recorder: "飞行记录", bots: "我的 Bot", settings: "设置" };
+    const titles = { search: "搜索", inbox: "收件箱", memory: "记忆", reminders: "提醒", routines: "日常", goals: "目标", channels: "渠道", skills: "技能", workspace: "工作区", canvases: "画布", notifications: "通知", recorder: "执行记录", bots: "我的 Bot", settings: "设置" };
     els.drawerTitle.textContent = titles[name] || "nova";
     if (name === "search") return renderSearchDrawer();
     if (name === "inbox") return renderInboxDrawer();
@@ -2589,11 +3009,11 @@
       <div class="note">这是 nova 的私有工作区：它能读写这些文件，你也可以在这里查看或下载。换行保存的文本、笔记和代码都在这里。</div>
       <div class="ws-crumbs">${crumbs}</div>
       <div class="ws-search">
-        <input id="wsSearchQuery" type="search" placeholder="在此目录中搜索文件内容" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
+        <input id="wsSearchQuery" type="search" placeholder="" autocomplete="off" value="${escapeHtml(ws.search.query)}" />
         <button class="btn small" id="wsSearchRun">搜索</button>
       </div>
       <div class="ws-actions">
-        <input id="wsNewName" type="text" placeholder="新文件名，例如 notes/ideas.md" autocomplete="off" />
+        <input id="wsNewName" type="text" placeholder="notes/ideas.md" autocomplete="off" />
         <button class="btn small" id="wsNewFile">新建文件</button>
       </div>
       ${renderWorkspaceSearch(ws.search)}
@@ -2984,7 +3404,7 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="searchQuery">在所有对话里找一句话</label>
-        <input id="searchQuery" type="search" placeholder="例如：部署 VPS（空格分隔多个词）" value="${escapeHtml(search.query)}" />
+        <input id="searchQuery" type="search" placeholder="" value="${escapeHtml(search.query)}" />
       </div>
       <div class="note">搜索你自己账号下的全部对话记录，只匹配你说过和 nova 回复过的内容，不碰工具输出。空格分隔的词需要同时出现，引号里的内容按整句匹配。</div>
       <div class="search-status" id="searchStatus"></div>
@@ -3047,7 +3467,7 @@
       timer = setTimeout(() => void run(), 260);
     });
     input?.addEventListener("keydown", (event) => {
-      if (event.key !== "Enter") return;
+      if (event.key !== "Enter" || event.isComposing || event.keyCode === 229) return;
       clearTimeout(timer);
       void run();
     });
@@ -3058,13 +3478,14 @@
 
   async function jumpToEntry(conversationId, entryId) {
     closeDrawer();
-    if (state.activeId !== conversationId) await loadConversation(conversationId);
+    if (state.activeId !== conversationId && !await loadConversation(conversationId)) return;
     let target = els.messageList.querySelector(`[data-entry-id="${entryId}"]`);
     if (!target) {
       try {
         const page = await api(
           `/api/conversations/${encodeURIComponent(conversationId)}/messages?before=${entryId + 1}&limit=80`,
         );
+        if (state.activeId !== conversationId) return;
         mergeEntries(page.entries || []);
         state.hasMore = Boolean(page.hasMore);
         state.fullRender = true;
@@ -3079,6 +3500,7 @@
       toast("已打开对话", "这条消息太早，向上加载更早的消息即可看到", "info");
       return;
     }
+    following = false;
     target.scrollIntoView({ block: "center", behavior: prefersReducedMotion() ? "auto" : "smooth" });
     target.classList.add("search-flash");
     setTimeout(() => target.classList.remove("search-flash"), 1600);
@@ -3128,7 +3550,7 @@
       <div class="note">导出的是你自己的记忆：纯 JSON，可读、可改、可备份。导入按文本去重，同一份文件导两次不会重复。</div>
       <div class="field">
         <label for="memoryText">新增一条长期记忆</label>
-        <textarea id="memoryText" placeholder="例如：我偏好简洁的中文回答，重要结论先给结论。"></textarea>
+        <textarea id="memoryText" placeholder=""></textarea>
       </div>
       <div class="field-row">
         <div class="field">
@@ -3155,7 +3577,7 @@
       </div>
       <div class="field">
         <label for="memoryTags">标签（逗号分隔，可选）</label>
-        <input id="memoryTags" placeholder="偏好, 工作" />
+        <input id="memoryTags" placeholder="" />
       </div>
       <button class="btn primary" id="addMemory">保存记忆</button>
       <div class="section-title">已保存 ${items.length} 条</div>
@@ -3595,91 +4017,123 @@
     const editing = Boolean(bot?.id && !bot.isDefault);
     const draft = bot || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" };
     const color = /^#[0-9a-f]{6}$/i.test(draft.color || "") ? draft.color : BOT_COLORS[0];
-    return `<div class="bot-editor" id="botEditor">
-      <div class="section-title">${editing ? "编辑 Bot" : "新建 Bot"}</div>
-      <div class="field">
-        <label for="botName">名字</label>
-        <input id="botName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="例如：小北" />
+    const hasAdvancedPersona = Boolean(draft.soul || draft.agents || draft.tools);
+    const hasAdvancedConfig = Boolean(draft.promptMode === "replace" || draft.delegate || (draft.delegateTools && draft.delegateTools.length));
+    return `<div class="bot-editor apple-subview" id="botEditor">
+      <div class="subview-nav">
+        <button type="button" class="subview-back" id="botBack" aria-label="返回我的 Bot">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>我的 Bot</span>
+        </button>
+        <div class="section-title subview-title">${editing ? "编辑 Bot" : "新建 Bot"}</div>
       </div>
-      <div class="field">
-        <label for="botDescription">一句话简介</label>
-        <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="写作搭档，负责把想法整理成文章" />
-      </div>
-      <div class="field">
-        <label>头像</label>
-        <div class="bot-picker">
+
+      <div class="bot-identity-studio">
+        <div class="bot-preview-stage">
           <div class="bot-preview" id="botPreview" style="--bot-color:${color}">
             ${botAvatar({ ...draft, avatarShape: draft.avatarShape || faceIdForDraft(draft), color })}
           </div>
-          <div class="bot-picker-grid">
-            <div class="bot-glyphs" role="radiogroup" aria-label="头像形象">
-              ${(window.NovaFaces?.FACES ?? []).map(
-                (face) => `<button type="button" class="bot-glyph${face.id === (draft.avatarShape || faceIdForDraft(draft)) ? " selected" : ""}" data-bot-shape="${escapeHtml(
-                  face.id,
-                )}" aria-label="${escapeHtml(face.name)}" title="${escapeHtml(face.name)}">${(window.NovaFaces?.faceSvg?.(face.id, face.color) ?? "")}</button>`,
-              ).join("")}
-            </div>
-            <div class="bot-swatches" role="radiogroup" aria-label="头像颜色">
-              ${BOT_COLORS.map(
-                (value) =>
-                  `<button type="button" class="bot-swatch${value.toLowerCase() === color.toLowerCase() ? " selected" : ""}" data-bot-swatch="${value}" style="--swatch:${value}" aria-label="${value}"></button>`,
-              ).join("")}
-              <label class="bot-swatch custom" title="自定义颜色">
-                <input type="color" id="botColor" value="${color}" aria-label="自定义颜色" />
-              </label>
-            </div>
+        </div>
+        <div class="bot-studio-controls">
+          <div class="bot-glyphs" role="radiogroup" aria-label="头像形象">
+            ${(window.NovaFaces?.FACES ?? []).map(
+              (face) => `<button type="button" class="bot-glyph${face.id === (draft.avatarShape || faceIdForDraft(draft)) ? " selected" : ""}" data-bot-shape="${escapeHtml(
+                face.id,
+              )}" aria-label="${escapeHtml(face.name)}" title="${escapeHtml(face.name)}">${(window.NovaFaces?.faceSvg?.(face.id, face.color) ?? "")}</button>`,
+            ).join("")}
+          </div>
+          <div class="bot-swatches" role="radiogroup" aria-label="头像颜色">
+            ${BOT_COLORS.map(
+              (value) =>
+                `<button type="button" class="bot-swatch${value.toLowerCase() === color.toLowerCase() ? " selected" : ""}" data-bot-swatch="${value}" style="--swatch:${value}" aria-label="${value}"></button>`,
+            ).join("")}
+            <label class="bot-swatch custom" title="自定义颜色">
+              <input type="color" id="botColor" value="${color}" aria-label="自定义颜色" />
+            </label>
           </div>
         </div>
         <input type="hidden" id="botShape" value="${escapeHtml(draft.avatarShape || "")}" />
         <input type="hidden" id="botEmoji" value="${escapeHtml(draft.avatarEmoji || "")}" />
       </div>
-      <div class="field">
-        <label for="botModel">模型</label>
-        <select id="botModel">
-          <option value="">跟随对话模型</option>
-          ${state.models
-            .map((model) => {
-              const value = `${model.provider}|${model.id}`;
-              const selected = draft.provider && draft.modelId && value === `${draft.provider}|${draft.modelId}`;
-              return `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(model.name)}</option>`;
-            })
-            .join("")}
-        </select>
+
+      <div class="apple-form-group">
+        <div class="field">
+          <label for="botName">名字</label>
+          <input id="botName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="" />
+        </div>
+        <div class="field">
+          <label for="botDescription">简介</label>
+          <input id="botDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="" />
+        </div>
+        <div class="field">
+          <label for="botModel">模型</label>
+          <select id="botModel">
+            <option value="">跟随对话模型</option>
+            ${state.models
+              .map((model) => {
+                const value = `${model.provider}|${model.id}`;
+                const selected = draft.provider && draft.modelId && value === `${draft.provider}|${draft.modelId}`;
+                return `<option value="${escapeHtml(value)}"${selected ? " selected" : ""}>${escapeHtml(model.name)}</option>`;
+              })
+              .join("")}
+          </select>
+        </div>
       </div>
-      <div class="field">
-        <label for="botIdentity">Identity · 它是谁</label>
-        <textarea id="botIdentity" maxlength="20000" placeholder="你是一位严谨的技术编辑，擅长把复杂概念讲清楚。">${escapeHtml(draft.identity || "")}</textarea>
+
+      <div class="apple-form-group">
+        <div class="field">
+          <label for="botIdentity">角色设定</label>
+          <textarea id="botIdentity" rows="3" maxlength="20000" placeholder="">${escapeHtml(draft.identity || "")}</textarea>
+        </div>
       </div>
-      <div class="field">
-        <label for="botSoul">Soul · 性格与风格</label>
-        <textarea id="botSoul" maxlength="20000" placeholder="直接、克制。先给结论，再给理由，不堆砌形容词。">${escapeHtml(draft.soul || "")}</textarea>
-      </div>
-      <div class="field">
-        <label for="botAgents">Agents · 工作方式</label>
-        <textarea id="botAgents" maxlength="20000" placeholder="写代码前先读现有实现；改动后运行测试。">${escapeHtml(draft.agents || "")}</textarea>
-      </div>
-      <div class="field">
-        <label for="botTools">Tools · 工具偏好</label>
-        <textarea id="botTools" maxlength="20000" placeholder="优先使用工作区读写工具，不要臆造文件内容。">${escapeHtml(draft.tools || "")}</textarea>
-      </div>
-      <div class="field">
-        <label for="botPromptMode">平台规则</label>
-        <select id="botPromptMode">
-          <option value="append"${draft.promptMode !== "replace" ? " selected" : ""}>追加在 nova 内置规则之后（推荐）</option>
-          <option value="replace"${draft.promptMode === "replace" ? " selected" : ""}>替换 nova 的内置人设</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="botDelegate">协作</label>
-        <label class="check-line"><input type="checkbox" id="botDelegate"${draft.delegate ? " checked" : ""} /> 允许它用 ask_bot 把任务委派给其他 Bot</label>
-        <label for="botDelegateTools">可申请的工具（委派时）</label>
-        <input id="botDelegateTools" value="${escapeHtml((draft.delegateTools || []).join(", "))}" placeholder="write_file（留空 = 只读）" />
-        <div class="notice small">默认只给接收方只读工具；只有列在这里的工具，这个 Bot 委派时才可申请。层级最多 2，同一轮最多 3 个委派。群里的默认发言者开了这一项才会成为主持人。</div>
-      </div>
-      <div class="notice warn small">安全规则不随人设替换：Bot 仍然要在失败时如实说明，并在破坏性操作前询问。</div>
-      <div class="field-row">
-        <button class="btn primary" id="botSave">${editing ? "保存" : "创建并开始对话"}</button>
+
+      <details class="apple-disclosure"${hasAdvancedPersona ? " open" : ""}>
+        <summary>
+          <span>性格与工作方式</span>
+          <svg class="icon disclosure-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="apple-disclosure-body">
+          <div class="field">
+            <label for="botSoul">性格与风格</label>
+            <textarea id="botSoul" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.soul || "")}</textarea>
+          </div>
+          <div class="field">
+            <label for="botAgents">工作方式</label>
+            <textarea id="botAgents" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.agents || "")}</textarea>
+          </div>
+          <div class="field">
+            <label for="botTools">工具偏好</label>
+            <textarea id="botTools" rows="2" maxlength="20000" placeholder="">${escapeHtml(draft.tools || "")}</textarea>
+          </div>
+        </div>
+      </details>
+
+      <details class="apple-disclosure"${hasAdvancedConfig ? " open" : ""}>
+        <summary>
+          <span>协作与规则</span>
+          <svg class="icon disclosure-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+        </summary>
+        <div class="apple-disclosure-body">
+          <div class="field">
+            <label for="botPromptMode">平台规则</label>
+            <select id="botPromptMode">
+              <option value="append"${draft.promptMode !== "replace" ? " selected" : ""}>追加内置规则</option>
+              <option value="replace"${draft.promptMode === "replace" ? " selected" : ""}>替换内置人设</option>
+            </select>
+          </div>
+          <div class="field">
+            <label class="apple-check-row"><input type="checkbox" id="botDelegate"${draft.delegate ? " checked" : ""} /><span>允许委派任务给其他 Bot</span></label>
+          </div>
+          <div class="field">
+            <label for="botDelegateTools">委派工具</label>
+            <input id="botDelegateTools" value="${escapeHtml((draft.delegateTools || []).join(", "))}" placeholder="" />
+          </div>
+        </div>
+      </details>
+
+      <div class="subview-footer">
         <button class="btn" id="botCancel">取消</button>
+        <button class="btn primary" id="botSave">${editing ? "保存" : "创建并开始对话"}</button>
       </div>
     </div>`;
   }
@@ -3715,50 +4169,76 @@
     const editing = Boolean(group);
     const draft = group || { name: "", description: "", botIds: [], defaultBotId: "" };
     const selected = new Set(draft.botIds || []);
-    return `<div class="bot-editor" id="groupEditor">
-      <div class="section-title">${editing ? "编辑群聊" : "新建群聊"}</div>
-      <div class="field">
-        <label for="groupName">群聊名字</label>
-        <input id="groupName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="例如：写作组" />
+    const selectedBots = state.bots.filter((bot) => selected.has(bot.id));
+    return `<div class="bot-editor apple-subview" id="groupEditor">
+      <div class="subview-nav">
+        <button type="button" class="subview-back" id="groupBack" aria-label="返回我的 Bot">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>我的 Bot</span>
+        </button>
+        <div class="section-title subview-title">${editing ? "编辑群聊" : "新建群聊"}</div>
       </div>
-      <div class="field">
-        <label for="groupDescription">一句话简介</label>
-        <input id="groupDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="一个起草，一个审稿" />
-      </div>
-      <div class="field">
-        <label>成员（按发言顺序）</label>
-        <div class="group-members">
-          ${
-            state.bots.length === 0
-              ? '<div class="empty-note">先创建一个 Bot，再建群聊。</div>'
-              : state.bots
-                  .map(
-                    (bot) => `<label class="group-member"><input type="checkbox" data-group-member="${escapeHtml(bot.id)}" ${
-                      selected.has(bot.id) ? "checked" : ""
-                    }/> ${botAvatar(bot, "sm")} <span>${escapeHtml(bot.name)}</span>${
-                      bot.delegate ? '<span class="tag kind">可委派</span>' : ""
-                    }</label>`,
-                  )
-                  .join("")
-          }
+
+      <div class="apple-form-group">
+        <div class="field">
+          <label for="groupName">名称</label>
+          <input id="groupName" maxlength="40" value="${escapeHtml(draft.name || "")}" placeholder="" />
+        </div>
+        <div class="field">
+          <label for="groupDescription">简介</label>
+          <input id="groupDescription" maxlength="160" value="${escapeHtml(draft.description || "")}" placeholder="" />
         </div>
       </div>
-      <div class="field">
-        <label for="groupDefault">默认发言人</label>
-        <select id="groupDefault">
-          ${state.bots
-            .filter((bot) => selected.has(bot.id))
-            .map(
-              (bot) => `<option value="${escapeHtml(bot.id)}"${bot.id === draft.defaultBotId ? " selected" : ""}>${escapeHtml(bot.name)}</option>`,
-            )
-            .join("")}
-        </select>
+
+      <div class="apple-form-group">
+        <div class="field">
+          <div class="field-head-row">
+            <label>选择成员</label>
+            <span class="field-meta">至少 2 位</span>
+          </div>
+          <div class="group-members">
+            ${
+              state.bots.length === 0
+                ? '<div class="empty-note">先创建一个 Bot，再建群聊。</div>'
+                : state.bots
+                    .map(
+                      (bot) => `<label class="group-member${selected.has(bot.id) ? " is-selected" : ""}">
+                        <span class="group-member-avatar">${botAvatar(bot, "sm")}</span>
+                        <span class="group-member-info">
+                          <span class="group-member-name">${escapeHtml(bot.name)}</span>
+                          ${bot.delegate ? '<span class="apple-pill-tag accent">可委派</span>' : ""}
+                        </span>
+                        <input type="checkbox" class="group-member-check" data-group-member="${escapeHtml(bot.id)}" ${
+                          selected.has(bot.id) ? "checked" : ""
+                        }/>
+                      </label>`,
+                    )
+                    .join("")
+            }
+          </div>
+        </div>
       </div>
-      <div class="note">在输入框里用 <code>@名字</code> 指定谁回答，例如 <code>@${escapeHtml((state.bots[0] || { name: "小北" }).name)} 帮我改开头</code>。不写 @ 时由默认发言人回答。</div>
-      <div class="note small">默认发言人开启「可委派」后就是主持人：会把任务拆开并用 ask_bot 派给成员；没开启时只是第一个回答的人。</div>
-      <div class="field-row">
-        <button class="btn primary" id="groupSave">${editing ? "保存" : "创建群聊"}</button>
+
+      <div class="apple-form-group">
+        <div class="field">
+          <label for="groupDefault">默认发言人</label>
+          <select id="groupDefault">
+            ${
+              selectedBots.length === 0
+                ? '<option value="">请先在上方勾选成员</option>'
+                : selectedBots
+                    .map(
+                      (bot) => `<option value="${escapeHtml(bot.id)}"${bot.id === draft.defaultBotId ? " selected" : ""}>${escapeHtml(bot.name)}</option>`,
+                    )
+                    .join("")
+            }
+          </select>
+        </div>
+      </div>
+
+      <div class="subview-footer">
         <button class="btn" id="groupCancel">取消</button>
+        <button class="btn primary" id="groupSave">${editing ? "保存" : "创建群聊"}</button>
       </div>
     </div>`;
   }
@@ -3769,37 +4249,57 @@
     const creating = state.botEditing === "new";
     const editingGroup = state.groups.find((group) => group.id === state.groupEditing) || null;
     const creatingGroup = state.groupEditing === "new";
-    els.drawerBody.innerHTML = `
-      <div class="note">Bot 是你自己命名的助手。群聊把多个 Bot 放进同一个对话，用 <code>@名字</code> 指定谁回答；不写 @ 时由默认发言人回答。</div>
-      <div class="bot-drawer-head">
-        <span>${bots.filter((bot) => !bot.isDefault).length} 个 Bot${state.groups.length ? ` · ${state.groups.length} 个群聊` : ""}</span>
-        <span class="bot-drawer-actions">
-          <button class="btn small" id="groupNew">新建群聊</button>
-          <button class="btn primary small" id="botNew">新建 Bot</button>
-        </span>
-      </div>
-      ${state.groups.length > 0 ? `<div class="bot-cards group-cards">${state.groups.map(groupCard).join("")}</div>` : ""}
-      <div class="bot-cards">${bots.map(botCard).join("")}</div>
-      ${creating || editing ? botEditor(editing || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" }) : ""}
-      ${creatingGroup || editingGroup ? groupEditor(editingGroup) : ""}`;
+    const inBotEditor = Boolean(creating || editing);
+    const inGroupEditor = Boolean(creatingGroup || editingGroup);
+
+    if (inBotEditor) {
+      els.drawerBody.innerHTML = botEditor(editing || { color: BOT_COLORS[state.bots.length % BOT_COLORS.length], promptMode: "append" });
+    } else if (inGroupEditor) {
+      els.drawerBody.innerHTML = groupEditor(editingGroup);
+    } else {
+      els.drawerBody.innerHTML = `
+        <div class="bot-list-view apple-subview">
+          <div class="bot-drawer-head">
+            <span class="bot-drawer-count">${bots.filter((bot) => !bot.isDefault).length} 个 Bot${state.groups.length ? ` · ${state.groups.length} 个群聊` : ""}</span>
+            <span class="bot-drawer-actions">
+              <button class="btn small" id="groupNew">新建群聊</button>
+              <button class="btn primary small" id="botNew">新建 Bot</button>
+            </span>
+          </div>
+          ${state.groups.length > 0 ? `<div class="bot-cards group-cards">${state.groups.map(groupCard).join("")}</div>` : ""}
+          <div class="bot-cards">${bots.map(botCard).join("")}</div>
+        </div>`;
+    }
+    els.drawerBody.scrollTop = 0;
 
     $("#botNew", els.drawerBody)?.addEventListener("click", () => {
       state.botEditing = "new";
       state.groupEditing = null;
       renderBotsDrawer();
+      $("#botName", els.drawerBody)?.focus();
     });
     $("#groupNew", els.drawerBody)?.addEventListener("click", () => {
       state.groupEditing = "new";
       state.botEditing = null;
       renderBotsDrawer();
+      $("#groupName", els.drawerBody)?.focus();
     });
-    $("#botCancel", els.drawerBody)?.addEventListener("click", () => {
+    const exitBotEditor = () => {
       state.botEditing = null;
       renderBotsDrawer();
-    });
-    $("#groupCancel", els.drawerBody)?.addEventListener("click", () => {
+    };
+    const exitGroupEditor = () => {
       state.groupEditing = null;
       renderBotsDrawer();
+    };
+    $("#botCancel", els.drawerBody)?.addEventListener("click", exitBotEditor);
+    $("#botBack", els.drawerBody)?.addEventListener("click", exitBotEditor);
+    $("#groupCancel", els.drawerBody)?.addEventListener("click", exitGroupEditor);
+    $("#groupBack", els.drawerBody)?.addEventListener("click", exitGroupEditor);
+    $$("[data-group-member]", els.drawerBody).forEach((box) => {
+      box.addEventListener("change", () => {
+        box.closest(".group-member")?.classList.toggle("is-selected", box.checked);
+      });
     });
     $$("[data-bot-edit]", els.drawerBody).forEach((button) => {
       button.addEventListener("click", () => {
@@ -4336,10 +4836,10 @@
                )
                .join("")}</div>`
       }
-      <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder="weekly-review"/></div>
-      <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder="当用户要复盘本周工作时使用"/></div>
-      <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder="1. 读取本周对话与工作区文件&#10;2. 输出完成项、阻塞项、下周计划"></textarea></div>
-      <div class="field"><label for="skillTags">标签（逗号分隔）</label><input id="skillTags" placeholder="review, work"/></div>
+      <div class="field"><label for="skillName">名称</label><input id="skillName" placeholder=""/></div>
+      <div class="field"><label for="skillDescription">描述</label><input id="skillDescription" placeholder=""/></div>
+      <div class="field"><label for="skillInstructions">指令正文</label><textarea id="skillInstructions" placeholder=""></textarea></div>
+      <div class="field"><label for="skillTags">标签</label><input id="skillTags" placeholder=""/></div>
       <button class="btn primary" id="addSkill">创建技能</button>
       <div class="section-title">已安装 ${state.skills.length} 个</div>
       <div>${
@@ -4476,10 +4976,9 @@
     const active = items.filter((item) => item.status === "active" || item.status === "paused");
     const finished = items.filter((item) => !active.includes(item));
     els.drawerBody.innerHTML = `
-      <div class="note">目标是一次跨越多个回合的委托：写清完成条件，Agent 每轮汇报进度，完成前必须逐条打勾并留下证据。</div>
-      <div class="field"><label for="goalTitle">标题</label><input id="goalTitle" placeholder="上线个人主页 v1" /></div>
-      <div class="field"><label for="goalObjective">目标（完成时应当为真）</label><textarea id="goalObjective" placeholder="主页可以从公网访问，包含简介、项目列表和联系方式。"></textarea></div>
-      <div class="field"><label for="goalCriteria">完成条件（每行一条）</label><textarea id="goalCriteria" placeholder="域名解析生效&#10;移动端可读&#10;项目卡片链接可点"></textarea></div>
+      <div class="field"><label for="goalTitle">标题</label><input id="goalTitle" placeholder="" /></div>
+      <div class="field"><label for="goalObjective">目标</label><textarea id="goalObjective" placeholder=""></textarea></div>
+      <div class="field"><label for="goalCriteria">完成条件</label><textarea id="goalCriteria" placeholder=""></textarea></div>
       <div class="field-row">
         <div class="field"><label for="goalTurns">轮数上限</label><input id="goalTurns" type="number" min="1" max="500" placeholder="不限" /></div>
         <div class="field"><label for="goalMinutes">分钟上限</label><input id="goalMinutes" type="number" min="1" max="43200" placeholder="不限" /></div>
@@ -4581,6 +5080,14 @@
     });
   }
 
+  function eventTitle(item) {
+    if (item.toolName) return toolLabel(item.toolName) + (item.isError ? " · 出错" : "");
+    if (item.toolCalls?.length && item.title?.startsWith("thinking ·")) return "请求调用 " + item.toolCalls.length + " 个工具";
+    if (!item.detail && item.title === "thinking") return "思考";
+    if (!item.detail && /^\(empty (user|assistant) turn\)$/.test(item.title)) return "没有文字内容";
+    return item.title;
+  }
+
   async function renderRecorderDrawer() {
     const id = state.activeId;
     if (!id) {
@@ -4598,8 +5105,9 @@
     if (state.drawer !== "recorder" || state.activeId !== id) return;
     const counts = data.counts || {};
     const items = data.items || [];
+    const roles = { user: "你", assistant: "助手", tool: "工具", system: "系统", event: "事件" };
     els.drawerBody.innerHTML = `
-      <div class="note">每次模型调用、工具调用与状态变更都在写入后才显示。你可以在这里回放整段轨迹，并从任意一条用户或助手消息处分叉出一个新对话。</div>
+      <div class="recorder-intro">从任意一条消息开启分支，原对话会保留。</div>
       <div class="recorder-stats">
         <div class="usage-cell"><strong>${counts.total || 0}</strong><span>条目</span></div>
         <div class="usage-cell"><strong>${counts.user || 0}</strong><span>用户</span></div>
@@ -4608,33 +5116,62 @@
         <div class="usage-cell"><strong>${counts.errors || 0}</strong><span>错误</span></div>
       </div>
       <div class="field-row">
-        <button class="btn" id="forgeFromChat">把这段对话蒸馏成技能草稿</button>
+        <button class="btn" id="forgeFromChat">生成技能草稿</button>
         <button class="btn" id="recorderRefresh">刷新</button>
       </div>
-      <div class="section-title">时间线 ${items.length} 条</div>
+      <div class="run-filters" role="group" aria-label="筛选执行记录">
+        <button type="button" data-filter="all" aria-pressed="true">全部</button>
+        <button type="button" data-filter="tool" aria-pressed="false">工具</button>
+        <button type="button" data-filter="error" aria-pressed="false">错误</button>
+      </div>
+      <div id="emptyTimeline" class="empty-note" hidden>没有匹配的记录</div>
       <div class="timeline">${
         items.length === 0
           ? '<div class="empty-note">还没有条目</div>'
-          : items
+          : [...items].reverse()
               .map(
-                (item) => `<div class="timeline-row role-${escapeHtml(item.role)}${item.isError ? " error" : ""}">
+                (item) => `<div data-record="${item.entryId}" class="timeline-row role-${escapeHtml(item.role)}${item.isError ? " error" : ""}">
                   <div class="timeline-dot"></div>
                   <div class="timeline-body">
                     <div class="timeline-head">
-                      <span class="tag kind">${escapeHtml(item.role)}</span>
-                      <span class="timeline-title">${escapeHtml(item.title)}</span>
-                      <span class="timeline-time">${escapeHtml(formatRelative(item.at))}</span>
+                      <span class="tag kind">${escapeHtml(roles[item.role] || item.role)}</span>
+                      <span class="timeline-title">${escapeHtml(eventTitle(item))}</span>
+                      <span class="timeline-time" title="${escapeHtml(formatRelative(item.at))}">${escapeHtml(dayLabel(item.at))} ${escapeHtml(timeFmt.format(new Date(item.at)))}</span>
                     </div>
                     ${item.toolCalls && item.toolCalls.length ? `<div class="timeline-tools">${item.toolCalls.map((name) => `<span class="tag">${escapeHtml(name)}</span>`).join("")}</div>` : ""}
                     ${item.detail ? `<details class="timeline-detail"><summary>展开</summary><pre>${escapeHtml(item.detail)}</pre></details>` : ""}
-                    ${item.forkable ? `<button class="btn small" data-fork-at="${item.entryId}">从这里分叉</button>` : ""}
+                    ${item.forkable ? `<button class="btn small" data-fork-at="${item.entryId}">从这里开分支</button>` : ""}
                   </div>
                 </div>`,
               )
               .join("")
       }</div>`;
 
-    $("#recorderRefresh", els.drawerBody)?.addEventListener("click", () => void renderRecorderDrawer());
+    const rows = $$(".timeline-row", els.drawerBody);
+    const filters = $$(".run-filters button", els.drawerBody);
+    for (const filter of filters) {
+      filter.addEventListener("click", () => {
+        const key = filter.dataset.filter;
+        filters.forEach((item) => item.setAttribute("aria-pressed", String(item === filter)));
+        let visible = 0;
+        for (const row of rows) {
+          row.hidden = key !== "all" && !row.classList.contains(key === "tool" ? "role-tool" : "error");
+          if (!row.hidden) visible++;
+        }
+        $("#emptyTimeline", els.drawerBody).hidden = !rows.length || visible > 0;
+      });
+    }
+    if (state.recorderEntry != null) {
+      const target = rows.find((row) => Number(row.dataset.record) === state.recorderEntry);
+      if (target) {
+        target.classList.add("current-record");
+        target.scrollIntoView({ block: "nearest" });
+      }
+    }
+    $("#recorderRefresh", els.drawerBody)?.addEventListener("click", () => {
+      state.recorderEntry = null;
+      void renderRecorderDrawer();
+    });
     $("#forgeFromChat", els.drawerBody)?.addEventListener("click", async (event) => {
       const button = event.currentTarget;
       button.disabled = true;
@@ -4662,7 +5199,7 @@
           state.conversations.unshift(result.conversation);
           closeDrawer();
           await loadConversation(result.conversation.id);
-          toast("已分叉", "原对话保持不变");
+          toast("已创建分支", "原对话保持不变");
         } catch (error) {
           toast("分叉失败", error.message, "error");
         } finally {
@@ -4682,7 +5219,7 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="reminderText">提醒内容</label>
-        <input id="reminderText" placeholder="例如：把周报发给团队" />
+        <input id="reminderText" placeholder="" />
       </div>
       <div class="field">
         <label for="reminderAt">时间</label>
@@ -4763,11 +5300,11 @@
     els.drawerBody.innerHTML = `
       <div class="field">
         <label for="routineTitle">名称</label>
-        <input id="routineTitle" placeholder="早间简报" />
+        <input id="routineTitle" placeholder="" />
       </div>
       <div class="field">
         <label for="routinePrompt">每次执行的指令</label>
-        <textarea id="routinePrompt" placeholder="汇总今天的重要事项，先给结论。"></textarea>
+        <textarea id="routinePrompt" placeholder=""></textarea>
       </div>
       <div class="field">
         <label for="routineFrequency">频率</label>
@@ -4941,190 +5478,485 @@
       },
       { input: 0, output: 0, cost: 0 },
     );
-    const health = state.health || {};
-    const sandbox = state.sandbox || health.sandbox || {};
     const mcp = state.mcp || [];
     const user = auth.user;
-    els.drawerBody.innerHTML = `
-      <div class="section-title">账户</div>
-      <div class="kv"><span>当前账号</span><span>${escapeHtml(
-        user ? `${user.displayName || user.username} · ${user.username}` : "未登录",
-      )}${user ? ` <span class="tag">${user.role === "admin" ? "管理员" : "成员"}</span>` : ""}</span></div>
-      <div class="field-row">
-        <button class="btn" id="logoutBtn">退出登录</button>
-        ${user?.role === "admin" ? '<button class="btn" id="adminRefresh">刷新成员</button>' : ""}
-      </div>
-      <div id="modelPanel"></div>
-      ${user?.role === "admin" ? '<div id="memorySettingsPanel"></div>' : ""}
-      ${user?.role === "admin" ? '<div id="runtimePanel"></div>' : ""}
-      ${user?.role === "admin" ? '<div id="adminPanel"></div>' : ""}
-      ${user?.role === "admin" ? '<div id="auditPanel"></div>' : ""}
-      <div id="personaPanel"></div>
-      <div id="policyPanel"></div>
-      <div class="section-title">当前对话</div>
-      <div class="field">
-        <label for="drawerModel">模型</label>
-        <select id="drawerModel"></select>
-      </div>
-      <div class="field">
-        <label for="drawerThinking">思考强度</label>
-        <select id="drawerThinking">
-          <option value="off">off</option><option value="minimal">minimal</option><option value="low">low</option>
-          <option value="medium">medium</option><option value="high">high</option><option value="xhigh">xhigh</option><option value="max">max</option>
-        </select>
-      </div>
-      <div class="section-title">服务</div>
-      <div class="kv"><span>Provider</span><span>${escapeHtml(health.provider || "")}</span></div>
-      <div class="kv"><span>默认模型</span><span>${escapeHtml(health.modelName || "")}</span></div>
-      ${user?.role === "admin" ? `
-      <div class="kv"><span>模型来源</span><span>${escapeHtml(health.source || "")}</span></div>
-      <div class="kv"><span>数据目录</span><span title="${escapeHtml(health.storage || "")}">${escapeHtml(health.storage || "")}</span></div>
-      <div class="kv"><span>工作区</span><span title="${escapeHtml(health.workspace || "")}">${escapeHtml(health.workspace || "")}</span></div>
-      ` : ""}
-      <div class="kv"><span>命令执行</span><span><span class="sandbox-badge${
-        sandbox.mode === "none" ? "" : sandbox.isolated ? " ok" : " warn"
-      }">${escapeHtml(sandboxSummary(sandbox))}</span></span></div>
-      ${
-        sandbox.mode === "docker" || sandbox.mode === "microsandbox" || sandbox.mode === "opensandbox"
-          ? `<div class="kv"><span>沙箱镜像</span><span>${escapeHtml(sandbox.image || "")}</span></div>
-             <div class="kv"><span>沙箱网络</span><span>${sandbox.network === "allow" ? "放行" : "拒绝（默认）"}</span></div>
-             <div class="sandbox-actions"><button class="btn" id="sandboxProbe">检查沙箱</button><span class="sandbox-probe-result" id="sandboxProbeResult"></span></div>`
-          : ""
-      }
-      ${
-        sandbox.mode !== "none" && sandbox.available === false
-          ? `<div class="notice warn small">${escapeHtml(sandbox.detail || "沙箱不可用")}</div>`
-          : ""
-      }
-      <div class="section-title">MCP 服务器</div>
-      ${
-        mcp.length === 0
-          ? '<div class="empty-note">暂无配置。编辑 data/mcp/servers.json 后重启。</div>'
-          : mcp
-              .map(
-                (server) => `<div class="kv"><span>${escapeHtml(server.name)}</span><span>${
-                  server.connected ? "已连接" : server.needsSignIn ? "需要登录" : server.enabled ? "未连接" : "未启用"
-                }${server.error && !server.needsSignIn ? ` · ${escapeHtml(server.error)}` : ""}</span></div>
-                ${
-                  server.needsSignIn
-                    ? `<div class="mcp-signin" data-mcp="${escapeHtml(server.name)}">
-                        <button class="btn" data-mcp-signin="${escapeHtml(server.name)}">登录 ${escapeHtml(server.name)}</button>
-                        <div class="field">
-                          <label>登录后把浏览器地址栏的完整回调地址粘贴到这里</label>
-                          <input data-mcp-callback="${escapeHtml(server.name)}" placeholder="http://127.0.0.1:.../callback?code=..." />
-                        </div>
-                        <button class="btn" data-mcp-complete="${escapeHtml(server.name)}">完成登录</button>
-                        <div class="note" data-mcp-result="${escapeHtml(server.name)}"></div>
-                      </div>`
-                    : ""
-                }`,
-              )
-              .join("")
-      }
-      <div class="section-title">用量（整个会话）</div>
-      <div class="usage-grid">
-        <div class="usage-cell"><strong>${totals.input.toLocaleString()}</strong><span>输入 tokens</span></div>
-        <div class="usage-cell"><strong>${totals.output.toLocaleString()}</strong><span>输出 tokens</span></div>
-        <div class="usage-cell"><strong>$${totals.cost.toFixed(4)}</strong><span>估算成本</span></div>
-        <div class="usage-cell"><strong>${Object.keys(models).length}</strong><span>使用过的模型</span></div>
-      </div>`;
-    const modelSelect = $("#drawerModel", els.drawerBody);
-    for (const model of state.models) {
-      const option = document.createElement("option");
-      option.value = `${model.provider}|${model.id}`;
-      option.textContent = model.name;
-      modelSelect.append(option);
+    const isAdmin = user?.role === "admin";
+    const tabs = [
+      { id: "general", label: "通用" },
+      { id: "usage", label: "用量" },
+      { id: "api", label: "API 接入" },
+      { id: "mcp", label: "MCP" },
+      { id: "policy", label: "策略" },
+    ];
+    if (isAdmin) tabs.push({ id: "admin", label: "管理" });
+    if (!tabs.some((t) => t.id === state.settingsTab)) {
+      state.settingsTab = "general";
     }
-    const conversation = activeConversation();
-    if (conversation) {
-      modelSelect.value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
-      $("#drawerThinking", els.drawerBody).value = conversation.agent.thinkingLevel;
-    }
-    modelSelect.addEventListener("change", () => {
-      const [provider, ...rest] = modelSelect.value.split("|");
-      void changeAgent({ provider, modelId: rest.join("|") });
-    });
-    $("#drawerThinking", els.drawerBody).addEventListener("change", (event) => {
-      void changeAgent({ thinkingLevel: event.target.value });
-    });
-    const probeButton = $("#sandboxProbe", els.drawerBody);
-    if (probeButton) {
-      probeButton.addEventListener("click", async () => {
-        const result = $("#sandboxProbeResult", els.drawerBody);
-        probeButton.disabled = true;
-        result.textContent = "检查中…";
-        try {
-          const payload = await api("/api/sandbox/probe", { method: "POST" });
-          result.textContent = payload.ok ? "可用" : payload.detail || "不可用";
-        } catch (error) {
-          result.textContent = error instanceof Error ? error.message : String(error);
-        } finally {
-          probeButton.disabled = false;
-        }
-      });
-    }
-    $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
-    for (const button of els.drawerBody.querySelectorAll("[data-mcp-signin]")) {
-      button.addEventListener("click", async () => {
-        const name = button.getAttribute("data-mcp-signin");
-        const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
-        button.disabled = true;
-        if (result) result.textContent = "正在准备登录…";
-        try {
-          const payload = await api(`/api/mcp/${encodeURIComponent(name)}/sign-in`, { method: "POST" });
-          if (payload.authorized) {
-            if (result) result.textContent = "已登录并重新连接";
-            await refreshMcpStatus();
-          } else if (result) {
-            result.innerHTML = `在浏览器打开：<a href="${escapeHtml(payload.authorizationUrl)}" target="_blank" rel="noopener">授权页面</a>`;
-            window.open(payload.authorizationUrl, "_blank", "noopener");
+    const tab = state.settingsTab;
+    const tabBarHtml = `<div class="settings-tabs" role="tablist">
+      ${tabs
+        .map(
+          (t) =>
+            `<button type="button" class="settings-tab${t.id === tab ? " active" : ""}" role="tab" aria-selected="${
+              t.id === tab ? "true" : "false"
+            }" data-settings-tab="${t.id}">${t.label}</button>`,
+        )
+        .join("")}
+    </div>`;
+
+    let bodyHtml = "";
+    if (tab === "general") {
+      bodyHtml = `
+        <div class="section-title">我的账号</div>
+        <div class="nano-list">
+          <div class="nano-row">
+            <div class="nano-row-label">
+              <strong>${escapeHtml(user ? (user.displayName || user.username) : "未登录")}</strong>
+              <span>${escapeHtml(user ? `@${user.username}` : "点击下方登录")}</span>
+            </div>
+            <button class="btn small" id="logoutBtn">退出登录</button>
+          </div>
+        </div>
+        <section class="appearance web-only" aria-label="外观">
+          <div class="section-title">外观</div>
+          <div class="theme-options" role="group" aria-label="主题">
+            <button type="button" data-theme-choice="auto"><i aria-hidden="true"></i>跟随系统</button>
+            <button type="button" data-theme-choice="light"><i aria-hidden="true"></i>浅色</button>
+            <button type="button" data-theme-choice="dark"><i aria-hidden="true"></i>深色</button>
+          </div>
+          <div class="display-options apple-seg-list">
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">光效</span>
+              <div class="apple-seg" role="radiogroup" aria-label="光效">
+                <button type="button" data-appearance-key="light" data-appearance-val="vivid">流光</button>
+                <button type="button" data-appearance-key="light" data-appearance-val="soft">柔和</button>
+                <button type="button" data-appearance-key="light" data-appearance-val="off">关闭</button>
+              </div>
+            </div>
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">动效</span>
+              <div class="apple-seg" role="radiogroup" aria-label="动效">
+                <button type="button" data-appearance-key="motion" data-appearance-val="auto">跟随系统</button>
+                <button type="button" data-appearance-key="motion" data-appearance-val="reduce">减少</button>
+              </div>
+            </div>
+            <div class="apple-seg-row">
+              <span class="apple-seg-label">字号</span>
+              <div class="apple-seg" role="radiogroup" aria-label="字号">
+                <button type="button" data-appearance-key="size" data-appearance-val="compact">紧凑</button>
+                <button type="button" data-appearance-key="size" data-appearance-val="regular">标准</button>
+                <button type="button" data-appearance-key="size" data-appearance-val="large">偏大</button>
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="section-title">对话偏好</div>
+        <div class="nano-list">
+          <div class="nano-row">
+            <label for="drawerModel" class="nano-row-label">
+              <strong>当前模型</strong>
+              <span>本次对话使用的 AI 模型</span>
+            </label>
+            <select id="drawerModel" class="nano-select"></select>
+          </div>
+          <div class="nano-row">
+            <label for="drawerThinking" class="nano-row-label">
+              <strong>思考深度</strong>
+              <span>越高越仔细，回复稍慢</span>
+            </label>
+            <select id="drawerThinking" class="nano-select">
+              <option value="off">关闭（最快）</option><option value="minimal">极简</option><option value="low">轻度</option>
+              <option value="medium">标准（推荐）</option><option value="high">深度思考</option><option value="xhigh">超深度</option><option value="max">最大</option>
+            </select>
+          </div>
+        </div>`;
+    } else if (tab === "usage") {
+      const totalTokens = totals.input + totals.output;
+      const inPct = totalTokens > 0 ? Math.round((totals.input / totalTokens) * 100) : 50;
+      const outPct = totalTokens > 0 ? 100 - inPct : 50;
+      const fmtTokens = (n) => (n >= 10000 ? `${(n / 10000).toFixed(1)}万` : n.toLocaleString());
+      const dailyAvg = Math.round(totalTokens / 30);
+      const modelEntries = Object.entries(models);
+      const cols = 16;
+      const rows = 5;
+      const cellCount = cols * rows;
+      const activeLevel = totalTokens > 50000 ? 4 : totalTokens > 15000 ? 3 : totalTokens > 3000 ? 2 : totalTokens > 0 ? 1 : 0;
+      const heatCells = Array.from({ length: cellCount }, (_, idx) => {
+        const lvl = idx === cellCount - 1 ? activeLevel : idx >= cellCount - 5 && activeLevel > 0 ? Math.max(1, activeLevel - 2) : 0;
+        return `<span class="heat-cell lvl-${lvl}" aria-hidden="true"></span>`;
+      }).join("");
+      bodyHtml = `
+        <div class="nova-token-card">
+          <div class="nova-token-head">
+            <span class="nova-token-title">Token 活动</span>
+            <span class="nova-token-sub">近 30 天</span>
+          </div>
+          <div class="nova-token-hero">${fmtTokens(totalTokens)}</div>
+          <div class="nova-heat-grid" style="--heat-cols:${cols}">${heatCells}</div>
+          <div class="nova-heat-foot">
+            <span class="heat-legend">少 <i class="heat-cell lvl-0"></i><i class="heat-cell lvl-1"></i><i class="heat-cell lvl-2"></i><i class="heat-cell lvl-3"></i><i class="heat-cell lvl-4"></i> 多</span>
+          </div>
+          <div class="nova-token-divider"></div>
+          <div class="nova-token-kpis">
+            <span>日均 <b>${fmtTokens(dailyAvg)}</b></span>
+            <span>输入 <b>${fmtTokens(totals.input)}</b></span>
+            <span>费用 <b>$${totals.cost.toFixed(4)}</b></span>
+          </div>
+          <div class="usage-bar usage-bar-thin nova-token-bar" aria-label="输入与输出占比">
+            <div class="usage-bar-in" style="width:${inPct}%"></div>
+            <div class="usage-bar-out" style="width:${outPct}%"></div>
+          </div>
+          <div class="nano-usage-legend">
+            <span><i class="dot dot-in"></i>输入 ${inPct}%</span>
+            <span><i class="dot dot-out"></i>输出 ${outPct}%</span>
+          </div>
+        </div>
+        <div class="section-title">按模型明细</div>
+        <div class="nano-list">
+          ${
+            modelEntries.length === 0
+              ? '<div class="empty-note">暂无用量记录</div>'
+              : modelEntries
+                  .map(([name, entry]) => {
+                    const mIn = entry.input || 0;
+                    const mOut = entry.output || 0;
+                    const mCost = entry.cost?.total || 0;
+                    return `<div class="nano-row nano-row-compact">
+                      <div class="nano-row-label">
+                        <strong>${escapeHtml(name)}</strong>
+                        <span>输入 ${mIn.toLocaleString()} · 输出 ${mOut.toLocaleString()}</span>
+                      </div>
+                      <span class="nano-usage-badge">$${mCost.toFixed(4)}</span>
+                    </div>`;
+                  })
+                  .join("")
           }
-        } catch (error) {
-          if (result) result.textContent = error instanceof Error ? error.message : String(error);
-        } finally {
-          button.disabled = false;
+        </div>`;
+    } else if (tab === "api") {
+      bodyHtml = `<div id="modelPanel"></div>`;
+    } else if (tab === "mcp") {
+      bodyHtml = `
+        <div class="settings-tip">给 nova 安装外部工具插件（如 GitHub、Notion、文档搜索等），填好地址点「添加并连接」即可。</div>
+        <div class="section-title">添加工具插件</div>
+        <form class="mcp-form" id="mcpAddForm">
+          <div class="field">
+            <label for="mcpName">插件名称</label>
+            <input id="mcpName" placeholder="" required />
+          </div>
+          <div class="field">
+            <label for="mcpTransport">连接方式</label>
+            <select id="mcpTransport">
+              <option value="http">远程链接（推荐，填网址即可）</option>
+              <option value="stdio">本机命令（适合高级用户）</option>
+            </select>
+          </div>
+          <div class="field" id="mcpUrlField">
+            <label for="mcpUrl">服务地址（URL）</label>
+            <input id="mcpUrl" placeholder="https://example.com/mcp" />
+          </div>
+          <div class="field" id="mcpCmdField" hidden>
+            <label for="mcpCmd">启动命令</label>
+            <input id="mcpCmd" placeholder="npx" />
+          </div>
+          <div class="field" id="mcpArgsField" hidden>
+            <label for="mcpArgs">命令参数（空格分隔）</label>
+            <input id="mcpArgs" placeholder="-y @modelcontextprotocol/server-filesystem ." />
+          </div>
+          <div class="field">
+            <label for="mcpDesc">备注（可选）</label>
+            <input id="mcpDesc" placeholder="" />
+          </div>
+          <div class="field-row">
+            <button class="btn primary" type="submit" id="mcpAddSubmit">添加并连接</button>
+          </div>
+          <div class="note" id="mcpAddStatus"></div>
+        </form>
+        <div class="section-title">已添加的插件</div>
+        <div class="mcp-list">
+          ${
+            mcp.length === 0
+              ? '<div class="empty-note">还没有添加任何插件，在上方填好信息即可一键接入。</div>'
+              : mcp
+                  .map((server) => {
+                    const statusText = server.connected
+                      ? "已连接"
+                      : server.needsSignIn
+                        ? "需要登录授权"
+                        : server.enabled
+                          ? "未连接"
+                          : "已停用";
+                    const statusClass = server.connected ? "ok" : server.needsSignIn ? "warn" : "";
+                    return `<div class="mcp-card">
+                      <div class="mcp-card-head">
+                        <div class="mcp-card-title">
+                          <strong>${escapeHtml(server.name)}</strong>
+                          <span class="mcp-status ${statusClass}">${statusText}</span>
+                        </div>
+                        <div class="mcp-card-actions">
+                          <button type="button" class="btn small" data-mcp-connect="${escapeHtml(server.name)}">${
+                            server.connected ? "重连" : "连接"
+                          }</button>
+                          <button type="button" class="btn small danger" data-mcp-delete="${escapeHtml(server.name)}">删除</button>
+                        </div>
+                      </div>
+                      ${
+                        server.error && !server.needsSignIn
+                          ? `<div class="mcp-card-err">${escapeHtml(server.error)}</div>`
+                          : ""
+                      }
+                      ${
+                        server.needsSignIn
+                          ? `<div class="mcp-signin" data-mcp="${escapeHtml(server.name)}">
+                              <button type="button" class="btn small" data-mcp-signin="${escapeHtml(server.name)}">去登录 ${escapeHtml(server.name)}</button>
+                              <div class="field">
+                                <label>登录完成后，把浏览器地址栏的完整链接粘贴到这里</label>
+                                <input data-mcp-callback="${escapeHtml(server.name)}" placeholder="http://127.0.0.1:.../callback?code=..." />
+                              </div>
+                              <button type="button" class="btn small" data-mcp-complete="${escapeHtml(server.name)}">完成登录</button>
+                              <div class="note" data-mcp-result="${escapeHtml(server.name)}"></div>
+                            </div>`
+                          : ""
+                      }
+                    </div>`;
+                  })
+                  .join("")
+          }
+        </div>`;
+    } else if (tab === "policy") {
+      bodyHtml = `
+        <div class="settings-tip">控制 nova 执行文件修改、联网或工具调用前是否需要你点头确认。</div>
+        <div id="policyPanel"></div>
+        <div id="personaPanel"></div>`;
+    } else if (tab === "admin" && isAdmin) {
+      bodyHtml = `
+        <div class="field-row">
+          <button class="btn" id="adminRefresh">刷新成员与记录</button>
+        </div>
+        <div id="adminPanel"></div>
+        <div id="memorySettingsPanel"></div>
+        <div id="runtimePanel"></div>
+        <div id="auditPanel"></div>`;
+    }
+
+    els.drawerBody.innerHTML = `${tabBarHtml}<div class="settings-tab-panel">${bodyHtml}</div>`;
+
+    for (const btn of els.drawerBody.querySelectorAll("[data-settings-tab]")) {
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("data-settings-tab");
+        if (next && next !== state.settingsTab) {
+          state.settingsTab = next;
+          renderSettingsDrawer();
+          if (next === "usage") {
+            api("/api/usage")
+              .then((fresh) => {
+                if (!fresh) return;
+                state.usage = fresh;
+                if (state.drawer === "settings" && state.settingsTab === "usage") renderSettingsDrawer();
+              })
+              .catch(() => {});
+          }
         }
       });
     }
-    for (const button of els.drawerBody.querySelectorAll("[data-mcp-complete]")) {
-      button.addEventListener("click", async () => {
-        const name = button.getAttribute("data-mcp-complete");
-        const input = els.drawerBody.querySelector(`[data-mcp-callback="${CSS.escape(name)}"]`);
-        const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
-        const redirectUrl = (input?.value || "").trim();
-        if (!redirectUrl) {
-          if (result) result.textContent = "请先粘贴回调地址";
+
+    if (tab === "general") {
+      for (const option of $$("[data-theme-choice]", els.drawerBody)) {
+        option.setAttribute("aria-pressed", String(option.dataset.themeChoice === appearance.theme));
+        option.addEventListener("click", () => setAppearance("theme", option.dataset.themeChoice, option));
+      }
+      for (const btn of $$("[data-appearance-key]", els.drawerBody)) {
+        const key = btn.dataset.appearanceKey;
+        const val = btn.dataset.appearanceVal;
+        const active = appearance[key] === val;
+        btn.setAttribute("aria-pressed", String(active));
+        btn.classList.toggle("is-active", active);
+        btn.addEventListener("click", () => {
+          setAppearance(key, val, btn);
+          for (const sibling of $$(`[data-appearance-key="${key}"]`, els.drawerBody)) {
+            const isNow = sibling.dataset.appearanceVal === val;
+            sibling.setAttribute("aria-pressed", String(isNow));
+            sibling.classList.toggle("is-active", isNow);
+          }
+        });
+      }
+      const modelSelect = $("#drawerModel", els.drawerBody);
+      for (const model of state.models) {
+        const option = document.createElement("option");
+        option.value = `${model.provider}|${model.id}`;
+        option.textContent = model.name;
+        modelSelect.append(option);
+      }
+      const conversation = activeConversation();
+      if (conversation) {
+        modelSelect.value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
+        $("#drawerThinking", els.drawerBody).value = conversation.agent.thinkingLevel;
+      }
+      modelSelect.addEventListener("change", () => {
+        const [provider, ...rest] = modelSelect.value.split("|");
+        void changeAgent({ provider, modelId: rest.join("|") });
+      });
+      $("#drawerThinking", els.drawerBody).addEventListener("change", (event) => {
+        void changeAgent({ thinkingLevel: event.target.value });
+      });
+      $("#logoutBtn", els.drawerBody)?.addEventListener("click", () => void signOut());
+    } else if (tab === "api") {
+      void loadModelPanel();
+    } else if (tab === "mcp") {
+      const transportSel = $("#mcpTransport", els.drawerBody);
+      const urlField = $("#mcpUrlField", els.drawerBody);
+      const cmdField = $("#mcpCmdField", els.drawerBody);
+      const argsField = $("#mcpArgsField", els.drawerBody);
+      const syncTransport = () => {
+        const isStdio = transportSel?.value === "stdio";
+        if (urlField) urlField.hidden = isStdio;
+        if (cmdField) cmdField.hidden = !isStdio;
+        if (argsField) argsField.hidden = !isStdio;
+      };
+      transportSel?.addEventListener("change", syncTransport);
+      syncTransport();
+
+      $("#mcpAddForm", els.drawerBody)?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const name = ($("#mcpName", els.drawerBody)?.value || "").trim();
+        const transport = transportSel?.value === "stdio" ? "stdio" : "http";
+        const url = ($("#mcpUrl", els.drawerBody)?.value || "").trim();
+        const command = ($("#mcpCmd", els.drawerBody)?.value || "").trim();
+        const args = ($("#mcpArgs", els.drawerBody)?.value || "").trim();
+        const description = ($("#mcpDesc", els.drawerBody)?.value || "").trim();
+        const statusEl = $("#mcpAddStatus", els.drawerBody);
+        const submitBtn = $("#mcpAddSubmit", els.drawerBody);
+        if (!name) {
+          if (statusEl) statusEl.textContent = "请先填写插件名称";
           return;
         }
-        button.disabled = true;
-        if (result) result.textContent = "正在完成登录…";
+        if (transport === "http" && !url) {
+          if (statusEl) statusEl.textContent = "请先填写服务地址（URL）";
+          return;
+        }
+        if (transport === "stdio" && !command) {
+          if (statusEl) statusEl.textContent = "请先填写启动命令";
+          return;
+        }
+        if (submitBtn) submitBtn.disabled = true;
+        if (statusEl) statusEl.textContent = "正在保存并连接…";
         try {
-          await api(`/api/mcp/${encodeURIComponent(name)}/sign-in/complete`, {
-            method: "POST",
-            body: JSON.stringify({ redirectUrl }),
+          const payload = await api("/api/mcp/servers", {
+            method: "PUT",
+            body: JSON.stringify({
+              name,
+              transport,
+              description,
+              ...(transport === "stdio" ? { command, args } : { url }),
+            }),
           });
-          if (result) result.textContent = "登录完成";
-          await refreshMcpStatus();
+          state.mcp = payload.servers || [];
+          if (payload.error) {
+            toast("已保存，但连接失败", payload.error, "error");
+          } else {
+            toast("插件已添加", `${name} 连接成功`);
+          }
+          renderSettingsDrawer();
         } catch (error) {
-          if (result) result.textContent = error instanceof Error ? error.message : String(error);
+          if (statusEl) statusEl.textContent = error instanceof Error ? error.message : String(error);
         } finally {
-          button.disabled = false;
+          if (submitBtn) submitBtn.disabled = false;
         }
       });
-    }
-    $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => {
+
+      for (const button of els.drawerBody.querySelectorAll("[data-mcp-connect]")) {
+        button.addEventListener("click", async () => {
+          const name = button.getAttribute("data-mcp-connect");
+          button.disabled = true;
+          try {
+            const payload = await api(`/api/mcp/${encodeURIComponent(name)}/connect`, { method: "POST" });
+            state.mcp = payload.servers || [];
+            toast("已连接", name);
+            renderSettingsDrawer();
+          } catch (error) {
+            toast("连接失败", error instanceof Error ? error.message : String(error), "error");
+            button.disabled = false;
+          }
+        });
+      }
+
+      for (const button of els.drawerBody.querySelectorAll("[data-mcp-delete]")) {
+        button.addEventListener("click", async () => {
+          const name = button.getAttribute("data-mcp-delete");
+          button.disabled = true;
+          try {
+            const payload = await api(`/api/mcp/servers/${encodeURIComponent(name)}`, { method: "DELETE" });
+            state.mcp = payload.servers || [];
+            toast("已删除插件", name);
+            renderSettingsDrawer();
+          } catch (error) {
+            toast("删除失败", error instanceof Error ? error.message : String(error), "error");
+            button.disabled = false;
+          }
+        });
+      }
+
+      for (const button of els.drawerBody.querySelectorAll("[data-mcp-signin]")) {
+        button.addEventListener("click", async () => {
+          const name = button.getAttribute("data-mcp-signin");
+          const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
+          button.disabled = true;
+          if (result) result.textContent = "正在准备登录…";
+          try {
+            const payload = await api(`/api/mcp/${encodeURIComponent(name)}/sign-in`, { method: "POST" });
+            if (payload.authorized) {
+              if (result) result.textContent = "已登录并重新连接";
+              await refreshMcpStatus();
+            } else if (result) {
+              result.innerHTML = `在浏览器打开：<a href="${escapeHtml(payload.authorizationUrl)}" target="_blank" rel="noopener">授权页面</a>`;
+              window.open(payload.authorizationUrl, "_blank", "noopener");
+            }
+          } catch (error) {
+            if (result) result.textContent = error instanceof Error ? error.message : String(error);
+          } finally {
+            button.disabled = false;
+          }
+        });
+      }
+
+      for (const button of els.drawerBody.querySelectorAll("[data-mcp-complete]")) {
+        button.addEventListener("click", async () => {
+          const name = button.getAttribute("data-mcp-complete");
+          const input = els.drawerBody.querySelector(`[data-mcp-callback="${CSS.escape(name)}"]`);
+          const result = els.drawerBody.querySelector(`[data-mcp-result="${CSS.escape(name)}"]`);
+          const redirectUrl = (input?.value || "").trim();
+          if (!redirectUrl) {
+            if (result) result.textContent = "请先粘贴回调地址";
+            return;
+          }
+          button.disabled = true;
+          if (result) result.textContent = "正在完成登录…";
+          try {
+            await api(`/api/mcp/${encodeURIComponent(name)}/sign-in/complete`, {
+              method: "POST",
+              body: JSON.stringify({ redirectUrl }),
+            });
+            if (result) result.textContent = "登录完成";
+            await refreshMcpStatus();
+          } catch (error) {
+            if (result) result.textContent = error instanceof Error ? error.message : String(error);
+          } finally {
+            button.disabled = false;
+          }
+        });
+      }
+    } else if (tab === "policy") {
+      void loadPolicyPanel();
+      void loadPersonaPanel();
+    } else if (tab === "admin" && isAdmin) {
+      $("#adminRefresh", els.drawerBody)?.addEventListener("click", () => {
+        void loadAdminPanel();
+        void loadAuditPanel();
+      });
       void loadAdminPanel();
       void loadAuditPanel();
-    });
-    if (user?.role === "admin") {
-      void loadAdminPanel();
-      void loadAuditPanel();
+      void loadMemorySettingsPanel();
+      void loadRuntimePanel();
     }
-    void loadModelPanel();
-    if (user?.role === "admin") void loadMemorySettingsPanel();
-    if (user?.role === "admin") void loadRuntimePanel();
-    void loadPersonaPanel();
-    void loadPolicyPanel();
   }
 
   function policyRuleLabel(rule) {
@@ -5486,7 +6318,7 @@
             </div>`
           : ""
       }
-      <div class="field"><label for="modelPreset">常用提供方</label>
+      <div class="field"><label for="modelPreset">1. 选择服务商</label>
         <select id="modelPreset">
           <option value="">自定义</option>
           ${presets
@@ -5496,26 +6328,31 @@
             )
             .join("")}
         </select></div>
-      <div class="field"><label for="modelProvider">Provider</label>
-        <input id="modelProvider" placeholder="openrouter" value="${escapeHtml(model?.provider || "")}" /></div>
-      <div class="field"><label for="modelId">Model</label>
+      <div class="field"><label for="modelId">2. 模型名称</label>
         <input id="modelId" placeholder="deepseek/deepseek-chat" value="${escapeHtml(model?.model || "")}" /></div>
-      <div class="field"><label for="modelBaseUrl">Base URL（可选）</label>
-        <input id="modelBaseUrl" placeholder="https://openrouter.ai/api/v1" value="${escapeHtml(model?.baseUrl || "")}" /></div>
-      <div class="field"><label for="modelWire">协议</label>
-        <select id="modelWire">
-          <option value=""${!model?.wire ? " selected" : ""}>自动（按 Provider 判断）</option>
-          <option value="openai"${model?.wire === "openai" ? " selected" : ""}>OpenAI-compatible</option>
-          <option value="anthropic"${model?.wire === "anthropic" ? " selected" : ""}>Anthropic Messages</option>
-          <option value="google"${model?.wire === "google" ? " selected" : ""}>Google Generative AI</option>
-        </select></div>
-      <div class="field"><label for="modelApiKey">API Key${
+      <div class="field"><label for="modelApiKey">3. API Key${
         model?.hasApiKey ? "（已保存，留空则不修改）" : ""
       }</label>
         <input id="modelApiKey" type="password" autocomplete="off" placeholder="${model?.hasApiKey ? "••••••••" : "sk-..."}" /></div>
+      <details class="advanced-fold">
+        <summary>高级选项（一般不用改）</summary>
+        <div class="advanced-fold-body">
+          <div class="field"><label for="modelProvider">Provider 标识</label>
+            <input id="modelProvider" placeholder="openrouter" value="${escapeHtml(model?.provider || "")}" /></div>
+          <div class="field"><label for="modelBaseUrl">自定义接口地址（Base URL）</label>
+            <input id="modelBaseUrl" placeholder="https://openrouter.ai/api/v1" value="${escapeHtml(model?.baseUrl || "")}" /></div>
+          <div class="field"><label for="modelWire">接口协议</label>
+            <select id="modelWire">
+              <option value=""${!model?.wire ? " selected" : ""}>自动识别</option>
+              <option value="openai"${model?.wire === "openai" ? " selected" : ""}>OpenAI 兼容</option>
+              <option value="anthropic"${model?.wire === "anthropic" ? " selected" : ""}>Anthropic</option>
+              <option value="google"${model?.wire === "google" ? " selected" : ""}>Google Gemini</option>
+            </select></div>
+        </div>
+      </details>
       <div class="field-row">
-        <button class="btn" id="modelSave">保存并应用</button>
-        <button class="btn" id="modelTest">测试</button>
+        <button class="btn primary" id="modelSave">保存并应用</button>
+        <button class="btn" id="modelTest">测试连通性</button>
       </div>`;
 
     $$("[data-model-select]", panel).forEach((btn) => {
@@ -5616,6 +6453,16 @@
     } catch {
       // The cookie may already be gone; still return to the gate.
     }
+    closeStream();
+    state.globalStream?.close();
+    state.globalStream = null;
+    state.loadVersion++;
+    state.activeId = null;
+    state.drafts.clear();
+    stopDictation();
+    els.input.value = "";
+    els.messageList.replaceChildren();
+    els.chatList.replaceChildren();
     auth.csrf = "";
     auth.user = null;
     closeDrawer();
@@ -5767,137 +6614,106 @@
   // ---- events ----
 
   function openNewChatPicker() {
-    const existing = document.getElementById("botPickerModal");
-    if (existing) {
-      existing.remove();
-      return;
-    }
-    const modal = document.createElement("div");
+    if ($("#botPickerModal") || !authEls.gate.hidden) return;
+    const modal = document.createElement("dialog");
     modal.id = "botPickerModal";
-    modal.className = "bot-picker-backdrop";
-
-    const close = () => modal.remove();
-
-    const renderPicker = () => {
-      const bots = state.bots.filter((b) => !b.isDefault);
-      modal.innerHTML = `
-        <div class="bot-picker-card" role="dialog" aria-modal="true" aria-label="新对话与 Bot 管理">
-          <div class="bot-picker-head">
-            <div>
-              <h3>新对话 · 选择机器人</h3>
-              <p>选择一位你的机器人开始对话，或新建与管理 Bot</p>
-            </div>
-            <div class="bot-picker-head-actions">
-              <button type="button" class="btn small" data-pick-group="1">新建群聊</button>
-              <button type="button" class="btn primary small" data-pick-new="1">+ 新建 Bot</button>
-              <button type="button" class="icon-btn bot-picker-close" aria-label="关闭">
-                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
-              </button>
-            </div>
-          </div>
-          ${
-            bots.length === 0
-              ? `<div class="bot-picker-empty">
-                  <p>还没有创建机器人，先创建一个专属角色吧</p>
-                  <button type="button" class="btn primary" data-pick-new="1">+ 创建第一个 Bot</button>
-                </div>`
-              : `<div class="bot-picker-grid">
-                  ${bots.map((bot) => `
-                    <div class="bot-picker-tile">
-                      <button type="button" class="bot-picker-item" data-pick-bot="${escapeHtml(bot.id)}">
-                        ${botAvatar(bot, "lg")}
-                        <span class="bot-picker-name">${escapeHtml(bot.name)}</span>
-                        <span class="bot-picker-desc">${escapeHtml(bot.description || "自定义机器人")}</span>
-                      </button>
-                      <div class="bot-picker-manage">
-                        <button type="button" class="bot-picker-act" data-pick-edit="${escapeHtml(bot.id)}">编辑</button>
-                        <button type="button" class="bot-picker-act danger" data-pick-del="${escapeHtml(bot.id)}">删除</button>
-                      </div>
-                    </div>
-                  `).join("")}
-                </div>`
-          }
-        </div>
-      `;
-
-      modal.querySelector(".bot-picker-close")?.addEventListener("click", close);
-      modal.querySelectorAll("[data-pick-bot]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const botId = btn.getAttribute("data-pick-bot");
-          close();
-          await startBotConversation(botId);
-          closeSidebar();
-        });
+    modal.className = "assistant-picker";
+    modal.setAttribute("aria-label", "选择助手或群聊");
+    modal.innerHTML = '<div class="picker-header"><h3>和谁对话？</h3><button type="button" class="icon-btn" aria-label="关闭">' +
+      iconSvg("close") + '</button></div><div class="assistant-options"></div><div class="picker-footer"><button type="button" class="btn" data-add="bot">新建助手</button><button type="button" class="btn" data-add="group">新建群聊</button><button type="button" class="btn" data-add="manage">管理</button></div>';
+    const choices = $(".assistant-options", modal);
+    function option(avatar, title, description, start) {
+      const row = document.createElement("button");
+      row.type = "button";
+      row.className = "bot-switch-row";
+      row.innerHTML = avatar + '<span class="bot-switch-meta"><strong>' + escapeHtml(title) +
+        '</strong><span>' + escapeHtml(description) + '</span></span>' + iconSvg("chevron");
+      row.addEventListener("click", () => {
+        modal.close();
+        void start();
       });
-      modal.querySelectorAll("[data-pick-new]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          close();
-          state.botEditing = "new";
-          openDrawer("bots");
-        });
-      });
-      modal.querySelector("[data-pick-group]")?.addEventListener("click", () => {
-        close();
-        state.groupEditing = "new";
-        openDrawer("bots");
-      });
-      modal.querySelectorAll("[data-pick-edit]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const id = btn.getAttribute("data-pick-edit");
-          close();
-          state.botEditing = id;
-          openDrawer("bots");
-        });
-      });
-      modal.querySelectorAll("[data-pick-del]").forEach((btn) => {
-        btn.addEventListener("click", async () => {
-          const id = btn.getAttribute("data-pick-del");
-          const bot = state.bots.find((item) => item.id === id);
-          if (!bot) return;
-          if (!window.confirm(`删除「${bot.name}」？绑定到它的对话会回到默认助手。`)) return;
-          try {
-            await api(`/api/bots/${encodeURIComponent(id)}`, { method: "DELETE" });
-            state.bots = state.bots.filter((item) => item.id !== id);
-            state.conversations.forEach((conversation) => {
-              if (conversation.bot?.id === id) delete conversation.bot;
-            });
-            renderBots();
-            renderPicker();
-            toast("已删除", bot.name);
-          } catch (error) {
-            toast("删除失败", error.message, "error");
-          }
-        });
-      });
-    };
-
-    modal.addEventListener("click", (e) => {
-      if (e.target === modal) close();
+      choices.append(row);
+    }
+    const main = state.bots.find((bot) => bot.isDefault) || defaultBotView();
+    option(botAvatar(main), main.name, "默认助手", createConversation);
+    for (const bot of state.bots.filter((bot) => !bot.isDefault)) {
+      option(botAvatar(bot), bot.name, bot.description || "自定义助手", () => startBotConversation(bot.id));
+    }
+    for (const group of state.groups) {
+      option(groupFaces(group), group.name, "群聊 · " + group.botIds.length + " 位成员", () => startGroupConversation(group.id));
+    }
+    $(".icon-btn", modal).addEventListener("click", () => modal.close());
+    modal.addEventListener("click", (event) => {
+      if (event.target === modal) {
+        const box = modal.getBoundingClientRect();
+        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) modal.close();
+      }
+      const add = event.target.closest("[data-add]")?.dataset.add;
+      if (!add) return;
+      modal.close();
+      state.botEditing = add === "bot" ? "new" : null;
+      state.groupEditing = add === "group" ? "new" : null;
+      openDrawer("bots", $("#chooseAssistant"));
     });
-    renderPicker();
-    document.body.appendChild(modal);
+    modal.addEventListener("close", () => modal.remove(), { once: true });
+    document.body.append(modal);
+    modal.showModal();
+    $("button", choices)?.focus();
   }
 
-  $("#newChat").addEventListener("click", () => openNewChatPicker());
+  $("#newChat").addEventListener("click", () => {
+    if (document.body.classList.contains("desktop-shell")) openNewChatPicker();
+    else void createConversation();
+  });
+  $("#quickOpen").addEventListener("click", () => window.NovaUX?.openPalette());
+  $("#chooseAssistant").addEventListener("click", openNewChatPicker);
+  $("#runDetail").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
   $("#menuBtn").addEventListener("click", openSidebar);
   $("#sidebarClose").addEventListener("click", closeSidebar);
   $("#sidebarScrim").addEventListener("click", closeSidebar);
   $("#settingsBtn").addEventListener("click", (event) => openDrawer("settings", event.currentTarget));
+  els.modelMenuBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleComposerMenu("model");
+  });
+  els.permissionModeBtn?.addEventListener("click", (event) => {
+    event.stopPropagation();
+    toggleComposerMenu("permission");
+  });
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest?.("#modelSelectWrap") && !event.target.closest?.("#permissionSelectWrap")) {
+      closeComposerMenus();
+    }
+  });
   els.emptyRobot?.addEventListener("click", () => {
     els.emptyRobot.classList.remove("robot-poke");
+    $(".nova-orbit").classList.remove("spark");
     void els.emptyRobot.offsetWidth;
     els.emptyRobot.classList.add("robot-poke");
+    $(".nova-orbit").classList.add("spark");
   });
   {
     let lookRaf = 0;
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const orbit = $(".nova-orbit");
+    const edge = $(".light-edge");
     window.addEventListener("pointermove", (e) => {
-      if (lookRaf) return;
+      if (lookRaf || reducedMotion.matches || document.documentElement.dataset.motion === "reduce" || e.pointerType === "touch" || !authEls.gate.hidden) return;
+      const nearComposer = els.composerBox.contains(e.target);
+      if (!nearComposer && els.emptyState.hidden) return;
       lookRaf = requestAnimationFrame(() => {
         lookRaf = 0;
-        const nx = (e.clientX / Math.max(window.innerWidth, 1)) * 2 - 1;
-        const ny = (e.clientY / Math.max(window.innerHeight, 1)) * 2 - 1;
-        document.documentElement.style.setProperty("--look-x", `${(nx * 3.2).toFixed(2)}px`);
-        document.documentElement.style.setProperty("--look-y", `${(ny * 2.4).toFixed(2)}px`);
+        if (!els.emptyState.hidden) {
+          const box = orbit.getBoundingClientRect();
+          const x = Math.tanh((e.clientX - box.x - box.width / 2) / 300);
+          const y = Math.tanh((e.clientY - box.y - box.height / 2) / 220);
+          orbit.style.setProperty("--look-x", (x * 3.4).toFixed(2) + "px");
+          orbit.style.setProperty("--look-y", (y * 2.6).toFixed(2) + "px");
+        }
+        if (nearComposer) {
+          const box = els.composerBox.getBoundingClientRect();
+          edge.style.setProperty("--glint", (e.clientX - box.left).toFixed(1) + "px");
+        }
       });
     }, { passive: true });
   }
@@ -5918,20 +6734,52 @@
     renderArchived();
   });
   $("#recorderBtn").addEventListener("click", (event) => openDrawer("recorder", event.currentTarget));
-  {
-    const applyTheme = (theme) => {
-      document.documentElement.dataset.theme = theme;
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta) meta.setAttribute("content", theme === "dark" ? "#0a0b0f" : "#fcfcfc");
-    };
-    const saved = localStorage.getItem("nova-theme");
-    if (saved === "dark" || saved === "light") applyTheme(saved);
-    $("#themeToggle")?.addEventListener("click", () => {
-      const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      applyTheme(next);
-      try { localStorage.setItem("nova-theme", next); } catch {}
-    });
+  // Visual preferences belong to this browser, independent of agent settings.
+  const systemTheme = matchMedia("(prefers-color-scheme: dark)");
+  const appearance = { theme: "auto", light: "vivid", motion: "auto", size: "regular" };
+  const choices = { theme: ["auto", "dark", "light"], light: ["vivid", "soft", "off"], motion: ["auto", "reduce"], size: ["regular", "compact", "large"] };
+  for (const key of Object.keys(appearance)) {
+    try {
+      const stored = localStorage.getItem("nova-" + key);
+      if (choices[key].includes(stored)) appearance[key] = stored;
+    } catch {}
   }
+  function applyAppearance() {
+    const root = document.documentElement;
+    const theme = appearance.theme === "auto" ? (systemTheme.matches ? "dark" : "light") : appearance.theme;
+    root.dataset.theme = theme;
+    root.dataset.light = appearance.light;
+    root.dataset.motion = appearance.motion;
+    root.dataset.size = appearance.size;
+    const meta = $('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#0e1016" : "#fbfcff");
+    for (const button of $$("[data-theme-choice]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.themeChoice === appearance.theme));
+    }
+  }
+  function setAppearance(key, value, trigger) {
+    if (!choices[key].includes(value) || appearance[key] === value) return;
+    appearance[key] = value;
+    try { localStorage.setItem("nova-" + key, value); } catch {}
+    if (key !== "theme" || !canUseViewTransition()) {
+      applyAppearance();
+      return;
+    }
+    const root = document.documentElement;
+    const b = trigger.getBoundingClientRect();
+    const x = b.x + b.width / 2, y = b.y + b.height / 2;
+    root.style.setProperty("--reveal-origin", x + "px " + y + "px");
+    root.style.setProperty("--reveal-radius", Math.ceil(Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))) + "px");
+    const change = document.startViewTransition(applyAppearance);
+    change.ready.catch(applyAppearance);
+  }
+  applyAppearance();
+  systemTheme.addEventListener("change", applyAppearance);
+  $("#themeToggle").addEventListener("click", (event) => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    setAppearance("theme", next, event.currentTarget);
+  });
+
   els.chatSearch?.addEventListener("click", (event) => openDrawer("search", event.currentTarget));
   $("#inboxBtn")?.addEventListener("click", (event) => openDrawer("inbox", event.currentTarget));
   $$("[data-drawer]").forEach((button) => {
@@ -5950,8 +6798,15 @@
   bindComposerAttach();
   bindWindowControls();
   els.input.addEventListener("input", resizeInput);
+  document.querySelector(".starters")?.addEventListener("click", (event) => {
+    const starter = event.target.closest("[data-start]");
+    if (!starter || els.input.disabled || els.input.value || state.busy) return;
+    els.input.value = starter.dataset.start;
+    els.input.dispatchEvent(new Event("input", { bubbles: true }));
+    els.input.focus();
+  });
   els.input.addEventListener("keydown", (event) => {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.keyCode !== 229 && !event.repeat) {
       event.preventDefault();
       void sendMessage(els.input.value);
     }
@@ -5961,7 +6816,7 @@
     void changeAgent({ provider, modelId: rest.join("|") });
   });
   els.messages.addEventListener("scroll", () => {
-    els.topbar.classList.toggle("scrolled", els.messages.scrollTop > 8);
+    syncReadingPosition();
   }, { passive: true });
   async function copyTextToClipboard(text) {
     if (navigator.clipboard?.writeText) {
@@ -5996,10 +6851,14 @@
       const code = copy.closest(".code-wrap")?.querySelector("code")?.textContent ?? "";
       void copyTextToClipboard(code).then((ok) => {
         if (!ok) return;
-        copy.textContent = "已复制";
-        setTimeout(() => {
-          copy.textContent = "复制";
-        }, 1200);
+        clearTimeout(Number(copy.dataset.copyTimer || 0));
+        copy.classList.add("is-copied");
+        copy.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span>已复制</span>`;
+        const timer = setTimeout(() => {
+          copy.classList.remove("is-copied");
+          copy.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span>复制</span>`;
+        }, 1500);
+        copy.dataset.copyTimer = String(timer);
       });
       return;
     }
@@ -6007,36 +6866,156 @@
     if (copyMsg) {
       const text = copyMsg.dataset.copyText ?? "";
       void copyTextToClipboard(text).then((ok) => {
-        if (!ok) return;
-        copyMsg.textContent = "已复制";
-        setTimeout(() => {
-          copyMsg.textContent = "复制";
-        }, 1200);
+        if (!ok) {
+          toast("复制失败", "请检查浏览器剪贴板权限", "error");
+          return;
+        }
+        clearTimeout(Number(copyMsg.dataset.copyTimer || 0));
+        copyMsg.classList.add("is-copied");
+        copyMsg.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg><span class="copy-label">已复制</span>`;
+        const timer = setTimeout(() => {
+          copyMsg.classList.remove("is-copied");
+          copyMsg.innerHTML = `<svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg><span class="copy-label">复制</span>`;
+        }, 1500);
+        copyMsg.dataset.copyTimer = String(timer);
       });
       return;
     }
     if (event.target.closest?.("#loadEarlier")) void loadEarlier();
   });
+
+  let stopDictation = () => {};
+  // Browser-native Web Speech API voice input (zero paid API)
+  (() => {
+    const btn = els.voiceBtn;
+    if (!btn) return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    let recognition = null;
+    let recording = false;
+    let baseText = "";
+    stopDictation = () => {
+      if (!recognition) return;
+      recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+      try { recognition.abort(); } catch {}
+      recognition = null;
+      setRecording(false);
+    };
+
+    const setRecording = (active) => {
+      recording = active;
+      btn.classList.toggle("is-recording", active);
+      btn.setAttribute("aria-pressed", String(active));
+      btn.title = active ? "点击停止语音输入" : "语音输入（浏览器本地识别，不走 API）";
+    };
+
+    btn.addEventListener("click", () => {
+      if (els.input.disabled) return;
+      if (!SpeechRec) {
+        toast("不支持语音输入", "当前浏览器不支持本地语音识别，建议使用 Chrome 或 Edge。", "error");
+        return;
+      }
+      if (recording && recognition) {
+        try {
+          recognition.stop();
+        } catch {}
+        return;
+      }
+      try {
+        recognition = new SpeechRec();
+        recognition.lang = navigator.language || "zh-CN";
+        recognition.interimResults = true;
+        recognition.continuous = false;
+        baseText = els.input.value;
+
+        recognition.onstart = () => setRecording(true);
+        recognition.onresult = (event) => {
+          let transcript = "";
+          for (let i = 0; i < event.results.length; i += 1) {
+            transcript += event.results[i][0]?.transcript || "";
+          }
+          const sep = baseText && !baseText.endsWith(" ") && !baseText.endsWith("\n") ? " " : "";
+          els.input.value = `${baseText}${sep}${transcript}`;
+          resizeInput();
+        };
+        recognition.onerror = (event) => {
+          setRecording(false);
+          if (event.error === "not-allowed" || event.error === "service-not-allowed") {
+            toast("麦克风权限被拒绝", "请在浏览器地址栏允许麦克风访问后重试。", "error");
+          } else if (event.error !== "no-speech" && event.error !== "aborted") {
+            toast("语音识别中断", String(event.error || "请重试"), "error");
+          }
+        };
+        recognition.onend = () => {
+          setRecording(false);
+          els.input.focus();
+        };
+        recognition.start();
+      } catch (error) {
+        setRecording(false);
+        toast("无法启动语音输入", error instanceof Error ? error.message : String(error), "error");
+      }
+    });
+  })();
   document.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || !authEls.gate.hidden || $("dialog[open]")) return;
+    if (event.key === "Tab" && (state.drawer || !els.canvasViewer.hidden || els.app.classList.contains("sidebar-open"))) {
+      const host = !els.canvasViewer.hidden ? els.canvasViewer : state.drawer ? els.drawer : els.sidebar;
+      const stops = $$('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [href], [tabindex="0"], summary, iframe', host)
+        .filter((el) => el.getClientRects().length > 0 && el.tabIndex >= 0);
+      if (!stops.length) return;
+      const edge = event.shiftKey ? stops[0] : stops.at(-1);
+      if (!stops.includes(document.activeElement) || document.activeElement === edge) {
+        event.preventDefault();
+        (event.shiftKey ? stops.at(-1) : stops[0]).focus();
+      }
+      return;
+    }
     if (event.key === "Escape") {
+      if (els.modelMenu?.hidden === false || els.permissionMenu?.hidden === false) {
+        closeComposerMenus();
+        return;
+      }
       if (!els.canvasViewer.hidden) closeCanvas();
       else if (!els.drawer.hidden) closeDrawer();
       else if (state.botMenuOpen) closeBotMenu();
       else closeSidebar();
       return;
     }
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+    if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === "f") {
       event.preventDefault();
-      if (!els.canvasViewer.hidden) closeCanvas();
-      const trigger = $('[data-drawer="search"]');
-      if (els.drawer.hidden) openDrawer("search", trigger);
-      else closeDrawer();
+      openDrawer("search", els.chatSearch);
     }
   });
   window.addEventListener("beforeunload", () => {
     closeStream();
     state.globalStream?.close();
   });
+
+  // Desktop collapsible sidebar toggle (persisted in localStorage)
+  (() => {
+    const toggleTop = $("#sidebarToggle");
+    const collapseBtn = $("#sidebarCollapseBtn");
+    const KEY = "nova.sidebarCollapsed";
+    const apply = (collapsed) => {
+      document.body.classList.toggle("sidebar-collapsed", collapsed);
+      toggleTop?.setAttribute("aria-pressed", String(collapsed));
+      collapseBtn?.setAttribute("aria-pressed", String(collapsed));
+      syncSidebar();
+    };
+    const flip = () => {
+      const next = !document.body.classList.contains("sidebar-collapsed");
+      apply(next);
+      (next ? toggleTop : collapseBtn)?.focus({ preventScroll: true });
+      try {
+        localStorage.setItem(KEY, next ? "1" : "0");
+      } catch {}
+    };
+    try {
+      apply(localStorage.getItem(KEY) === "1");
+    } catch {}
+    toggleTop?.addEventListener("click", flip);
+    collapseBtn?.addEventListener("click", flip);
+  })();
 
   resizeInput();
   if ("serviceWorker" in navigator && window.isSecureContext) {

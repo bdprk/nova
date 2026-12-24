@@ -1,10 +1,10 @@
 /**
- * Living robot avatars for nova.
+ * Living Bloub-inspired organic avatars for nova.
  *
- * Inspired by expressive AI companions (Grokbot / Muse): every bot is an
- * animated robot character with a glossy chassis, dark glass visor, glowing
- * eyes that blink and track the cursor, and a reactive mouth/voice bar when
- * thinking or speaking.
+ * Designed for multi-user diversity: 20 distinct, expressive organic &
+ * geometric silhouettes (squircle, pebble, cloud, ghost, jellyfish, octopus,
+ * droplet, capsule, cat, bunny, bear, sprout, halo, star, and more) with
+ * crisp auto-contrasting eyes, subtle specular sheen, and living animations.
  *
  * Loaded as a classic script before app.js.
  */
@@ -14,223 +14,203 @@
   var BOT_FACES = [
     {
       id: "nova",
-      name: "经典机",
-      color: "#2563eb",
-      antenna: '<line x1="50" y1="22" x2="50" y2="11" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><circle cx="50" cy="9" r="4.5" fill="currentColor" class="robot-beacon"/>',
-      ears: '<rect x="8" y="42" width="7" height="20" rx="3.5" fill="currentColor" opacity="0.72"/><rect x="85" y="42" width="7" height="20" rx="3.5" fill="currentColor" opacity="0.72"/>',
-      head: '<rect x="16" y="22" width="68" height="60" rx="22" fill="currentColor"/>',
-      visor: '<rect x="24" y="34" width="52" height="32" rx="12" fill="#0b1020"/>',
+      name: "超椭圆",
+      color: "#3b93f0",
+      body: '<path d="M50 12 C78 12 88 22 88 50 C88 78 78 88 50 88 C22 88 12 78 12 50 C12 22 22 12 50 12 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "pill",
-      eyeY: 49,
+      eyeY: 48,
+      blush: false,
     },
     {
       id: "pulse",
-      name: "脉冲机",
-      color: "#7c3aed",
-      antenna: '<path d="M40 22 L34 11 M60 22 L66 11" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><circle cx="34" cy="10" r="3.2" fill="currentColor" class="robot-beacon"/><circle cx="66" cy="10" r="3.2" fill="currentColor" class="robot-beacon"/>',
-      ears: '<circle cx="13" cy="52" r="6" fill="currentColor" opacity="0.75"/><circle cx="87" cy="52" r="6" fill="currentColor" opacity="0.75"/>',
-      head: '<rect x="15" y="23" width="70" height="58" rx="28" fill="currentColor"/>',
-      visor: '<rect x="23" y="35" width="54" height="31" rx="15" fill="#0d0b1e"/>',
+      name: "鹅卵石",
+      color: "#8b5cf6",
+      body: '<path d="M52 14 C75 13 89 28 87 52 C85 75 71 88 47 87 C24 86 11 71 13 48 C15 25 29 15 52 14 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "round",
       eyeY: 49,
+      blush: true,
     },
     {
       id: "visor",
-      name: "极客镜",
+      name: "云朵团",
       color: "#0ea5e9",
-      antenna: '<rect x="38" y="14" width="24" height="6" rx="3" fill="currentColor" opacity="0.85"/>',
-      ears: '<rect x="9" y="38" width="6" height="26" rx="3" fill="currentColor" opacity="0.65"/><rect x="85" y="38" width="6" height="26" rx="3" fill="currentColor" opacity="0.65"/>',
-      head: '<rect x="15" y="21" width="70" height="60" rx="16" fill="currentColor"/>',
-      visor: '<rect x="20" y="33" width="60" height="28" rx="9" fill="#081320"/>',
-      eyeStyle: "bar",
-      eyeY: 47,
+      body: '<path d="M32 78 C19 78 11 69 11 58 C11 49 17 42 25 40 C26 27 37 18 50 18 C62 18 72 26 75 38 C83 40 89 48 89 58 C89 69 80 78 68 78 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "happy",
+      eyeY: 53,
+      blush: true,
     },
     {
       id: "halo",
-      name: "光环机",
-      color: "#10b981",
-      antenna: '<ellipse cx="50" cy="13" rx="20" ry="4.5" fill="none" stroke="currentColor" stroke-width="3" class="robot-beacon"/>',
-      ears: '',
-      head: '<rect x="18" y="24" width="64" height="58" rx="26" fill="currentColor"/>',
-      visor: '<rect x="26" y="36" width="48" height="30" rx="14" fill="#071814"/>',
+      name: "光环团",
+      color: "#3ecf8e",
+      body: '<circle cx="50" cy="54" r="34" fill="currentColor"/>',
+      decor: '<ellipse cx="50" cy="14" rx="18" ry="4.5" fill="none" stroke="currentColor" stroke-width="3.6" opacity="0.88" class="robot-beacon"/>',
       eyeStyle: "happy",
-      eyeY: 50,
+      eyeY: 52,
+      blush: true,
     },
     {
       id: "meow",
-      name: "猫耳机",
-      color: "#f43f5e",
-      antenna: '<polygon points="20,34 26,10 44,26" fill="currentColor"/><polygon points="80,34 74,10 56,26" fill="currentColor"/>',
-      ears: '',
-      head: '<rect x="16" y="24" width="68" height="58" rx="24" fill="currentColor"/>',
-      visor: '<rect x="24" y="36" width="52" height="31" rx="13" fill="#180a12"/>',
-      eyeStyle: "pill",
-      eyeY: 50,
+      name: "猫咪团",
+      color: "#e152b0",
+      body: '<path d="M20 42 L24 14 L44 28 C48 27 52 27 56 28 L76 14 L80 42 C85 49 86 58 84 67 C81 80 68 88 50 88 C32 88 19 80 16 67 C14 58 15 49 20 42 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "wink",
+      eyeY: 55,
+      blush: true,
     },
     {
       id: "pod",
-      name: "胶囊机",
-      color: "#f59e0b",
-      antenna: '<path d="M50 22 C50 14 58 10 62 12" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><circle cx="63" cy="12" r="3.5" fill="currentColor" class="robot-beacon"/>',
-      ears: '<rect x="9" y="45" width="7" height="14" rx="3.5" fill="currentColor" opacity="0.72"/><rect x="84" y="45" width="7" height="14" rx="3.5" fill="currentColor" opacity="0.72"/>',
-      head: '<ellipse cx="50" cy="53" rx="35" ry="31" fill="currentColor"/>',
-      visor: '<rect x="24" y="37" width="52" height="29" rx="14.5" fill="#1a1207"/>',
-      eyeStyle: "round",
-      eyeY: 51,
+      name: "胶囊团",
+      color: "#f08a24",
+      body: '<rect x="11" y="23" width="78" height="54" rx="27" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "pill",
+      eyeY: 49,
+      blush: false,
     },
     {
       id: "hex",
-      name: "机甲型",
-      color: "#0f766e",
-      antenna: '<line x1="50" y1="18" x2="50" y2="8" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><polygon points="50,4 55,10 50,15 45,10" fill="currentColor" class="robot-beacon"/>',
-      ears: '',
-      head: '<polygon points="50,18 84,34 84,70 50,86 16,70 16,34" fill="currentColor"/>',
-      visor: '<rect x="24" y="38" width="52" height="26" rx="8" fill="#071717"/>',
+      name: "六边体",
+      color: "#2fbfa0",
+      body: '<path d="M50 12 L81 29 C84 31 86 34 86 38 L86 62 C86 66 84 69 81 71 L50 88 L19 71 C16 69 14 66 14 62 L14 38 C14 34 16 31 19 29 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "bar",
-      eyeY: 50,
+      eyeY: 49,
+      blush: false,
     },
     {
       id: "astro",
-      name: "宇航机",
-      color: "#4f46e5",
-      antenna: '<circle cx="50" cy="12" r="4" fill="currentColor" class="robot-beacon"/><line x1="50" y1="20" x2="50" y2="15" stroke="currentColor" stroke-width="3"/>',
-      ears: '<rect x="8" y="40" width="8" height="22" rx="4" fill="currentColor" opacity="0.75"/><rect x="84" y="40" width="8" height="22" rx="4" fill="currentColor" opacity="0.75"/>',
-      head: '<circle cx="50" cy="52" r="34" fill="currentColor"/>',
-      visor: '<ellipse cx="50" cy="50" rx="25" ry="18" fill="#0b0d24"/>',
+      name: "小幽灵",
+      color: "#7c3aed",
+      body: '<path d="M18 50 C18 26 32 14 50 14 C68 14 82 26 82 50 L82 78 C82 84 74 86 69 81 C65 77 61 77 57 81 C53 85 47 85 43 81 C39 77 35 77 31 81 C26 86 18 84 18 78 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "round",
-      eyeY: 49,
+      eyeY: 46,
+      blush: true,
     },
     {
       id: "spark",
-      name: "火花机",
+      name: "水母团",
       color: "#ec4899",
-      antenna: '<path d="M48 22 L43 13 L51 13 L47 5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="robot-beacon"/>',
-      ears: '<polygon points="10,48 17,40 17,62 10,56" fill="currentColor" opacity="0.75"/><polygon points="90,48 83,40 83,62 90,56" fill="currentColor" opacity="0.75"/>',
-      head: '<rect x="17" y="23" width="66" height="58" rx="20" fill="currentColor"/>',
-      visor: '<rect x="24" y="35" width="52" height="30" rx="11" fill="#1a0915"/>',
-      eyeStyle: "pill",
-      eyeY: 49,
+      body: '<path d="M14 54 C14 28 30 14 50 14 C70 14 86 28 86 54 C86 62 80 66 75 62 C71 67 65 67 61 62 C57 68 51 68 47 62 C43 68 37 68 33 62 C29 67 23 67 19 62 C15 65 14 60 14 54 Z" fill="currentColor"/>',
+      decor: '<path d="M28 69 C28 77 25 81 26 85 M43 70 C43 78 41 82 42 86 M57 70 C57 78 59 82 58 86 M72 69 C72 77 75 81 74 85" fill="none" stroke="currentColor" stroke-width="4.5" stroke-linecap="round" opacity="0.82"/>',
+      eyeStyle: "round",
+      eyeY: 42,
+      blush: true,
     },
     {
       id: "sprout",
-      name: "萌芽机",
+      name: "萌芽团",
       color: "#16a34a",
-      antenna: '<path d="M50 24 C50 15 41 10 35 12 C39 17 44 20 50 22 C50 15 59 10 65 12 C61 17 56 20 50 22" fill="currentColor" class="robot-beacon"/>',
-      ears: '',
-      head: '<rect x="17" y="24" width="66" height="58" rx="26" fill="currentColor"/>',
-      visor: '<rect x="25" y="36" width="50" height="30" rx="14" fill="#07190e"/>',
+      body: '<path d="M50 22 C74 22 86 35 86 56 C86 76 72 88 50 88 C28 88 14 76 14 56 C14 35 26 22 50 22 Z" fill="currentColor"/>',
+      decor: '<path d="M50 24 C50 14 40 8 33 11 C36 18 43 21 50 22 C50 14 60 8 67 11 C64 18 57 21 50 22 Z" fill="currentColor" class="robot-beacon"/>',
       eyeStyle: "happy",
-      eyeY: 50,
+      eyeY: 55,
+      blush: true,
     },
     {
       id: "orbit",
-      name: "轨道机",
+      name: "水滴团",
       color: "#0284c7",
-      antenna: '<ellipse cx="50" cy="52" rx="44" ry="12" transform="rotate(-18 50 52)" fill="none" stroke="currentColor" stroke-width="2.6" opacity="0.55"/>',
-      ears: '',
-      head: '<circle cx="50" cy="52" r="30" fill="currentColor"/>',
-      visor: '<rect x="27" y="39" width="46" height="25" rx="12.5" fill="#061523"/>',
-      eyeStyle: "pill",
-      eyeY: 50,
+      body: '<path d="M50 10 C55 20 84 44 84 62 C84 79 69 89 50 89 C31 89 16 79 16 62 C16 44 45 20 50 10 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "round",
+      eyeY: 60,
+      blush: true,
     },
     {
       id: "zen",
-      name: "禅意机",
-      color: "#334155",
-      antenna: '<circle cx="50" cy="14" r="3.5" fill="currentColor" opacity="0.85" class="robot-beacon"/>',
-      ears: '<rect x="11" y="45" width="5" height="14" rx="2.5" fill="currentColor" opacity="0.65"/><rect x="84" y="45" width="5" height="14" rx="2.5" fill="currentColor" opacity="0.65"/>',
-      head: '<rect x="17" y="23" width="66" height="58" rx="24" fill="currentColor"/>',
-      visor: '<rect x="25" y="36" width="50" height="29" rx="13" fill="#0b0f17"/>',
-      eyeStyle: "round",
+      name: "墨玉圆",
+      color: "#0a0a0c",
+      body: '<circle cx="50" cy="50" r="37" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "pill",
       eyeY: 49,
+      blush: false,
     },
     {
       id: "bunny",
-      name: "兔耳机",
-      color: "#ec4899",
-      antenna: '<rect x="28" y="4" width="13" height="28" rx="6.5" fill="currentColor"/><rect x="59" y="4" width="13" height="28" rx="6.5" fill="currentColor"/><rect x="32" y="9" width="5" height="16" rx="2.5" fill="#fbcfe8" opacity="0.8"/><rect x="63" y="9" width="5" height="16" rx="2.5" fill="#fbcfe8" opacity="0.8"/>',
-      ears: '',
-      head: '<rect x="17" y="26" width="66" height="56" rx="26" fill="currentColor"/>',
-      visor: '<rect x="25" y="38" width="50" height="29" rx="14" fill="#1f0a17"/>',
+      name: "兔耳团",
+      color: "#f43f5e",
+      body: '<rect x="27" y="7" width="15" height="34" rx="7.5" fill="currentColor"/><rect x="58" y="7" width="15" height="34" rx="7.5" fill="currentColor"/><path d="M50 28 C73 28 85 40 85 59 C85 77 72 88 50 88 C28 88 15 77 15 59 C15 40 27 28 50 28 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "happy",
-      eyeY: 51,
+      eyeY: 57,
+      blush: true,
     },
     {
       id: "dj",
-      name: "音浪机",
+      name: "章鱼团",
       color: "#6366f1",
-      antenna: '<path d="M16 50 A34 34 0 0 1 84 50" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>',
-      ears: '<rect x="6" y="40" width="11" height="24" rx="5.5" fill="currentColor"/><rect x="83" y="40" width="11" height="24" rx="5.5" fill="currentColor"/>',
-      head: '<rect x="19" y="26" width="62" height="56" rx="22" fill="currentColor"/>',
-      visor: '<rect x="26" y="38" width="48" height="28" rx="12" fill="#0d0e26"/>',
-      eyeStyle: "bar",
-      eyeY: 51,
+      body: '<path d="M50 14 C71 14 82 28 82 48 C82 57 86 64 88 71 C90 78 82 83 76 78 C73 75 71 74 68 78 C64 84 56 84 53 77 C51 74 49 74 47 77 C44 84 36 84 32 78 C29 74 27 75 24 78 C18 83 10 78 12 71 C14 64 18 57 18 48 C18 28 29 14 50 14 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "round",
+      eyeY: 45,
+      blush: true,
     },
     {
       id: "crown",
-      name: "皇冠机",
-      color: "#d97706",
-      antenna: '<polygon points="28,26 32,10 43,20 50,8 57,20 68,10 72,26" fill="#fbbf24" class="robot-beacon"/>',
-      ears: '<circle cx="13" cy="54" r="5" fill="currentColor" opacity="0.8"/><circle cx="87" cy="54" r="5" fill="currentColor" opacity="0.8"/>',
-      head: '<rect x="17" y="24" width="66" height="58" rx="22" fill="currentColor"/>',
-      visor: '<rect x="25" y="36" width="50" height="30" rx="13" fill="#1c1205"/>',
-      eyeStyle: "pill",
-      eyeY: 50,
+      name: "星星团",
+      color: "#f0b429",
+      body: '<path d="M50 10 C55 10 59 24 64 28 C69 32 85 32 87 38 C89 44 76 53 74 59 C72 65 78 80 73 84 C68 88 56 79 50 79 C44 79 32 88 27 84 C22 80 28 65 26 59 C24 53 11 44 13 38 C15 32 31 32 36 28 C41 24 45 10 50 10 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "happy",
+      eyeY: 51,
+      blush: true,
     },
     {
       id: "ufo",
-      name: "飞碟机",
+      name: "菱形晶",
       color: "#06b6d4",
-      antenna: '<ellipse cx="50" cy="24" rx="22" ry="12" fill="#67e8f9" opacity="0.65"/><circle cx="50" cy="14" r="3.5" fill="currentColor" class="robot-beacon"/>',
-      ears: '<ellipse cx="50" cy="76" rx="42" ry="9" fill="currentColor" opacity="0.55"/>',
-      head: '<rect x="14" y="26" width="72" height="50" rx="25" fill="currentColor"/>',
-      visor: '<rect x="22" y="36" width="56" height="28" rx="14" fill="#051821"/>',
-      eyeStyle: "round",
-      eyeY: 49,
+      body: '<path d="M50 11 C55 11 89 45 89 50 C89 55 55 89 50 89 C45 89 11 55 11 50 C11 45 45 11 50 11 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "pill",
+      eyeY: 50,
+      blush: false,
     },
     {
       id: "devil",
-      name: "小恶魔",
-      color: "#dc2626",
-      antenna: '<path d="M24 30 Q18 12 32 10 Q32 20 38 24 Z" fill="currentColor"/><path d="M76 30 Q82 12 68 10 Q68 20 62 24 Z" fill="currentColor"/>',
-      ears: '',
-      head: '<rect x="17" y="24" width="66" height="58" rx="22" fill="currentColor"/>',
-      visor: '<rect x="25" y="36" width="50" height="30" rx="12" fill="#1c0606"/>',
-      eyeStyle: "bar",
-      eyeY: 50,
+      name: "三角团",
+      color: "#e8483f",
+      body: '<path d="M50 13 C58 13 87 65 86 74 C85 83 68 86 50 86 C32 86 15 83 14 74 C13 65 42 13 50 13 Z" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "wink",
+      eyeY: 58,
+      blush: true,
     },
     {
       id: "cyber",
-      name: "赛博机",
-      color: "#8b5cf6",
-      antenna: '<line x1="34" y1="22" x2="26" y2="8" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><line x1="66" y1="22" x2="74" y2="8" stroke="currentColor" stroke-width="3.2" stroke-linecap="round"/><circle cx="26" cy="8" r="3" fill="#22d3ee" class="robot-beacon"/><circle cx="74" cy="8" r="3" fill="#22d3ee" class="robot-beacon"/>',
-      ears: '<polygon points="10,40 16,35 16,67 10,62" fill="currentColor"/><polygon points="90,40 84,35 84,67 90,62" fill="currentColor"/>',
-      head: '<polygon points="24,22 76,22 86,36 82,78 68,84 32,84 18,78 14,36" fill="currentColor"/>',
-      visor: '<rect x="23" y="36" width="54" height="26" rx="7" fill="#0c0720"/>',
+      name: "五边体",
+      color: "#4f46e5",
+      body: '<path d="M50 12 C56 12 86 34 87 40 C89 46 77 80 71 84 C65 88 35 88 29 84 C23 80 11 46 13 40 C14 34 44 12 50 12 Z" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "bar",
-      eyeY: 48,
+      eyeY: 52,
+      blush: false,
     },
     {
       id: "panda",
-      name: "熊猫机",
-      color: "#1e293b",
-      antenna: '<circle cx="26" cy="24" r="11" fill="currentColor"/><circle cx="74" cy="24" r="11" fill="currentColor"/>',
-      ears: '',
-      head: '<rect x="16" y="24" width="68" height="58" rx="28" fill="#f8fafc" stroke="currentColor" stroke-width="4"/>',
-      visor: '<rect x="24" y="37" width="52" height="30" rx="15" fill="#0f172a"/>',
+      name: "小熊团",
+      color: "#8b5e3c",
+      body: '<circle cx="24" cy="26" r="13" fill="currentColor"/><circle cx="76" cy="26" r="13" fill="currentColor"/><circle cx="50" cy="54" r="34" fill="currentColor"/>',
+      decor: "",
       eyeStyle: "round",
-      eyeY: 51,
+      eyeY: 53,
+      blush: true,
     },
     {
       id: "fox",
-      name: "狐狸机",
-      color: "#ea580c",
-      antenna: '<polygon points="18,38 22,6 46,26" fill="currentColor"/><polygon points="82,38 78,6 54,26" fill="currentColor"/><polygon points="23,28 26,13 38,24" fill="#ffedd5" opacity="0.8"/><polygon points="77,28 74,13 62,24" fill="#ffedd5" opacity="0.8"/>',
-      ears: '',
-      head: '<polygon points="16,32 84,32 76,78 50,86 24,78" fill="currentColor"/>',
-      visor: '<rect x="24" y="40" width="52" height="27" rx="12" fill="#1c0d04"/>',
-      eyeStyle: "pill",
-      eyeY: 52,
+      name: "方方团",
+      color: "#f08a24",
+      body: '<rect x="14" y="14" width="72" height="72" rx="18" fill="currentColor"/>',
+      decor: "",
+      eyeStyle: "curious",
+      eyeY: 49,
+      blush: false,
     },
   ];
 
@@ -257,46 +237,67 @@
     return AUTO_FACE_IDS[Math.abs(hash) % AUTO_FACE_IDS.length];
   }
 
-  function renderEyes(face) {
+  function isLightColor(hex) {
+    var match = /^#?([0-9a-f]{6})$/i.exec(String(hex || "").trim());
+    if (!match) return false;
+    var n = parseInt(match[1], 16);
+    var r = (n >> 16) & 255;
+    var g = (n >> 8) & 255;
+    var b = n & 255;
+    var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return luma > 186;
+  }
+
+  function renderEyes(face, featureColor) {
     var y = face.eyeY || 49;
     var style = face.eyeStyle || "pill";
     if (style === "round") {
       return (
-        '<g class="robot-eye-l"><circle cx="38" cy="' + y + '" r="5.2" fill="#e0f2fe"/><circle cx="39.6" cy="' + (y - 1.5) + '" r="1.7" fill="#ffffff"/></g>' +
-        '<g class="robot-eye-r"><circle cx="62" cy="' + y + '" r="5.2" fill="#e0f2fe"/><circle cx="63.6" cy="' + (y - 1.5) + '" r="1.7" fill="#ffffff"/></g>'
+        '<g class="robot-eye-l"><circle cx="39" cy="' + y + '" r="7" fill="' + featureColor + '"/></g>' +
+        '<g class="robot-eye-r"><circle cx="62" cy="' + y + '" r="7" fill="' + featureColor + '"/></g>'
       );
     }
     if (style === "bar") {
       return (
-        '<g class="robot-eye-l"><rect x="31" y="' + (y - 3) + '" width="14" height="6" rx="3" fill="#7dd3fc"/></g>' +
-        '<g class="robot-eye-r"><rect x="55" y="' + (y - 3) + '" width="14" height="6" rx="3" fill="#7dd3fc"/></g>'
+        '<g class="robot-eye-l"><rect x="30" y="' + (y - 3.8) + '" width="15" height="7.6" rx="3.8" fill="' + featureColor + '"/></g>' +
+        '<g class="robot-eye-r"><rect x="55" y="' + (y - 3.8) + '" width="15" height="7.6" rx="3.8" fill="' + featureColor + '"/></g>'
       );
     }
     if (style === "happy") {
       return (
-        '<g class="robot-eye-l"><path d="M33 ' + (y + 1.5) + ' Q38 ' + (y - 5.5) + ' 43 ' + (y + 1.5) + '" fill="none" stroke="#a7f3d0" stroke-width="3.6" stroke-linecap="round"/></g>' +
-        '<g class="robot-eye-r"><path d="M57 ' + (y + 1.5) + ' Q62 ' + (y - 5.5) + ' 67 ' + (y + 1.5) + '" fill="none" stroke="#a7f3d0" stroke-width="3.6" stroke-linecap="round"/></g>'
+        '<g class="robot-eye-l"><path d="M31 ' + (y + 2) + ' Q38.5 ' + (y - 8) + ' 46 ' + (y + 2) + '" fill="none" stroke="' + featureColor + '" stroke-width="5.2" stroke-linecap="round"/></g>' +
+        '<g class="robot-eye-r"><path d="M54 ' + (y + 2) + ' Q61.5 ' + (y - 8) + ' 69 ' + (y + 2) + '" fill="none" stroke="' + featureColor + '" stroke-width="5.2" stroke-linecap="round"/></g>'
+      );
+    }
+    if (style === "wink") {
+      return (
+        '<g class="robot-eye-l"><rect x="33" y="' + (y - 10) + '" width="10" height="20" rx="5" fill="' + featureColor + '"/></g>' +
+        '<g class="robot-eye-r"><rect x="54" y="' + (y - 2.6) + '" width="16" height="5.2" rx="2.6" transform="rotate(8 62 ' + y + ')" fill="' + featureColor + '"/></g>'
+      );
+    }
+    if (style === "curious") {
+      return (
+        '<g class="robot-eye-l"><circle cx="39" cy="' + y + '" r="7.5" fill="' + featureColor + '"/></g>' +
+        '<g class="robot-eye-r"><rect x="55" y="' + (y - 9) + '" width="10" height="18" rx="5" fill="' + featureColor + '"/></g>'
       );
     }
     return (
-      '<g class="robot-eye-l"><rect x="34" y="' + (y - 5.5) + '" width="8" height="11" rx="4" fill="#93c5fd"/><circle cx="39" cy="' + (y - 2.2) + '" r="1.6" fill="#ffffff"/></g>' +
-      '<g class="robot-eye-r"><rect x="58" y="' + (y - 5.5) + '" width="8" height="11" rx="4" fill="#93c5fd"/><circle cx="63" cy="' + (y - 2.2) + '" r="1.6" fill="#ffffff"/></g>'
+      '<g class="robot-eye-l"><rect x="33" y="' + (y - 10.5) + '" width="10.5" height="21" rx="5.25" fill="' + featureColor + '"/></g>' +
+      '<g class="robot-eye-r"><rect x="56.5" y="' + (y - 10.5) + '" width="10.5" height="21" rx="5.25" fill="' + featureColor + '"/></g>'
     );
   }
 
   function faceSvg(faceOrId, color) {
     var face = typeof faceOrId === "string" ? faceById(faceOrId) : (faceOrId || BOT_FACES[0]);
     var paint = color || face.color;
+    var light = isLightColor(paint);
+    var featureColor = light ? "#141414" : "#ffffff";
     return (
       '<svg class="robot-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" aria-hidden="true" style="width:100%;height:100%;display:block;color:' + paint + '">' +
       '<g class="robot-float">' +
-      '<g class="robot-antenna">' + face.antenna + "</g>" +
-      face.ears +
-      face.head +
-      '<rect x="24" y="25" width="52" height="5" rx="2.5" fill="#ffffff" opacity="0.22"/>' +
-      face.visor +
-      '<g class="robot-eyes">' + renderEyes(face) + "</g>" +
-      '<path class="robot-mouth" d="M44 60 Q50 64.5 56 60" fill="none" stroke="#93c5fd" stroke-width="2.4" stroke-linecap="round" opacity="0.85"/>' +
+      '<g class="robot-antenna">' + (face.decor || "") + "</g>" +
+      face.body +
+      '<g class="robot-eyes" transform="rotate(-6 50 50)">' + renderEyes(face, featureColor) + "</g>" +
       "</g>" +
       "</svg>"
     );

@@ -3,6 +3,37 @@ import { dirname } from "node:path";
 
 export type PolicyAction = "allow" | "ask" | "deny";
 
+/**
+ * How much the agent may do without asking, chosen by the owner in the
+ * composer. It is session state, not a policy file setting: "完全访问" should
+ * not quietly turn into a permanent rule after a restart.
+ *
+ * - ask:   follow the rule list, including its ask rules.
+ * - allow: run ask-gated tools without confirmation; explicit deny rules win.
+ * - plan:  read-only planning; every mutating tool is refused.
+ */
+export type PermissionMode = "ask" | "allow" | "plan";
+
+const PLAN_SAFE_TOOLS = new Set([
+  "current_time",
+  "fetch_url",
+  "list_canvases",
+  "list_files",
+  "list_goals",
+  "list_reminders",
+  "list_routines",
+  "list_skills",
+  "load_skill",
+  "mcp_servers",
+  "mcp_tools",
+  "read_file",
+  "read_object",
+  "recall",
+  "sandbox_status",
+  "search_files",
+  "web_search",
+]);
+
 export type PolicyContext = {
   tool: string;
   path?: string;
@@ -177,6 +208,17 @@ export class PolicyEngine {
     return structuredClone(this.config);
   }
 
+  /** The composer's execution mode for this process. */
+  private permissionMode: PermissionMode = "ask";
+
+  getPermissionMode(): PermissionMode {
+    return this.permissionMode;
+  }
+
+  setPermissionMode(mode: PermissionMode): void {
+    this.permissionMode = mode;
+  }
+
   /**
    * Tools the owner allowed for the rest of this process.
    *
@@ -220,6 +262,15 @@ export class PolicyEngine {
   }
 
   evaluate(context: PolicyContext): PolicyDecision {
+    // Plan mode is a read-only stance: refuse anything that could change files,
+    // run commands, or send something outward. Unknown tools fail closed.
+    if (this.permissionMode === "plan" && !PLAN_SAFE_TOOLS.has(context.tool)) {
+      return {
+        action: "deny",
+        ruleId: "mode-plan",
+        reason: "规划模式只做分析，不会修改文件或执行操作",
+      };
+    }
     // A session allow outranks the rule list: the owner just answered for this
     // tool, and asking again in the same sitting would be noise.
     if (this.sessionAllows.has(context.tool)) {
@@ -227,11 +278,19 @@ export class PolicyEngine {
     }
     for (const rule of this.config.rules) {
       if (!this.matches(rule, context)) continue;
-      return {
+      const decision: PolicyDecision = {
         action: rule.action,
         ruleId: rule.id,
         ...(rule.reason !== undefined ? { reason: rule.reason } : {}),
       };
+      // "完全访问" removes the confirmation step but never overrides a deny.
+      if (this.permissionMode === "allow" && decision.action === "ask") {
+        return { action: "allow", ruleId: "mode-allow", reason: "完全访问模式" };
+      }
+      return decision;
+    }
+    if (this.permissionMode === "allow" && this.config.defaultAction === "ask") {
+      return { action: "allow", ruleId: "mode-allow", reason: "完全访问模式" };
     }
     return { action: "default" };
   }
