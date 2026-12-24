@@ -66,12 +66,22 @@ try {
 
   const download = await alice.call( "/api/workspace/download?path=notes/plan.md");
   check("alice downloads her file", download.status, 200);
+  check(
+    "the folder is not readable as a text file",
+    (await alice.call( "/api/workspace/file?path=notes")).status,
+    400,
+  );
   check("the download is an attachment", String(download.headers.get("content-disposition")).startsWith("attachment;"), true);
   check("the download names the file", String(download.headers.get("content-disposition")).includes('filename="plan.md"'), true);
   check("the download keeps the content", download.body, "# Plan\nship it\n");
   check("the download reports the byte count", Number(download.headers.get("content-length")), 15);
 
   writeFileSync(join(aliceShard, "workspace", "notes", "chart.bin"), Buffer.from([0x00, 0x01, 0x02, 0x7f]));
+  check(
+    "a binary file is not readable as text",
+    (await alice.call( "/api/workspace/file?path=notes/chart.bin")).status,
+    400,
+  );
   const binaryDownload = await alice.call( "/api/workspace/download?path=notes/chart.bin");
   check("a binary file downloads", binaryDownload.status, 200);
   check(
