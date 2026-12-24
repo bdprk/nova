@@ -887,7 +887,7 @@ export class AgentHost {
    * are reported rather than streamed: this powers a viewer, not a download.
    */
   async readWorkspaceFile(rawPath: string): Promise<WorkspaceFile> {
-    if (rawPath.trim().length === 0) throw new Error("A file path is required.");
+    if (rawPath.trim().length === 0) throw new HttpError(400, "A file path is required.");
     const target = await resolveSafe(this.config.workspaceDir, rawPath, true).catch((error: unknown) => {
       if ((error as NodeJS.ErrnoException)?.code === "ENOENT") throw new NotFoundError("Unknown file");
       throw error;
@@ -895,12 +895,12 @@ export class AgentHost {
     const { readFile, stat } = await import("node:fs/promises");
     const info = await stat(target).catch(() => undefined);
     if (!info) throw new NotFoundError("Unknown file");
-    if (!info.isFile()) throw new Error("Not a file.");
+    if (!info.isFile()) throw new HttpError(400, "Not a file.");
     if (info.size > WORKSPACE_READ_LIMIT) {
-      throw new Error(`File is ${info.size} bytes; the viewer reads at most ${WORKSPACE_READ_LIMIT}.`);
+      throw new HttpError(413, `File is ${info.size} bytes; the viewer reads at most ${WORKSPACE_READ_LIMIT}.`);
     }
     const buffer = await readFile(target);
-    if (buffer.includes(0)) throw new Error("This looks like a binary file.");
+    if (buffer.includes(0)) throw new HttpError(400, "This looks like a binary file.");
     return { path: rawPath.trim(), text: buffer.toString("utf8"), bytes: buffer.length, truncated: false };
   }
 
