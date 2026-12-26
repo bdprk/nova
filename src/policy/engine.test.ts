@@ -104,3 +104,29 @@ test("a session allow does not leak across a reloaded engine", async () => {
   await second.load();
   assert.equal(second.evaluate({ tool: "write_file" }).action, "ask");
 });
+
+test("a path prefix cannot be bypassed with .. or . segments", async () => {
+  const policy = await engine();
+  await policy.save({
+    version: 1,
+    defaultAction: "allow",
+    rules: [{ id: "deny-secrets", match: { pathPrefix: "secrets" }, action: "deny" }],
+  });
+  // The literal path is denied...
+  assert.equal(policy.evaluate({ tool: "read_file", path: "secrets/key" }).action, "deny");
+  // ...so is a traversal that resolves into the protected folder, which is the
+  // bypass a bare prefix match would have allowed.
+  assert.equal(policy.evaluate({ tool: "read_file", path: "docs/../secrets/key" }).action, "deny");
+  assert.equal(policy.evaluate({ tool: "read_file", path: "./secrets/./key" }).action, "deny");
+  assert.equal(policy.evaluate({ tool: "read_file", path: "a/b/../../secrets/key" }).action, "deny");
+  // A sibling folder that merely shares a name prefix is still not matched
+  // (no rule fires, so evaluate reports "default" for the caller to fold in).
+  assert.equal(policy.evaluate({ tool: "read_file", path: "secretshouse/key" }).action, "default");
+  // An absolute Windows path is compared case-insensitively after normalising.
+  await policy.save({
+    version: 1,
+    defaultAction: "allow",
+    rules: [{ id: "deny-data", match: { pathPrefix: "C:\\Users\\me\\data" }, action: "deny" }],
+  });
+  assert.equal(policy.evaluate({ tool: "read_file", path: "c:/users/me/data/x/../secrets/../data/key" }).action, "deny");
+});
