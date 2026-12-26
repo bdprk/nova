@@ -106,19 +106,42 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
 
   loadContexts();
 
+  const QQ_FETCH_TIMEOUT_MS = 15_000;
+
+  /** Bounded fetch: a hung QQ endpoint must not stall every send for minutes. */
+  async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), QQ_FETCH_TIMEOUT_MS);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /** JSON parse with a useful error instead of a bare SyntaxError on 5xx HTML. */
+  async function parseJson<T>(response: Response): Promise<T> {
+    const text = await response.text();
+    try {
+      return JSON.parse(text) as T;
+    } catch {
+      throw new Error(`QQ returned a non-JSON response (HTTP ${response.status})`);
+    }
+  }
+
   async function accessToken(): Promise<string> {
     if (tokenCache && tokenCache.expiresAt > Date.now() + 30_000) return tokenCache.token;
-    const response = await fetch("https://bots.qq.com/app/getAppAccessToken", {
+    const response = await fetchWithTimeout("https://bots.qq.com/app/getAppAccessToken", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ appId, clientSecret }),
     });
-    const data = (await response.json()) as {
+    const data = await parseJson<{
       access_token?: string;
       expires_in?: number | string;
       message?: string;
       code?: number;
-    };
+    }>(response);
     if (!response.ok || !data.access_token) {
       throw new Error(`QQ token request failed: ${data.message ?? response.statusText}`);
     }
@@ -132,10 +155,10 @@ export function createQQAdapter(config: Record<string, unknown>, dataDir: string
 
   async function gatewayUrl(): Promise<string> {
     const token = await accessToken();
-    const response = await fetch(`${apiBase}/gateway`, {
+    const response = await fetchWithTimeout(`${apiBase}/gateway`, {
       headers: { authorization: `QQBot ${token}` },
     });
-    const data = (await response.json()) as { url?: string; message?: string };
+    const data = await parseJson<{ url?: string; message?: string }>(response);
     if (!response.ok || !data.url) throw new Error(`QQ gateway request failed: ${data.message ?? response.statusText}`);
     return data.url;
   }

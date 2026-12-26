@@ -1,4 +1,4 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { promisify } from "node:util";
@@ -147,24 +147,36 @@ export function buildDockerRunArgs(options: {
 }
 
 let cachedDockerCheck: { expiresAt: number; error: string | undefined } | undefined;
+let dockerCheckInFlight: Promise<string | undefined> | undefined;
 const DOCKER_CHECK_TTL_MS = 10_000;
 
-function checkDockerBinary(): string | undefined {
-  const now = Date.now();
-  if (cachedDockerCheck && now < cachedDockerCheck.expiresAt) {
-    return cachedDockerCheck.error;
-  }
-  let error: string | undefined;
-  try {
-    execFileSync("docker", ["version", "--format", "{{.Server.Version}}"], {
-      stdio: "pipe",
-      timeout: 5_000,
-    });
-  } catch (err) {
-    error = `Docker daemon unavailable: ${err instanceof Error ? err.message : String(err)}`;
-  }
-  cachedDockerCheck = { expiresAt: now + DOCKER_CHECK_TTL_MS, error };
-  return error;
+function dockerCheckIsFresh(): boolean {
+  return cachedDockerCheck !== undefined && Date.now() < cachedDockerCheck.expiresAt;
+}
+
+/**
+ * Probe the docker daemon without blocking the event loop. This used to run
+ * execFileSync on the status() hot path, so a slow or hung daemon stalled
+ * every HTTP request for up to five seconds each time the ten-second cache
+ * expired. The synchronous status() view now reports the cached verdict and
+ * refreshes in the background; the async entry points below await the real
+ * probe before acting on it.
+ */
+function refreshDockerCheck(): Promise<string | undefined> {
+  dockerCheckInFlight ??= (async () => {
+    let error: string | undefined;
+    try {
+      await execFileAsync("docker", ["version", "--format", "{{.Server.Version}}"], {
+        timeout: 5_000,
+      });
+    } catch (err) {
+      error = `Docker daemon unavailable: ${err instanceof Error ? err.message : String(err)}`;
+    }
+    cachedDockerCheck = { expiresAt: Date.now() + DOCKER_CHECK_TTL_MS, error };
+    dockerCheckInFlight = undefined;
+    return error;
+  })();
+  return dockerCheckInFlight;
 }
 
 export class DockerSandboxProvider implements SandboxProvider {
@@ -196,8 +208,20 @@ export class DockerSandboxProvider implements SandboxProvider {
     this.idleStopMs = options.idleStopMs ?? DEFAULT_IDLE_STOP_MS;
   }
 
+  /**
+   * Synchronous view for status(): never blocks. Returns the cached verdict
+   * and starts a background refresh when the cache is stale, so a cold cache
+   * optimistically reports "available" for at most one probe round-trip.
+   */
   private daemonUnavailableReason(): string | undefined {
-    return checkDockerBinary();
+    if (!dockerCheckIsFresh()) void refreshDockerCheck().catch(() => undefined);
+    return cachedDockerCheck?.error;
+  }
+
+  /** Authoritative verdict for the async entry points: probes when stale. */
+  private async daemonUnavailableReasonAsync(): Promise<string | undefined> {
+    if (dockerCheckIsFresh()) return cachedDockerCheck?.error;
+    return await refreshDockerCheck();
   }
 
   status(): SandboxStatus {
@@ -218,7 +242,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   }
 
   async containerState(): Promise<"running" | "exited" | "missing" | "unknown"> {
-    if (this.daemonUnavailableReason() !== undefined) return "unknown";
+    if ((await this.daemonUnavailableReasonAsync()) !== undefined) return "unknown";
     try {
       const { stdout } = await execFileAsync(
         "docker",
@@ -235,7 +259,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   }
 
   async ensureRunning(): Promise<void> {
-    const unavailableReason = this.daemonUnavailableReason();
+    const unavailableReason = await this.daemonUnavailableReasonAsync();
     if (unavailableReason !== undefined) throw new Error(unavailableReason);
     if (this.ensurePromise) return this.ensurePromise;
     this.ensurePromise = (async () => {
@@ -264,7 +288,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   }
 
   async run(request: SandboxRunRequest): Promise<SandboxRunResult> {
-    const unavailableReason = this.daemonUnavailableReason();
+    const unavailableReason = await this.daemonUnavailableReasonAsync();
     if (unavailableReason !== undefined) throw new Error(unavailableReason);
     const command = request.command.trim();
     if (command.length === 0) throw new Error("Command is empty.");
@@ -351,7 +375,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   /** Stop the container while preserving both container state and home volume. */
   async stop(): Promise<void> {
     this.clearIdleTimer();
-    if (this.daemonUnavailableReason() !== undefined) return;
+    if ((await this.daemonUnavailableReasonAsync()) !== undefined) return;
     await execFileAsync("docker", ["stop", "-t", "5", this.containerName], {
       timeout: 20_000,
     }).catch(() => undefined);
@@ -360,7 +384,7 @@ export class DockerSandboxProvider implements SandboxProvider {
   /** Permanently remove the container and optionally its persistent home volume. */
   async destroy(options?: { removeVolume?: boolean }): Promise<void> {
     this.clearIdleTimer();
-    if (this.daemonUnavailableReason() !== undefined) return;
+    if ((await this.daemonUnavailableReasonAsync()) !== undefined) return;
     await execFileAsync("docker", ["rm", "-f", this.containerName], {
       timeout: 20_000,
     }).catch(() => undefined);
