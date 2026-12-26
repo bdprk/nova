@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readRuntimeSettings } from "./runtime/settings.ts";
 import type { MemoryRerankMode } from "./memory/search.ts";
 import type { MemoryRankingMode } from "./memory/types.ts";
+import type { MemlogBackendMode } from "./memory/memlog.ts";
 
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
 export type SandboxMode = "none" | "local" | "docker" | "microsandbox" | "opensandbox";
@@ -36,6 +37,14 @@ export type NovaConfig = {
   readonly memoryVectors: MemoryVectorMode;
   readonly memoryRanking: MemoryRankingMode;
   readonly memoryRerank: MemoryRerankMode;
+  /** Which engine ranks long-term recall: memlog's index, built-in, or auto. Default "auto". */
+  readonly memoryBackend?: MemlogBackendMode;
+  /** Path to the memlog binary; required for "auto" and "memlog" modes. */
+  readonly memlogBinary?: string;
+  /** memlog data directory; defaults to <dataDir>/memlog. */
+  readonly memlogDataDir?: string;
+  /** Per-call timeout for memlog CLI invocations; default 10s. */
+  readonly memlogTimeoutMs?: number;
   readonly embeddingBaseUrl?: string;
   readonly embeddingApiKey?: string;
   readonly embeddingModel?: string;
@@ -98,6 +107,10 @@ type FileConfig = {
   memoryVectors?: MemoryVectorMode;
   memoryRanking?: MemoryRankingMode;
   memoryRerank?: MemoryRerankMode;
+  memoryBackend?: MemlogBackendMode;
+  memlogBinary?: string;
+  memlogDataDir?: string;
+  memlogTimeoutMs?: number;
   embeddingBaseUrl?: string;
   embeddingApiKey?: string;
   embeddingModel?: string;
@@ -148,6 +161,7 @@ const SANDBOX_NETWORK_MODES: readonly SandboxNetworkMode[] = ["deny", "allow"];
 const MEMORY_VECTOR_MODES: readonly MemoryVectorMode[] = ["off", "lexical", "remote"];
 const MEMORY_RANKING_MODES: readonly MemoryRankingMode[] = ["tiered", "rrf"];
 const MEMORY_RERANK_MODES: readonly MemoryRerankMode[] = ["off", "remote"];
+const MEMORY_BACKEND_MODES: readonly MemlogBackendMode[] = ["auto", "memlog", "builtin"];
 
 function parseEnvFile(path: string): Record<string, string> {
   const values: Record<string, string> = {};
@@ -217,6 +231,12 @@ function memoryRankingMode(value: string | undefined, fallback: MemoryRankingMod
 function memoryRerankMode(value: string | undefined, fallback: MemoryRerankMode): MemoryRerankMode {
   return value !== undefined && (MEMORY_RERANK_MODES as readonly string[]).includes(value)
     ? (value as MemoryRerankMode)
+    : fallback;
+}
+
+function memoryBackendMode(value: string | undefined, fallback: MemlogBackendMode): MemlogBackendMode {
+  return value !== undefined && (MEMORY_BACKEND_MODES as readonly string[]).includes(value)
+    ? (value as MemlogBackendMode)
     : fallback;
 }
 
@@ -359,6 +379,10 @@ export function loadConfig(cwd = process.cwd()): NovaConfig {
     memoryVectors: memoryVectorMode(process.env.NOVA_MEMORY_VECTORS ?? file.memoryVectors, "lexical"),
     memoryRanking: memoryRankingMode(process.env.NOVA_MEMORY_RANKING ?? file.memoryRanking, "tiered"),
     memoryRerank: memoryRerankMode(process.env.NOVA_MEMORY_RERANK ?? file.memoryRerank, "off"),
+    memoryBackend: memoryBackendMode(process.env.NOVA_MEMORY_BACKEND ?? file.memoryBackend, "auto"),
+    memlogBinary: process.env.NOVA_MEMLOG_BIN ?? file.memlogBinary,
+    memlogDataDir: process.env.NOVA_MEMLOG_DATA_DIR ?? file.memlogDataDir,
+    memlogTimeoutMs: boundedInteger(process.env.NOVA_MEMLOG_TIMEOUT_MS ?? file.memlogTimeoutMs, 10_000, 1_000, 120_000),
     embeddingBaseUrl: process.env.NOVA_EMBEDDING_BASE_URL ?? file.embeddingBaseUrl,
     embeddingApiKey: process.env.NOVA_EMBEDDING_API_KEY ?? file.embeddingApiKey,
     embeddingModel: process.env.NOVA_EMBEDDING_MODEL ?? file.embeddingModel,

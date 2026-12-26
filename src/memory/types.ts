@@ -62,6 +62,13 @@ export type MemoryItem = {
    * enables, so nothing the model wrote enters its own context unasked.
    */
   pending?: boolean;
+  /**
+   * The memlog event id this memory was mirrored as, when the memlog backend
+   * is enabled. memlog's L2 is append-only history; this link lets recall map
+   * a memlog hit back to the authoritative item (and lets forget retract it).
+   * Absent when memlog is disabled or the mirror has not run yet.
+   */
+  memlogEventId?: string;
   /** Owner for `conversation` scope. */
   conversationId?: string;
   /** Owner for `bot` scope: the bot that wrote it. */
