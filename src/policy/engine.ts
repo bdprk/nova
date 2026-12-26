@@ -90,9 +90,36 @@ function isAction(value: unknown): value is PolicyAction {
   return typeof value === "string" && (ACTIONS as readonly string[]).includes(value);
 }
 
+/**
+ * Lexically normalise a path for prefix comparison: unify separators, collapse
+ * repeated slashes, and resolve `.` and `..` segments.
+ *
+ * Resolving `..` is a security requirement, not a nicety. Without it a deny
+ * rule for `secrets` is bypassed by `docs/../secrets/key`, which does not
+ * literally begin with `secrets/` yet resolves to exactly that file. A `..`
+ * that would climb above the root is kept as a literal segment so the path
+ * matches no prefix (fail closed); the filesystem layer still refuses such an
+ * escape, so this only ever tightens the gate.
+ */
 function normalizePath(value: string): string {
-  const normalized = value.replace(/\\/g, "/").replace(/\/{2,}/g, "/");
-  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+  const slashes = value.replace(/\\/g, "/");
+  const drive = /^([A-Za-z]:)\//.exec(slashes)?.[1] ?? "";
+  const absolute = slashes.startsWith("/") || drive.length > 0;
+  const out: string[] = [];
+  for (const segment of (drive ? slashes.slice(2) : slashes).split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (out.length > 0 && out[out.length - 1] !== "..") out.pop();
+      else if (!absolute) out.push("..");
+      // An absolute `..` at the root is clamped (ignored), like path.resolve.
+      continue;
+    }
+    out.push(segment);
+  }
+  const body = out.join("/");
+  if (drive.length > 0) return body.length > 0 ? `${drive}/${body}` : drive;
+  if (absolute) return body.length > 0 ? `/${body}` : "/";
+  return body;
 }
 
 /**
@@ -100,7 +127,8 @@ function normalizePath(value: string): string {
  *
  * The boundary matters: a bare `startsWith` lets an allow rule for "safe"
  * match "safehouse/...", so a prefix rule could quietly cover a sibling
- * folder that was never meant to be inside it.
+ * folder that was never meant to be inside it. Both sides are normalised
+ * first so a `..` segment cannot disguise a match in either direction.
  */
 function pathStartsWith(path: string, prefix: string): boolean {
   let target = normalizePath(path);

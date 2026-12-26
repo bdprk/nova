@@ -59,7 +59,7 @@ export function writeRuntimeSettings(body: Record<string, unknown>): RuntimeSett
   };
   const path = runtimeSettingsPath();
   try {
-    // Prove bouth targets are usable before the setting is written: a typo in
+    // Prove both targets are usable before the setting is written: a typo in
     // the data directory must fail the save, not the next boot (when the old
     // directory, and the UI to fix it, are already gone).
     if (next.dataDir) ensureDirectory(next.dataDir, "dataDir");
