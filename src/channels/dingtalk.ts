@@ -55,6 +55,27 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
   let tokenCache: TokenCache | undefined;
   const chatContexts = new Map<string, ChatContext>();
 
+  /**
+   * The session webhook arrives inside a stream frame. Frames are
+   * authenticated, but the webhook URL is still attacker-influenced data as
+   * far as this process is concerned: only DingTalk's own API host may be
+   * posted to, so a crafted frame can never turn the bot into an SSRF proxy.
+   */
+  function isTrustedWebhook(url: string): boolean {
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === "https:" && parsed.hostname === "oapi.dingtalk.com";
+    } catch {
+      return false;
+    }
+  }
+
+  function usableSessionWebhook(context: ChatContext | undefined): string | undefined {
+    if (!context?.sessionWebhook) return undefined;
+    if (context.sessionWebhookExpiry && context.sessionWebhookExpiry <= Date.now()) return undefined;
+    return isTrustedWebhook(context.sessionWebhook) ? context.sessionWebhook : undefined;
+  }
+
   async function accessToken(): Promise<string> {
     if (tokenCache && tokenCache.expiresAt > Date.now() + 30_000) return tokenCache.token;
     // The v1.0 robot endpoints expect a token from the v1.0 OAuth2 exchange.
@@ -233,8 +254,9 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
     async sendText(target: ChannelTarget, text: string): Promise<void> {
       const context = chatContexts.get(target.chatId);
       const token = await accessToken();
-      if (context?.sessionWebhook && (!context.sessionWebhookExpiry || context.sessionWebhookExpiry > Date.now())) {
-        await postJson(context.sessionWebhook, { msgtype: "text", text: { content: text } }, token);
+      const webhook = usableSessionWebhook(context);
+      if (webhook) {
+        await postJson(webhook, { msgtype: "text", text: { content: text } }, token);
         return;
       }
       if (target.chatId.startsWith("c2c:")) {
@@ -283,8 +305,9 @@ export function createDingTalkAdapter(config: Record<string, unknown>, _dataDir:
               msgtype: "file",
               file: { media_id: mediaId, file_name: name, file_type: fileType },
             };
-        if (context?.sessionWebhook && (!context.sessionWebhookExpiry || context.sessionWebhookExpiry > Date.now())) {
-          await postJson(context.sessionWebhook, body, token);
+        const webhook = usableSessionWebhook(context);
+        if (webhook) {
+          await postJson(webhook, body, token);
           continue;
         }
         if (target.chatId.startsWith("c2c:")) {

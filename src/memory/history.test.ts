@@ -59,6 +59,47 @@ test("validateReadOnlySql allows SELECT/WITH/EXPLAIN and blocks writes or multi-
   assert.equal(validateReadOnlySql("UPDATE sessions SET title = 'x'").ok, false);
 });
 
+test("searchHistory survives punctuation-only queries and querySql caps rows inside SQLite", () => {
+  const store = new MemoryHistoryStore(":memory:");
+  store.open();
+  try {
+    // A query made only of quote characters used to build an empty LIKE clause
+    // list and throw a SQL syntax error out of the search tool.
+    assert.deepEqual(store.searchHistory("\"\""), []);
+    assert.deepEqual(store.searchHistory("\""), []);
+
+    store.ingestSession(
+      { id: "big-1", title: "Big Session", createdAt: 1000, updatedAt: 2000 },
+      Array.from({ length: 30 }, (_, index) =>
+        makeEntry(index + 1, "pi.user", { content: `row ${index} padding ${"x".repeat(200)}`, timestamp: 1000 + index }),
+      ),
+    );
+
+    // The row cap must be enforced by SQLite itself, not by slicing an
+    // unbounded result set afterwards.
+    const capped = store.querySql("SELECT content FROM entries", { limit: 5 });
+    assert.equal(capped.rows.length, 5);
+    assert.equal(capped.truncated, true);
+
+    const exact = store.querySql("SELECT content FROM entries", { limit: 100 });
+    assert.equal(exact.rows.length, 30);
+    assert.equal(exact.truncated, false);
+
+    // Re-ingesting the same entries must not duplicate FTS hits.
+    store.ingestSession(
+      { id: "big-1", title: "Big Session", createdAt: 1000, updatedAt: 3000 },
+      Array.from({ length: 30 }, (_, index) =>
+        makeEntry(index + 1, "pi.user", { content: `row ${index} padding ${"x".repeat(200)}`, timestamp: 1000 + index }),
+      ),
+    );
+    const hits = store.searchHistory("padding", { limit: 50 });
+    assert.equal(hits.length, 30);
+    assert.equal(new Set(hits.map((h) => `${h.conversationId}:${h.entryId}`)).size, 30);
+  } finally {
+    store.close();
+  }
+});
+
 test("MemoryHistoryStore supports L1 listSessions, L2 searchHistory (FTS + CJK), readSession, and read-only SQL", async () => {
   const store = new MemoryHistoryStore(":memory:");
   store.open();

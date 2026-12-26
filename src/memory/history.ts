@@ -604,6 +604,10 @@ export class MemoryHistoryStore {
       `INSERT INTO entries_fts (conversation_id, entry_id, role, tool_name, content)
        VALUES (?, ?, ?, ?, ?)`,
     );
+    // FTS5 has no primary key of its own; clearing any stale row first keeps
+    // re-ingest idempotent so a retried or concurrent sync cannot duplicate
+    // search hits for the same entry.
+    const deleteFts = db.prepare("DELETE FROM entries_fts WHERE conversation_id = ? AND entry_id = ?");
 
     let newEntryCount = prev?.entry_count ?? 0;
     let newToolCallCount = prev?.tool_call_count ?? 0;
@@ -622,6 +626,7 @@ export class MemoryHistoryStore {
           item.content,
           item.createdAt,
         );
+        deleteFts.run(meta.id, item.entryId);
         insertFts.run(meta.id, item.entryId, item.role, item.toolName ?? "", item.content);
         newEntryCount += 1;
         newToolCallCount += item.toolCallCount;
@@ -834,6 +839,9 @@ export class MemoryHistoryStore {
         .split(/\s+/)
         .map((t) => t.replace(/^"|"$/g, "").trim())
         .filter((t) => t.length > 0);
+      // A query made only of quotes/punctuation leaves no LIKE term; building
+      // the fallback SQL from an empty clause list would be a syntax error.
+      if (terms.length === 0) return [];
       const likeClauses = terms.map(() => "(LOWER(e.content) LIKE ? OR LOWER(COALESCE(e.tool_name, '')) LIKE ?)");
       const likeParams: Array<string | number> = [];
       for (const term of terms) {
@@ -1098,9 +1106,18 @@ export class MemoryHistoryStore {
     const handle = this.readOnlyDb ?? this.db;
     const isMemory = this.readOnlyDb === undefined;
 
+    // Enforce the row cap inside SQLite: a runaway query such as
+    // `SELECT content FROM entries` must not materialize the whole table in
+    // memory before the slice below discards almost all of it.
+    const firstWord = validation.sql.match(/^([a-zA-Z]+)/)?.[1]?.toUpperCase();
+    const boundedSql =
+      firstWord === "SELECT" || firstWord === "WITH"
+        ? `SELECT * FROM (${validation.sql}) LIMIT ${maxRows + 1}`
+        : validation.sql;
+
     if (isMemory) handle.exec("PRAGMA query_only = ON");
     try {
-      const stmt = handle.prepare(validation.sql);
+      const stmt = handle.prepare(boundedSql);
       const rawRows = stmt.all() as Array<Record<string, unknown>>;
       const truncated = rawRows.length > maxRows;
       const sliced = rawRows.slice(0, maxRows);
