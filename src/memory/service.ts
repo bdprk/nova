@@ -53,8 +53,19 @@ export function scoreMemoryItem(item: MemoryItem, query: string, terms: readonly
   return score * confidenceFactor(item);
 }
 
+/**
+ * Resolves a caller-supplied limit into the range the rankers support. A
+ * malformed limit (NaN from a URL parameter, say) must fall back to the
+ * default instead of travelling into Math.min/slice, where NaN silently
+ * empties every result list.
+ */
+function resolveLimit(options: MemoryQuery, fallback: number): number {
+  const raw = options.limit;
+  return Math.min(50, Math.max(1, raw !== undefined && Number.isFinite(raw) ? raw : fallback));
+}
+
 export function rankMemoryItems(items: readonly MemoryItem[], query: string, options: MemoryQuery = {}, now = Date.now()): MemoryItem[] {
-  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const limit = resolveLimit(options, 6);
   const candidates = filterMemoryItems(items, options, now);
   if (query.trim().length === 0) {
     return [...candidates]
@@ -189,7 +200,7 @@ export function rankMemoryItemsHybrid(
   similarities: ReadonlyMap<string, number> = new Map(),
   now = Date.now(),
 ): MemoryItem[] {
-  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const limit = resolveLimit(options, 6);
   const candidates = filterMemoryItems(items, options, now);
   if (query.trim().length === 0) {
     return [...candidates]
@@ -249,7 +260,7 @@ export function rankMemoryItemsRRF(
   similarities: ReadonlyMap<string, number> = new Map(),
   now = Date.now(),
 ): MemoryItem[] {
-  const limit = Math.min(50, Math.max(1, options.limit ?? 6));
+  const limit = resolveLimit(options, 6);
   const candidates = filterMemoryItems(items, options, now);
   if (query.trim().length === 0) {
     return [...candidates]

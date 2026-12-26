@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { createMemorySearch } from "./search.ts";
+import { createMemorySearch, MAX_QUERY_CHARS } from "./search.ts";
 import type { MemoryItem } from "./types.ts";
 
 function item(id: string, text: string): MemoryItem {
@@ -219,6 +219,28 @@ test("concurrent searches share one vector-index sync", async () => {
   } finally {
     search.index?.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("a huge query is capped before ranking and embedding", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "nova-memory-query-cap-"));
+  const search = createMemorySearch({
+    mode: "lexical",
+    indexPath: join(directory, "vectors.sqlite"),
+    embeddingDim: 256,
+  });
+  try {
+    const items = [item("deploy", "deploy target is a VPS"), item("tea", "the user drinks tea")];
+    // Ranking cost is O(terms × items) and the query goes to the embedder, so
+    // a pasted document must be truncated to the same result as the cap itself.
+    const huge = `deploy ${"noise ".repeat(20_000)}`;
+    const cappedResult = await search.search(items, huge, { limit: 2 });
+    const truncated = await search.search(items, huge.slice(0, MAX_QUERY_CHARS), { limit: 2 });
+    assert.deepEqual(cappedResult.items.map((entry) => entry.id), truncated.items.map((entry) => entry.id));
+    assert.equal(cappedResult.items[0]?.id, "deploy");
+  } finally {
+    search.index?.close();
     rmSync(directory, { recursive: true, force: true });
   }
 });

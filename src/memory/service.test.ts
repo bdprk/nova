@@ -200,3 +200,15 @@ test("auto-accept fires at or above the threshold and never when it is disabled"
   assert.equal(shouldAutoAccept(1, 0), false);
   assert.equal(shouldAutoAccept(1, 2), false);
 });
+
+test("rankers fall back to the default limit on a malformed limit", () => {
+  const items = [
+    item({ id: "a", text: "deploy target is a VPS", kind: "fact" }),
+    item({ id: "b", text: "deploy notes for Friday", kind: "fact" }),
+  ];
+  // A NaN limit must not travel into slice(0, NaN), which silently empties
+  // every result list; the default limit applies instead.
+  assert.equal(rankMemoryItems(items, "deploy", { limit: Number.NaN }).length, 2);
+  assert.equal(rankMemoryItemsHybrid(items, "deploy", { limit: Number.NaN }).length, 2);
+  assert.equal(rankMemoryItemsRRF(items, "deploy", { limit: Number.NaN }).length, 2);
+});
