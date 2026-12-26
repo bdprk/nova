@@ -1004,7 +1004,10 @@ export class AgentHost {
    * costs one page per conversation rather than a full table scan.
    */
   async searchTranscripts(query: string, limit = 40): Promise<{ query: string; hits: TranscriptHit[]; scanned: number }> {
-    const needle = query.trim();
+    // Same reasoning as the memory-recall cap in memory/search.ts: the needle
+    // is matched against every scanned entry, so a pasted document must not
+    // become the search key. 2,000 characters is far past any real query.
+    const needle = query.trim().slice(0, 2_000);
     if (needle.length === 0) return { query: "", hits: [], scanned: 0 };
     const capped = Math.min(100, Math.max(1, limit));
     const chats = await this.harness.snapshot(ChatsDoc, this.context);
@@ -1317,7 +1320,7 @@ export class AgentHost {
             if (aExpired !== bExpired) return aExpired - bExpired;
             return b.updatedAt - a.updatedAt;
           })
-          .slice(0, Math.min(500, effective.limit ?? 500));
+          .slice(0, Math.min(500, effective.limit !== undefined && Number.isFinite(effective.limit) ? effective.limit : 500));
     return {
       items: selected,
       facts: selected.map(memoryToLegacyFact),

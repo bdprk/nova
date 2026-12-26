@@ -5,6 +5,16 @@ import { createRemoteReranker, type MemoryReranker } from "./rerank.ts";
 import { MemoryVectorIndex } from "./vector-index.ts";
 import type { VectorIndexStatus } from "./vector-index.ts";
 
+/**
+ * Recall cost is O(terms × items) in JavaScript — every term is matched
+ * against every memory — and the query itself is sent to a remote embedder
+ * when one is configured. A pasted 100 KB document must not become the search
+ * key, so ranking only ever sees the first MAX_QUERY_CHARS characters. For a
+ * real query the cap is invisible: nobody searches memory with a 2,000-char
+ * phrase, and the head of a long query carries all the signal anyway.
+ */
+export const MAX_QUERY_CHARS = 2_000;
+
 export type MemoryRerankMode = "off" | "remote";
 
 export type MemorySearchStatus = VectorIndexStatus & {
@@ -143,20 +153,21 @@ export class MemorySearch {
   }
 
   async search(items: readonly MemoryItem[], query: string, options: MemoryQuery = {}): Promise<MemorySearchResult> {
+    const capped = query.length > MAX_QUERY_CHARS ? query.slice(0, MAX_QUERY_CHARS) : query;
     const limit = Math.min(50, Math.max(1, options.limit ?? 6));
     const candidateLimit = this.reranker !== undefined ? Math.max(limit, this.rerankCandidates) : limit;
     const queryOptions: MemoryQuery = { ...options, limit: candidateLimit };
     if (!this.index?.enabled) {
-      const keyword = rankMemoryItems(items, query, queryOptions);
-      const reranked = await this.rerank(query, keyword, limit);
+      const keyword = rankMemoryItems(items, capped, queryOptions);
+      const reranked = await this.rerank(capped, keyword, limit);
       return { items: reranked.items, mode: "keyword", vectorHit: 0, reranked: reranked.applied };
     }
     await this.prepare(items);
-    const similarities = await this.index.similarities(query, items);
+    const similarities = await this.index.similarities(capped, items);
     const base = this.ranking === "rrf"
-      ? rankMemoryItemsRRF(items, query, queryOptions, similarities)
-      : rankMemoryItemsHybrid(items, query, queryOptions, similarities);
-    const reranked = await this.rerank(query, base, limit);
+      ? rankMemoryItemsRRF(items, capped, queryOptions, similarities)
+      : rankMemoryItemsHybrid(items, capped, queryOptions, similarities);
+    const reranked = await this.rerank(capped, base, limit);
     let vectorHit = 0;
     for (const item of base) {
       if (similarities.has(item.id)) vectorHit += 1;

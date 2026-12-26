@@ -18,6 +18,12 @@ export const handleMemory: RouteHandler = async (request: RouteRequest, deps: Ro
     const scope = url.searchParams.get("scope") ?? undefined;
     const query = url.searchParams.get("q") ?? undefined;
     const limitRaw = url.searchParams.get("limit");
+    // A malformed limit (limit=abc) must fall back to the default instead of
+    // travelling on as NaN: NaN poisons every Math.min/slice below into an
+    // empty result list.
+    const limit = limitRaw !== null && limitRaw.trim() !== "" && Number.isFinite(Number(limitRaw))
+      ? Number(limitRaw)
+      : undefined;
     // The scoping fields are the caller saying "show me what this bot in this
     // chat may see". Omitting them is the drawer's path: the account owner
     // looking at the whole store. Dropping them here would make every read look
@@ -30,7 +36,7 @@ export const handleMemory: RouteHandler = async (request: RouteRequest, deps: Ro
         query,
         kind: kind as MemoryKind | undefined,
         scope: scope as MemoryScope | undefined,
-        limit: limitRaw ? Number(limitRaw) : undefined,
+        limit,
         ...(url.searchParams.get("conversationId") ? { conversationId: url.searchParams.get("conversationId")! } : {}),
         ...(url.searchParams.get("botId") ? { botId: url.searchParams.get("botId")! } : {}),
         ...(url.searchParams.get("groupId") ? { groupId: url.searchParams.get("groupId")! } : {}),

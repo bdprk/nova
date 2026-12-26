@@ -155,7 +155,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
           description:
             "L2 hybrid search across all raw historical messages, tool calls (including exact commands/arguments), and tool results in SQLite. Combines exact FTS5/keyword search with embedding semantic fuzzy search (great for life-side or paraphrased queries).",
           parameters: obj({
-            query: str({ description: "Keywords, command flags, error text, or fuzzy description to search for.", minLength: 1 }),
+            query: str({ description: "Keywords, command flags, error text, or fuzzy description to search for.", minLength: 1, maxLength: 2_000 }),
             conversation_id: opt(str({ description: "Optional conversation ID to restrict search to." })),
             role: opt(oneOf(HISTORY_ROLES, { description: "Optional role filter: user, assistant, tool_result, or event." })),
             tool_name: opt(str({ description: "Optional tool name filter (e.g. bash, read_file)." })),
