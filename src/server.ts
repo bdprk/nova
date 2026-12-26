@@ -1,5 +1,6 @@
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, statSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createGzip } from "node:zlib";
 import { extname, join, resolve } from "node:path";
 import type { AgentHost } from "./host.ts";
 import { NotFoundError } from "./errors.ts";
@@ -20,7 +21,7 @@ import { ROUTE_MODULES, runFirstMatch } from "./routes/index.ts";
 
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
 
-function serveStatic(res: ServerResponse, pathname: string): boolean {
+function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
   const files: Record<string, string> = {
     "/": "index.html",
     "/index.html": "index.html",
@@ -46,8 +47,22 @@ function serveStatic(res: ServerResponse, pathname: string): boolean {
   }
   if (!file) return false;
   const target = join(WEB_DIR, file);
-  if (!existsSync(target) || !statSync(target).isFile()) {
+  let info: ReturnType<typeof statSync>;
+  try {
+    info = statSync(target);
+  } catch {
     res.writeHead(404).end("Not found");
+    return true;
+  }
+  if (!info.isFile()) {
+    res.writeHead(404).end("Not found");
+    return true;
+  }
+  const etag = `W/"${info.size.toString(16)}-${Math.floor(info.mtimeMs).toString(16)}"`;
+  const ifNoneMatch = req.headers["if-none-match"];
+  if (typeof ifNoneMatch === "string" && ifNoneMatch.split(",").some((tag) => tag.trim() === etag)) {
+    res.writeHead(304, { etag, "cache-control": "no-cache" });
+    res.end();
     return true;
   }
   const mime: Record<string, string> = {
@@ -59,12 +74,49 @@ function serveStatic(res: ServerResponse, pathname: string): boolean {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
   };
+  const type = mime[extname(target)] ?? "application/octet-stream";
+  const compressible = /^(?:text\/|application\/(?:javascript|json|manifest\+json)|image\/svg)/.test(type);
+  const acceptsGzip = /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+  if (compressible && acceptsGzip) {
+    // The app shell is ~500 KB of JavaScript and CSS; gzip cuts the first load
+    // (and every revalidated reload) by roughly 70% on a remote VPS.
+    res.writeHead(200, {
+      "content-type": type,
+      "cache-control": "no-cache",
+      etag,
+      vary: "accept-encoding",
+      "content-encoding": "gzip",
+    });
+    pipeFile(target, res, true);
+    return true;
+  }
   res.writeHead(200, {
-    "content-type": mime[extname(target)] ?? "application/octet-stream",
+    "content-type": type,
     "cache-control": "no-cache",
+    etag,
+    vary: "accept-encoding",
+    "content-length": info.size,
   });
-  createReadStream(target).pipe(res);
+  pipeFile(target, res, false);
   return true;
+}
+
+/**
+ * Stream a static file, tearing the read down if the file vanishes or the
+ * client disconnects. An unhandled stream error would take the process down.
+ */
+function pipeFile(target: string, res: ServerResponse, gzip: boolean): void {
+  const stream = createReadStream(target);
+  stream.on("error", () => {
+    stream.destroy();
+    res.destroy();
+  });
+  res.on("close", () => stream.destroy());
+  if (gzip) {
+    stream.pipe(createGzip()).pipe(res);
+  } else {
+    stream.pipe(res);
+  }
 }
 
 /**
@@ -142,7 +194,7 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
     try {
-      if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveStatic(res, url.pathname)) return;
+      if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveStatic(req, res, url.pathname)) return;
 
       if (url.pathname.startsWith("/api/")) {
         const cookies = parseCookies(req.headers.cookie);

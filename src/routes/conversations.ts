@@ -109,12 +109,13 @@ export const handleConversations: RouteHandler = async (request: RouteRequest, d
       const modelId = textField(body, "modelId");
       const provider = textField(body, "provider");
       const thinkingLevel = textField(body, "thinkingLevel");
+      let agent: Awaited<ReturnType<typeof host.configure>> | undefined;
       if (title !== undefined) await host.setChatTitle(id, title);
       if (archived !== undefined) await host.setArchived(id, archived);
       if (modelId !== undefined || provider !== undefined || thinkingLevel !== undefined) {
-        await host.configure(id, { modelId, provider, thinkingLevel });
+        agent = await host.configure(id, { modelId, provider, thinkingLevel });
       }
-      sendJson(res, 200, { ok: true });
+      sendJson(res, 200, { ok: true, ...(agent ? { agent } : {}) });
       return true;
     }
 
@@ -153,7 +154,8 @@ export const handleConversations: RouteHandler = async (request: RouteRequest, d
  *
  * The first frame is a full snapshot; later frames carry only entries newer
  * than the newest id already sent, plus the current conversation and docs.
- * `min`/`max` debounce a burst of commits into one frame.
+ * `min`/`max` bound the entry window kept in the live view (not a time debounce);
+ * frames go out as soon as pi-durable publishes a commit.
  */
 async function streamConversationView(res: ServerResponse, conv: Conversation): Promise<void> {
   const cancel = withCancel(BACKGROUND_CONTEXT);
@@ -168,6 +170,10 @@ async function streamConversationView(res: ServerResponse, conv: Conversation): 
     docs: watch.value.docs,
     before: watch.value.before,
   });
+  // Documents are immutable snapshots: unchanged docs keep the same reference
+  // between frames, so a token frame only carries `pi.live` instead of the
+  // whole doc bundle over a remote link.
+  const sentDocs = new Map<string, unknown>(Object.entries(watch.value.docs));
   let closed = false;
   const cleanup = () => {
     if (closed) return;
@@ -192,11 +198,24 @@ async function streamConversationView(res: ServerResponse, conv: Conversation): 
     if (call.kind !== "value") return;
     const fresh = call.value.entries.filter((entry) => entry.id > newest);
     if (fresh.length > 0) newest = fresh[fresh.length - 1]?.id ?? newest;
+    const docs: Record<string, unknown> = {};
+    for (const [kind, value] of Object.entries(call.value.docs)) {
+      if (sentDocs.get(kind) !== value) {
+        docs[kind] = value;
+        sentDocs.set(kind, value);
+      }
+    }
+    for (const kind of [...sentDocs.keys()]) {
+      if (!(kind in call.value.docs)) {
+        docs[kind] = null;
+        sentDocs.delete(kind);
+      }
+    }
     sendEvent(res, "view", {
-      mode: fresh.length > 0 && call.value.entries.length > fresh.length ? "append" : fresh.length > 0 ? "append" : "docs",
+      mode: fresh.length > 0 ? "append" : "docs",
       entries: fresh,
       conversation: call.value.conversation,
-      docs: call.value.docs,
+      ...(Object.keys(docs).length > 0 ? { docs } : {}),
       before: call.value.before,
     });
   });

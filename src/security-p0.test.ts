@@ -71,7 +71,14 @@ describe("P0 security hardening", () => {
     assert.equal(isPrivateAddress("::1"), true);
     assert.equal(isPrivateAddress("::ffff:127.0.0.1"), true);
     assert.equal(isPrivateAddress("::ffff:169.254.169.254"), true);
+    // Every spelling of an embedded IPv4 literal: the fully expanded mapped
+    // form and the IPv4-compatible form used to slip past the guard.
+    assert.equal(isPrivateAddress("0:0:0:0:0:ffff:7f00:1"), true);
+    assert.equal(isPrivateAddress("0:0:0:0:0:ffff:a9fe:a9fe"), true);
+    assert.equal(isPrivateAddress("::127.0.0.1"), true);
+    // Public addresses stay reachable, including public IPv6 literals.
     assert.equal(isPrivateAddress("93.184.216.34"), false);
+    assert.equal(isPrivateAddress("2606:4700:4700::1111"), false);
 
     await assert.rejects(
       () => assertAllowedUrl(new URL("http://169.254.169.254/latest/meta-data/"), false),

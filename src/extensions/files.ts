@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { defineExtension, defineTool, section } from "@earendil-works/pi-durable";
 import { bool, int, obj, opt, str } from "@earendil-works/pi-schema";
@@ -111,19 +111,28 @@ export function createFilesExtension(workspaceDir: string, policy?: PolicyLike) 
           }
           const info = await stat(target);
           if (!info.isFile()) return errorResult(`${args.path} is not a file.`);
-          const buffer = await readFile(target);
+          // Read only the requested window: a stray 2 GB file in the workspace
+          // must not be pulled into memory whole just to return 64 KB of it.
+          const handle = await open(target, "r");
+          let buffer: Buffer;
+          try {
+            const window = Buffer.alloc(max + 1);
+            const { bytesRead } = await handle.read(window, 0, window.length, 0);
+            buffer = window.subarray(0, bytesRead);
+          } finally {
+            await handle.close();
+          }
           if (buffer.includes(0)) return errorResult(`${args.path} looks like a binary file.`);
-          const sliced = buffer.subarray(0, max);
-          const text = sliced.toString("utf8");
-          const truncated = buffer.length > sliced.length;
+          const text = buffer.toString("utf8");
+          const truncated = info.size > buffer.length;
           return {
             output: [
               {
                 type: "text",
-                text: text + (truncated ? `\n\n... truncated at ${sliced.length} of ${buffer.length} bytes` : ""),
+                text: text + (truncated ? `\n\n... truncated at ${buffer.length} of ${info.size} bytes` : ""),
               },
             ],
-            details: { path: args.path, bytes: buffer.length, truncated },
+            details: { path: args.path, bytes: info.size, truncated },
           };
         },
       }),

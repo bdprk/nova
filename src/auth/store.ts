@@ -237,7 +237,6 @@ export class AuthStore {
 
   async setPassword(userId: string, password: string, actorUserId: string | null): Promise<void> {
     const { hash, salt } = await hashPassword(password);
-    const now = Date.now();
     this.db
       .prepare(
         "UPDATE users SET password_hash = ?, password_salt = ?, failed_attempts = 0, locked_until = NULL WHERE id = ?",
@@ -245,7 +244,6 @@ export class AuthStore {
       .run(hash, salt, userId);
     this.deleteSessionsFor(userId);
     this.audit(actorUserId, "reset_password", userId, null);
-    void now;
   }
 
   setStatus(userId: string, status: Status, actorUserId: string | null): boolean {

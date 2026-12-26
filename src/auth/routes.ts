@@ -32,20 +32,29 @@ function ipOf(req: IncomingMessage, trustProxy: boolean): string {
   return clientIp(req.headers, req.socket.remoteAddress, trustProxy);
 }
 
-function secure(req: IncomingMessage): boolean {
-  const proto = req.headers["x-forwarded-proto"];
-  const value = Array.isArray(proto) ? proto[0] : proto;
-  if (value === "https") return true;
+/**
+ * Whether the response's own connection is TLS. `x-forwarded-proto` is only
+ * believed when the operator opted into proxy headers, the same rule the
+ * throttle keys follow; otherwise a client could flip its own cookie into
+ * Secure-only on a plain-HTTP install and break its own login.
+ */
+function secure(req: IncomingMessage, trustProxy: boolean): boolean {
+  if (trustProxy) {
+    const proto = req.headers["x-forwarded-proto"];
+    const value = Array.isArray(proto) ? proto[0] : proto;
+    if (value === "https") return true;
+  }
   return Boolean((req.socket as { encrypted?: boolean }).encrypted);
 }
 
 function setSessionCookies(
   res: ServerResponse,
   req: IncomingMessage,
+  trustProxy: boolean,
   token: string,
   csrf: string,
 ): void {
-  const isSecure = secure(req);
+  const isSecure = secure(req, trustProxy);
   const maxAge = Math.floor(SESSION_SLIDING_MS / 1_000);
   res.setHeader("set-cookie", [
     serializeCookie(SESSION_COOKIE, token, { maxAgeSeconds: maxAge, secure: isSecure }),
@@ -54,8 +63,8 @@ function setSessionCookies(
   ]);
 }
 
-function clearSessionCookies(res: ServerResponse, req: IncomingMessage): void {
-  const isSecure = secure(req);
+function clearSessionCookies(res: ServerResponse, req: IncomingMessage, trustProxy: boolean): void {
+  const isSecure = secure(req, trustProxy);
   res.setHeader("set-cookie", [
     serializeCookie(SESSION_COOKIE, "", { maxAgeSeconds: 0, secure: isSecure }),
     serializeCookie(CSRF_COOKIE, "", { maxAgeSeconds: 0, secure: isSecure }),
@@ -106,7 +115,7 @@ export async function handleAuthRoutes(
       password: body.password,
       ip: ipOf(req, context.trustProxy),
     });
-    setSessionCookies(res, req, result.token, result.csrf);
+    setSessionCookies(res, req, context.trustProxy, result.token, result.csrf);
     sendJson(res, 201, { user: publicUser(result.user), csrf: result.csrf });
     return true;
   }
@@ -119,7 +128,7 @@ export async function handleAuthRoutes(
       ip: ipOf(req, context.trustProxy),
       userAgent: req.headers["user-agent"],
     });
-    setSessionCookies(res, req, result.token, result.csrf);
+    setSessionCookies(res, req, context.trustProxy, result.token, result.csrf);
     sendJson(res, 200, { user: publicUser(result.user), csrf: result.csrf });
     return true;
   }
@@ -127,7 +136,7 @@ export async function handleAuthRoutes(
   if (path === "/api/auth/logout" && method === "POST") {
     const cookies = parseCookies(req.headers.cookie);
     service.logout(cookies.get(SESSION_COOKIE));
-    clearSessionCookies(res, req);
+    clearSessionCookies(res, req, context.trustProxy);
     sendJson(res, 200, { ok: true });
     return true;
   }
@@ -139,7 +148,7 @@ export async function handleAuthRoutes(
           ip: ipOf(req, context.trustProxy),
           userAgent: req.headers["user-agent"],
         });
-        setSessionCookies(res, req, result.token, result.csrf);
+        setSessionCookies(res, req, context.trustProxy, result.token, result.csrf);
         sendJson(res, 200, {
           user: publicUser(result.user),
           csrf: result.csrf,
@@ -158,7 +167,7 @@ export async function handleAuthRoutes(
         "set-cookie",
         serializeCookie(CSRF_COOKIE, csrf, {
           maxAgeSeconds: Math.floor(SESSION_SLIDING_MS / 1_000),
-          secure: secure(req),
+          secure: secure(req, context.trustProxy),
         }),
       );
     }
@@ -183,7 +192,7 @@ export async function handleAuthRoutes(
       userAgent: req.headers["user-agent"],
     });
     await service.store.setPassword(principal.user.id, next.value, principal.user.id);
-    clearSessionCookies(res, req);
+    clearSessionCookies(res, req, context.trustProxy);
     sendJson(res, 200, { ok: true });
     return true;
   }
