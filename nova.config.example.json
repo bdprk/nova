@@ -1,7 +1,7 @@
 {
   "provider": "openrouter",
   "model": "deepseek/deepseek-chat",
-  "thinking": "medium",
+  "thinking": "low",
   "displayName": "there",
   "persona": "Prefer Chinese. Put the conclusion first, then the details.",
   "allowPrivateFetch": false,

@@ -61,6 +61,9 @@
     docs: {},
     live: null,
     busy: false,
+    pendingSend: false,
+    runStartedAt: 0,
+    runTicker: null,
     fullRender: false,
     activeStream: null,
     globalStream: null,
@@ -1031,7 +1034,7 @@
 
   function runPhase() {
     const live = state.live;
-    if (!live?.run) return ["idle", ""];
+    if (!live?.run) return state.busy ? ["thinking", "正在思考"] : ["idle", ""];
     if (state.approvals.items?.some((a) => a.status === "pending" && a.conversationId === state.activeId)) {
       return ["approval", "等待你的确认"];
     }
@@ -1045,6 +1048,48 @@
     if (live.run.afterRun) return ["working", "整理结果"];
     if ($("#streamingMessage")) return ["writing", "正在回复"];
     return ["thinking", live.run.turns ? "整理思路" : "正在思考"];
+  }
+
+  function liveThinkingText() {
+    const content = state.live?.generation?.message?.content;
+    if (!Array.isArray(content)) return "";
+    return content
+      .filter((block) => block && block.type === "thinking")
+      .map((block) => block.thinking || "")
+      .join("");
+  }
+
+  function thinkingPreview(text) {
+    const lines = String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+    const last = lines[lines.length - 1] || "";
+    return last.length > 160 ? "…" + last.slice(-160) : last;
+  }
+
+  function formatElapsed(ms) {
+    if (!Number.isFinite(ms) || ms < 0) return "";
+    if (ms < 60_000) return (ms / 1000).toFixed(ms < 10_000 ? 1 : 0) + "s";
+    return Math.floor(ms / 60_000) + "m " + String(Math.floor((ms % 60_000) / 1000)).padStart(2, "0") + "s";
+  }
+
+  function updateRunTimer() {
+    const elapsed = state.busy && state.runStartedAt ? formatElapsed(Date.now() - state.runStartedAt) : "";
+    const runElapsed = $("#runElapsed");
+    if (runElapsed) {
+      runElapsed.textContent = elapsed;
+      runElapsed.hidden = !elapsed;
+    }
+    const thinkingTimer = $("#thinkingMessage .bloub-thinking-timer");
+    if (thinkingTimer) thinkingTimer.textContent = elapsed;
+  }
+
+  function syncRunTicker() {
+    if (state.busy && !state.runTicker) {
+      state.runTicker = setInterval(updateRunTimer, 200);
+    } else if (!state.busy && state.runTicker) {
+      clearInterval(state.runTicker);
+      state.runTicker = null;
+    }
+    updateRunTimer();
   }
 
   function renderPhase() {
@@ -1063,18 +1108,37 @@
           <span class="bloub-thinking-avatar">${botAvatar(activeBot(), "sm")}</span>
           <span class="bloub-thinking-dots" aria-hidden="true"><i></i><i></i><i></i></span>
           <span class="bloub-thinking-label"></span>
-        </button>`;
+          <span class="bloub-thinking-timer"></span>
+        </button>
+        <div class="bloub-thinking-preview" hidden></div>`;
         thinkingEl.querySelector(".bloub-thinking-pill")?.addEventListener("click", () => {
           $("#runDetail")?.click();
         });
         els.messageList.append(thinkingEl);
         if (following) followLatest();
+      } else if (els.messageList.lastElementChild !== thinkingEl) {
+        // A real transcript entry (or its date separator) can be appended after
+        // the optimistic user bubble. Keep the live thinking row below it so the
+        // order is always: user turn, thinking/answer, never thinking above
+        // the message that caused it.
+        els.messageList.append(thinkingEl);
+        if (following) followLatest();
       }
       const labelEl = thinkingEl.querySelector(".bloub-thinking-label");
       if (labelEl && labelEl.textContent !== label) labelEl.textContent = label;
+      // Show the model's reasoning as it streams so a long think never looks
+      // stalled; the full block still lands in the collapsed details on the
+      // final message.
+      const preview = thinkingEl.querySelector(".bloub-thinking-preview");
+      const previewText = thinkingPreview(liveThinkingText());
+      if (preview) {
+        if (preview.textContent !== previewText) preview.textContent = previewText;
+        preview.hidden = !previewText;
+      }
     } else {
       thinkingEl?.remove();
     }
+    syncRunTicker();
     const announcement = label ? activeBot().name + " · " + label : "";
     if (els.srStatus.textContent !== announcement) els.srStatus.textContent = announcement;
   }
@@ -1115,6 +1179,32 @@
     renderLive();
     renderRunState();
     if (following) followLatest();
+  }
+
+  function appendOptimisticUser(text) {
+    removeOptimisticUser();
+    const wrapper = document.createElement("div");
+    wrapper.className = "message user no-anim";
+    wrapper.id = "optimisticUser";
+    const inner = document.createElement("div");
+    inner.className = "user-inner";
+    const bubble = document.createElement("div");
+    bubble.className = "bubble";
+    bubble.textContent = text;
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    const time = document.createElement("div");
+    time.className = "time";
+    time.textContent = timeFmt.format(new Date());
+    meta.append(time);
+    inner.append(bubble, meta);
+    wrapper.append(inner);
+    els.messageList.append(wrapper);
+    els.emptyState.hidden = true;
+  }
+
+  function removeOptimisticUser() {
+    $("#optimisticUser")?.remove();
   }
 
   function mergeEntries(entries) {
@@ -2192,6 +2282,35 @@
     }
   }
 
+  const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+  const THINKING_LABELS = {
+    off: "关闭（最快）", minimal: "极简", low: "轻度（快速）", medium: "标准",
+    high: "深度思考", xhigh: "超深度", max: "最大",
+  };
+
+  function thinkingModel(conversation) {
+    const agent = conversation?.agent;
+    if (!agent) return undefined;
+    return (state.models || []).find((model) => model.provider === agent.provider && model.id === agent.modelId);
+  }
+
+  function supportedThinkingLevels(conversation) {
+    const model = thinkingModel(conversation);
+    if (model) {
+      const levels = Array.isArray(model.supportedThinkingLevels) ? model.supportedThinkingLevels : [];
+      return levels.length ? levels : ["off"];
+    }
+    return THINKING_LEVELS;
+  }
+
+  function thinkingOptionsHtml(conversation) {
+    const current = conversation?.agent?.thinkingLevel || "low";
+    const levels = supportedThinkingLevels(conversation);
+    return levels
+      .map((level) => `<option value="${escapeHtml(level)}"${level === current ? " selected" : ""}>${escapeHtml(THINKING_LABELS[level] || level)}</option>`)
+      .join("");
+  }
+
   function renderModelMenu() {
     if (!els.modelMenu) return;
     const conversation = activeConversation();
@@ -2209,17 +2328,12 @@
         </button>`;
       })
       .join("");
-    const thinking = conversation?.agent?.thinkingLevel || "medium";
     els.modelMenu.innerHTML = `
       <div class="composer-menu-head">选择模型</div>
       <div class="composer-menu-list">${items || '<div class="composer-menu-empty">还没有可用模型</div>'}</div>
       <div class="composer-menu-sep"></div>
       <label class="composer-menu-field"><span>思考强度</span>
-        <select id="thinkingSelect">
-          ${["off", "minimal", "low", "medium", "high", "xhigh", "max"]
-            .map((level) => `<option value="${level}"${level === thinking ? " selected" : ""}>${level}</option>`)
-            .join("")}
-        </select>
+        <select id="thinkingSelect">${thinkingOptionsHtml(conversation)}</select>
       </label>`;
     for (const button of $$("[data-model-value]", els.modelMenu)) {
       button.addEventListener("click", () => {
@@ -2334,6 +2448,9 @@
       state.lastDay = null;
       state.live = null;
       state.busy = false;
+      state.pendingSend = false;
+      state.runStartedAt = 0;
+      removeOptimisticUser();
       state.docs = {};
       state.speaker = null;
       state.oldestId = null;
@@ -2379,9 +2496,25 @@
       }
       if (state.activeStream !== source || state.activeId !== id) return;
       const fresh = mergeEntries(payload.entries || []);
-      state.docs = payload.docs || state.docs;
+      if ($("#optimisticUser") && (payload.entries || []).some((entry) => entry?.kind === "pi.user")) {
+        removeOptimisticUser();
+      }
+      if (payload.mode === "full") {
+        state.docs = payload.docs || {};
+      } else if (payload.docs) {
+        state.docs = state.docs || {};
+        for (const [kind, value] of Object.entries(payload.docs)) {
+          if (value === null) delete state.docs[kind];
+          else state.docs[kind] = value;
+        }
+      }
       state.live = state.docs["pi.live"] || null;
-      state.busy = Boolean(state.live?.run);
+      const hasAssistant = (payload.entries || []).some((entry) => entry?.kind === "pi.assistant");
+      if (hasAssistant || state.live?.runFailure) state.pendingSend = false;
+      const nextBusy = Boolean(state.live?.run) || (state.pendingSend && !hasAssistant && !state.live?.runFailure);
+      if (nextBusy && !state.busy) state.runStartedAt = Date.now();
+      if (!nextBusy && state.busy) state.runStartedAt = 0;
+      state.busy = nextBusy;
       if (fresh && state.rendered.has(state.entries.at(-1)?.id)) state.fullRender = true;
       scheduleRender();
     });
@@ -2702,6 +2835,16 @@
     els.input.value = "";
     resizeInput();
     followLatest();
+    // Show the message and the thinking row immediately; the server commit
+    // and SSE frame can lag the click by a few network round trips.
+    appendOptimisticUser(text);
+    state.pendingSend = true;
+    if (!state.busy) {
+      state.busy = true;
+      state.runStartedAt = Date.now();
+      renderRunState();
+    }
+    if (following) followLatest();
     try {
       await api("/api/conversations/" + encodeURIComponent(id) + "/messages", {
         method: "POST",
@@ -2709,6 +2852,11 @@
       });
     } catch (error) {
       if (auth.user !== owner) return;
+      removeOptimisticUser();
+      state.pendingSend = false;
+      state.busy = Boolean(state.live?.run);
+      if (!state.busy) state.runStartedAt = 0;
+      renderRunState();
       appendDraft(id, text);
       toast("发送失败，已放回草稿", error.message, "error");
     }
@@ -2741,20 +2889,44 @@
     if (!state.activeId) return;
     const conversation = activeConversation();
     try {
-      await api(`/api/conversations/${encodeURIComponent(state.activeId)}`, {
+      const result = await api(`/api/conversations/${encodeURIComponent(state.activeId)}`, {
         method: "PATCH",
         body: JSON.stringify(patch),
       });
-      if (conversation && patch.modelId) {
-        const model = state.models.find((entry) => entry.id === patch.modelId && entry.provider === patch.provider);
-        if (model) {
-          conversation.agent.modelName = model.name;
-          conversation.agent.modelId = model.id;
-          conversation.agent.provider = model.provider;
+      if (conversation) {
+        const agent = result?.agent;
+        if (agent) {
+          const model = state.models.find((entry) => entry.id === agent.modelId && entry.provider === agent.provider);
+          conversation.agent = {
+            ...conversation.agent,
+            provider: agent.provider,
+            modelId: agent.modelId,
+            modelName: model?.name ?? conversation.agent.modelName,
+            thinkingLevel: agent.thinkingLevel,
+          };
+        } else if (patch.modelId) {
+          const model = state.models.find((entry) => entry.id === patch.modelId && entry.provider === patch.provider);
+          if (model) {
+            conversation.agent.modelName = model.name;
+            conversation.agent.modelId = model.id;
+            conversation.agent.provider = model.provider;
+          }
+        }
+        if (!agent && patch.thinkingLevel) conversation.agent.thinkingLevel = patch.thinkingLevel;
+      }
+      if (conversation === activeConversation()) {
+        renderHeader();
+        const menuThinking = $("#thinkingSelect", els.modelMenu || document);
+        if (menuThinking && conversation) {
+          menuThinking.innerHTML = thinkingOptionsHtml(conversation);
+          menuThinking.value = conversation.agent.thinkingLevel || "";
+        }
+        const drawerThinking = $("#drawerThinking", els.drawerBody || document);
+        if (drawerThinking && conversation) {
+          drawerThinking.innerHTML = thinkingOptionsHtml(conversation);
+          drawerThinking.value = conversation.agent.thinkingLevel || "";
         }
       }
-      if (conversation && patch.thinkingLevel) conversation.agent.thinkingLevel = patch.thinkingLevel;
-      if (conversation === activeConversation()) renderHeader();
     } catch (error) {
       toast("设置失败", error.message, "error");
       renderHeader();
@@ -5558,8 +5730,8 @@
               <span>越高越仔细，回复稍慢</span>
             </label>
             <select id="drawerThinking" class="nano-select">
-              <option value="off">关闭（最快）</option><option value="minimal">极简</option><option value="low">轻度</option>
-              <option value="medium">标准（推荐）</option><option value="high">深度思考</option><option value="xhigh">超深度</option><option value="max">最大</option>
+              <option value="off">关闭（最快）</option><option value="minimal">极简</option><option value="low">轻度（快速）</option>
+              <option value="medium">标准</option><option value="high">深度思考</option><option value="xhigh">超深度</option><option value="max">最大</option>
             </select>
           </div>
         </div>`;
@@ -5782,7 +5954,11 @@
       const conversation = activeConversation();
       if (conversation) {
         modelSelect.value = `${conversation.agent.provider}|${conversation.agent.modelId}`;
-        $("#drawerThinking", els.drawerBody).value = conversation.agent.thinkingLevel;
+        const thinkingSelect = $("#drawerThinking", els.drawerBody);
+        if (thinkingSelect) {
+          thinkingSelect.innerHTML = thinkingOptionsHtml(conversation);
+          thinkingSelect.value = conversation.agent.thinkingLevel;
+        }
       }
       modelSelect.addEventListener("change", () => {
         const [provider, ...rest] = modelSelect.value.split("|");

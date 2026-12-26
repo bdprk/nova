@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Context } from "@earendil-works/chord/context";
-import { createPersonaExtension } from "./persona.ts";
+import { createClockExtension, createPersonaExtension } from "./persona.ts";
 
 type Doc = { items: Array<Record<string, unknown>> };
 
@@ -128,4 +128,16 @@ test("a single-bot conversation has no group section", async () => {
   const groupSection = sections.find((section) => section.key === "group");
   const bot = { id: "b1", name: "Sable", promptMode: "append" };
   assert.equal(await groupSection?.render(inputFor(bot), context), undefined);
+});
+
+test("the wall clock lives in its own tail extension, not the persona prefix", async () => {
+  const persona = sectionsOf(createPersonaExtension({ displayName: "Avery" }));
+  assert.equal(persona.some((section) => section.key === "now"), false);
+  const clock = sectionsOf(createClockExtension());
+  const now = clock.find((section) => section.key === "now");
+  assert.ok(now);
+  const text = (await now.render(inputFor(undefined), context)) as string;
+  assert.match(text, /Current local date: \d{4}-\d{2}-\d{2} \(timezone /);
+  assert.doesNotMatch(text, /\d{2}:\d{2}/);
+  assert.match(text, /current_time/);
 });

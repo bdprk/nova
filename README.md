@@ -44,7 +44,7 @@ any model key.
 
 ## Docs
 
-[Architecture](docs/ARCHITECTURE.md) · [Design](docs/DESIGN.md) · [Multi-user](docs/MULTIUSER.md) · [Channels](docs/CHANNELS.md) · [Canvases](docs/CANVASES.md) · [Deployment](deploy/)
+[Architecture](docs/ARCHITECTURE.md) · [Design](docs/DESIGN.md) · [Performance](docs/PERFORMANCE.md) · [Multi-user](docs/MULTIUSER.md) · [Channels](docs/CHANNELS.md) · [Canvases](docs/CANVASES.md) · [Deployment](deploy/)
 
 Screenshots are captured from a live instance; run `npm run screenshots` to regenerate them.
 

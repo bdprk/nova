@@ -86,38 +86,40 @@ export const handleEventsStream: RouteHandler = async (request: RouteRequest, de
     }
   };
 
-  await attach<ChatsState>(ChatsDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(ChatsDoc, observer, scope.context),
-  );
-  await attach<RemindersState>(RemindersDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(RemindersDoc, observer, scope.context),
-  );
-  await attach<NotificationsState>(NotificationsDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(NotificationsDoc, observer, scope.context),
-  );
-  await attach<RoutinesState>(RoutinesDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(RoutinesDoc, observer, scope.context),
-  );
-  await attach<ApprovalsState>(ApprovalsDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(ApprovalsDoc, observer, scope.context),
-  );
-  await attach<MemoryState>(MemoryDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(MemoryDoc, observer, scope.context),
-  );
-  await attach<GoalsState>(GoalsDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(GoalsDoc, observer, scope.context),
-  );
-  // The usage ledger is a document too, so the cost panel updates live instead
-  // of needing a poll after each run.
-  await attach<UsageLedgerState>(UsageDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(UsageDoc, observer, scope.context),
-  );
-  await attach<import("../inbox/service.ts").InboxState>(InboxDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(InboxDoc, observer, scope.context),
-  );
-  await attach<FeedbackState>(FeedbackDoc.definition.kind, (observer) =>
-    host.harness.observeDoc(FeedbackDoc, observer, scope.context),
-  );
+  await Promise.all([
+    attach<ChatsState>(ChatsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(ChatsDoc, observer, scope.context),
+    ),
+    attach<RemindersState>(RemindersDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(RemindersDoc, observer, scope.context),
+    ),
+    attach<NotificationsState>(NotificationsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(NotificationsDoc, observer, scope.context),
+    ),
+    attach<RoutinesState>(RoutinesDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(RoutinesDoc, observer, scope.context),
+    ),
+    attach<ApprovalsState>(ApprovalsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(ApprovalsDoc, observer, scope.context),
+    ),
+    attach<MemoryState>(MemoryDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(MemoryDoc, observer, scope.context),
+    ),
+    attach<GoalsState>(GoalsDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(GoalsDoc, observer, scope.context),
+    ),
+    // The usage ledger is a document too, so the cost panel updates live
+    // instead of needing a poll after each run.
+    attach<UsageLedgerState>(UsageDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(UsageDoc, observer, scope.context),
+    ),
+    attach<import("../inbox/service.ts").InboxState>(InboxDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(InboxDoc, observer, scope.context),
+    ),
+    attach<FeedbackState>(FeedbackDoc.definition.kind, (observer) =>
+      host.harness.observeDoc(FeedbackDoc, observer, scope.context),
+    ),
+  ]);
 
   return true;
 };

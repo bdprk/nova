@@ -33,7 +33,7 @@ export type BotServicePort = {
   /** Re-read on each access: the persona is replaced in place when the user saves it. */
   readonly persona: PersonaRef;
   /** Applies a bot's model to one conversation. */
-  configure(conversationId: string, change: { provider?: string; modelId?: string }): Promise<void>;
+  configure(conversationId: string, change: { provider?: string; modelId?: string }): Promise<unknown>;
   /** Resolves a conversation id, throwing when it does not exist. */
   requireConversation(conversationId: string): Promise<{ id: ConversationId }>;
   /** Creates the group's shared deliverable folder under the workspace. */

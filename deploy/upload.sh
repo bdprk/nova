@@ -13,6 +13,11 @@ set -euo pipefail
 SSH_KEY="${SSH_KEY:-}"
 REMOTE_DIR="${REMOTE_DIR:-/opt/nova}"
 NODE_DIR="${NODE_DIR:-/opt/node24}"
+# An explicit remote PATH: expanding the caller's $PATH from Windows Git Bash
+# injects Windows paths and makes npm's install scripts fail with `spawn sh ENOENT`.
+REMOTE_PATH="${REMOTE_PATH:-${NODE_DIR}/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin}"
+# The backend port may not be the repo default (a co-hosted service can use another).
+REMOTE_PORT="${REMOTE_PORT:-4317}"
 
 SSH_OPTS=(-o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=15)
 if [ -n "$SSH_KEY" ]; then
@@ -27,7 +32,7 @@ tar --exclude=node_modules --exclude=data --exclude=.git --exclude=.env \
 
 echo "==> installing production dependencies"
 ssh "${SSH_OPTS[@]}" "root@${SSH_HOST}" \
-  "cd '${REMOTE_DIR}' && PATH='${NODE_DIR}/bin:\$PATH' '${NODE_DIR}/bin/npm' ci --omit=dev --no-audit --no-fund && chown -R root:root '${REMOTE_DIR}' && chmod -R a+rX '${REMOTE_DIR}'"
+  "cd '${REMOTE_DIR}' && PATH='${REMOTE_PATH}' '${NODE_DIR}/bin/npm' ci --omit=dev --no-audit --no-fund && chown -R root:root '${REMOTE_DIR}' && chmod -R a+rX '${REMOTE_DIR}'"
 
 echo "==> restarting"
 ssh "${SSH_OPTS[@]}" "root@${SSH_HOST}" \
@@ -35,5 +40,5 @@ ssh "${SSH_OPTS[@]}" "root@${SSH_HOST}" \
 
 echo "==> health"
 ssh "${SSH_OPTS[@]}" "root@${SSH_HOST}" \
-  "curl -fsS --max-time 5 http://127.0.0.1:4317/api/health || { echo; echo 'health failed; see journalctl -u nova -n 80'; exit 1; }"
+  "for i in 1 2 3 4 5 6 7 8 9 10; do curl -fsS --max-time 3 http://127.0.0.1:${REMOTE_PORT}/api/health && exit 0; sleep 1; done; echo; echo 'health failed; see journalctl -u nova -n 80'; exit 1"
 echo

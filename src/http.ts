@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { gzipSync } from "node:zlib";
 
 export const MAX_JSON_BYTES = 1_000_000;
 
@@ -13,6 +14,21 @@ export class HttpError extends Error {
 
 export function sendJson(res: ServerResponse, status: number, value: unknown): void {
   const body = JSON.stringify(value);
+  const acceptsGzip = /\bgzip\b/.test(String(res.req?.headers["accept-encoding"] ?? ""));
+  if (acceptsGzip && body.length >= 1_024) {
+    // Bootstrap and message pages can be hundreds of KB; gzip cuts the JSON
+    // transfer without touching the SSE stream (which has its own writer).
+    const packed = gzipSync(body);
+    res.writeHead(status, {
+      "content-type": "application/json; charset=utf-8",
+      "cache-control": "no-store",
+      "content-encoding": "gzip",
+      vary: "accept-encoding",
+      "content-length": packed.length,
+    });
+    res.end(packed);
+    return;
+  }
   res.writeHead(status, {
     "content-type": "application/json; charset=utf-8",
     "cache-control": "no-store",
@@ -89,11 +105,15 @@ export function sendEvent(res: ServerResponse, event: string, data: unknown): vo
 }
 
 export function sseStart(res: ServerResponse): void {
+  // Disable Nagle so each small SSE frame leaves immediately instead of
+  // waiting for the peer's delayed ACK (up to ~40ms per token on Windows).
+  res.socket?.setNoDelay(true);
   res.writeHead(200, {
     "content-type": "text/event-stream; charset=utf-8",
     "cache-control": "no-cache, no-transform",
     connection: "keep-alive",
     "x-accel-buffering": "no",
   });
+  res.flushHeaders?.();
   res.write(": connected\n\n");
 }

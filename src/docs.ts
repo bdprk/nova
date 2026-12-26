@@ -36,6 +36,10 @@ export type ChatMeta = {
 
 export type ChatsState = {
   items: ChatMeta[];
+  /** Set once after the old `medium` default is moved to the configured default. */
+  thinkingLevelMigratedAt?: number;
+  /** The single-model default every conversation was last synced to (explicit-config installs). */
+  modelSyncedTo?: string;
 };
 
 export type ReminderStatus = "scheduled" | "fired" | "cancelled";

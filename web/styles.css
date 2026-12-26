@@ -8843,7 +8843,42 @@ dialog#botPickerModal[open] {
 }
 
 .bloub-thinking-row {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
   animation: apple-subview-in 240ms var(--ease-continuity) both;
+}
+
+.bloub-thinking-timer {
+  color: var(--muted-dim);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.run-elapsed {
+  color: inherit;
+  opacity: 0.68;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.bloub-thinking-preview {
+  max-width: min(100%, 620px);
+  padding: 7px 13px;
+  border: 1px solid rgba(0, 0, 0, 0.05);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.55);
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+  word-break: break-word;
+}
+
+[data-theme="dark"] .bloub-thinking-preview {
+  border-color: rgba(255, 255, 255, 0.07);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .bloub-thinking-pill {
