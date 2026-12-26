@@ -171,8 +171,14 @@ For a first channel:
    run, CI runs the durable integration checks, and the handoff precondition is
    proven (`docs/adr/001-handoff-target.md`). P1 starts from here.
 1. Live-test each channel you actually intend to use, one at a time.
-2. Add an embedding provider and `sqlite-vec` behind the existing memory ranking
-   before adding Mem0 or another external memory service.
+2. The memlog long-term-memory engine is integrated as an opt-in backend
+   (`memoryBackend: "auto"` + `memlogBinary` in `nova.config.json`): accepted
+   memories mirror into memlog's append-only L2, recall is ranked by memlog's
+   BM25 index, and forget/supersede map to `retract`/`--supersedes`. Every
+   call is best-effort and recall degrades to the built-in ranker when memlog
+   is unavailable. Add an embedding provider and `sqlite-vec` behind the
+   existing memory ranking before adding Mem0 or another external memory
+   service.
 3. Add a real isolation provider only when a concrete task needs it. Do not
    describe `local` as a sandbox in the product UI.
 4. Run `npm run demo` and keep its output as the reproducible baseline.

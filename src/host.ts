@@ -94,6 +94,13 @@ import {
   memoryToLegacyFact,
 } from "./memory/service.ts";
 import { createMemorySearch, type MemorySearch, type MemorySearchStatus } from "./memory/search.ts";
+import {
+  MemlogBackend,
+  memlogMapQueue,
+  memlogRoleFor,
+  memlogSessionFor,
+  memlogWeightFor,
+} from "./memory/memlog.ts";
 import { MemoryHistoryStore } from "./memory/history.ts";
 import { MEMORY_SCOPES, normalizeScope, type MemoryItem, type MemoryKind, type MemoryQuery, type MemoryScope } from "./memory/types.ts";
 import { isMemoryExpired } from "./memory/service.ts";
@@ -271,6 +278,8 @@ export class AgentHost {
   readonly forge: SkillForge;
   readonly memorySearch: MemorySearch;
   readonly memoryHistory: MemoryHistoryStore;
+  /** Long-term memory engine (memlog); best-effort, never load-bearing. */
+  readonly memlogBackend: MemlogBackend;
   readonly feedback: FeedbackService;
   readonly codemodeSandbox: CodemodeSandbox;
   /** Live profile the persona extension reads; replaced in place on save. */
@@ -298,6 +307,7 @@ export class AgentHost {
       forge: SkillForge;
       memorySearch: MemorySearch;
       memoryHistory: MemoryHistoryStore;
+      memlogBackend: MemlogBackend;
       feedback: FeedbackService;
       codemodeSandbox: CodemodeSandbox;
     },
@@ -318,6 +328,7 @@ export class AgentHost {
     this.forge = services.forge;
     this.memorySearch = services.memorySearch;
     this.memoryHistory = services.memoryHistory;
+    this.memlogBackend = services.memlogBackend;
     this.feedback = services.feedback;
     this.codemodeSandbox = services.codemodeSandbox;
     this.botService = new BotService({
@@ -364,9 +375,19 @@ export class AgentHost {
       settings: sandbox.settings,
     });
     const events = new EventLog({ dir: join(config.dataDir, "logs") });
+    // The memlog long-term-memory engine. "auto" enables it only when the
+    // configured binary exists; every call is best-effort and recall degrades
+    // to the built-in ranker when memlog is unavailable.
+    const memlogBackend = new MemlogBackend({
+      backend: config.memoryBackend ?? "auto",
+      binary: config.memlogBinary,
+      dataDir: config.memlogDataDir ?? join(config.dataDir, "memlog"),
+      timeoutMs: config.memlogTimeoutMs,
+    });
     const memorySearch = createMemorySearch({
       mode: config.memoryVectors,
       ranking: config.memoryRanking,
+      memlog: memlogBackend,
       indexPath: join(config.dataDir, "memory-vectors.sqlite"),
       embeddingBaseUrl: config.embeddingBaseUrl,
       embeddingApiKey: config.embeddingApiKey,
@@ -398,6 +419,7 @@ export class AgentHost {
       createMemoryExtension(memorySearch, {
         autoAcceptConfidence: config.memoryAutoAcceptConfidence,
         history: memoryHistory,
+        memlog: memlogBackend,
       }),
     );
     registry.install(GoalsExtension);
@@ -569,6 +591,7 @@ export class AgentHost {
       forge,
       memorySearch,
       memoryHistory,
+      memlogBackend,
       feedback,
       codemodeSandbox,
     });
@@ -627,6 +650,10 @@ export class AgentHost {
     await host.ensureDocs();
     await host.feedback.resumePending();
     await host.migrateMemory();
+    // Mirror memories written before the memlog backend existed and refresh its
+    // index. Background work: it must never hold the first request, and it
+    // swallows its own errors (warmMemlog) because recall works without it.
+    void host.warmMemlog();
     await host.reconcileChats();
     await host.reconcileDefaultModel();
     await host.reconcileThinkingLevels();
@@ -1413,6 +1440,9 @@ export class AgentHost {
     }, this.context);
     this.events.log("memory.added", { id: item.id, kind, scope, pending: item.pending === true });
     this.memorySearch.markDirty();
+    // Mirror accepted memories into memlog; proposals wait for confirmation so
+    // they never enter the long-term engine unreviewed.
+    void this.mirrorMemoryToMemlog(item);
     return item;
   }
 
@@ -1427,6 +1457,7 @@ export class AgentHost {
     },
   ): Promise<MemoryItem | undefined> {
     let updated: MemoryItem | undefined;
+    let textChanged = false;
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
       const item = (state.items ?? []).find((candidate) => candidate.id === id);
@@ -1434,6 +1465,7 @@ export class AgentHost {
       if (change.text !== undefined) {
         const clean = change.text.trim();
         if (clean.length === 0) throw new Error("Memory text is empty");
+        textChanged = clean !== item.text;
         item.text = clean;
       }
       if (change.tags !== undefined) item.tags = [...new Set(change.tags.map((tag) => tag.trim()).filter(Boolean))];
@@ -1449,23 +1481,112 @@ export class AgentHost {
       updated = { ...item, tags: [...item.tags] };
     }, this.context);
     if (updated) this.memorySearch.markDirty();
+    // A corrected memory replaces its memlog event: the old event is demoted
+    // via --supersedes (memlog keeps the raw history), the new one is ranked.
+    if (updated !== undefined && textChanged) {
+      void this.mirrorMemoryToMemlog(updated, { supersedes: updated.memlogEventId, overwrite: true });
+    }
     return updated;
   }
 
   async deleteMemory(id: string): Promise<boolean> {
     let removed = false;
+    let removedEventId: string | undefined;
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
       const items = state.items ?? [];
       const index = items.findIndex((item) => item.id === id);
       if (index >= 0) {
-        items.splice(index, 1);
+        const [item] = items.splice(index, 1);
         removed = true;
+        removedEventId = item?.memlogEventId;
       }
     }, this.context);
     if (removed) this.events.log("memory.deleted", { id });
     if (removed) this.memorySearch.markDirty();
+    // Forgetting in nova retracts in memlog: the event leaves recall, the raw
+    // append-only history stays for audit, exactly memlog's deletion contract.
+    if (removed) void this.retractMemoryInMemlog(removedEventId);
     return removed;
+  }
+
+  /**
+   * Appends one accepted memory to memlog's L2 and stamps the event id back
+   * onto the item so recall can map hits and forget can retract them.
+   *
+   * Best-effort by contract: every failure path resolves quietly (the backend
+   * already warns once), recall degrades to the built-in ranker, and the next
+   * boot's warmMemlog retries whatever is still unmapped. Pending proposals are
+   * never mirrored — only confirmed knowledge enters the long-term engine.
+   */
+  private async mirrorMemoryToMemlog(
+    item: MemoryItem,
+    options: { supersedes?: string; overwrite?: boolean } = {},
+  ): Promise<void> {
+    const memlog = this.memlogBackend;
+    if (!memlog.enabled || item.pending === true) return;
+    try {
+      const eventId = await memlog.record({
+        text: item.text,
+        role: memlogRoleFor(item),
+        weight: memlogWeightFor(item),
+        sessionId: memlogSessionFor(item),
+        ...(options.supersedes !== undefined ? { supersedes: options.supersedes } : {}),
+      });
+      if (eventId === undefined) return;
+      await this.harness.commit(async (tx) => {
+        const state = await tx.doc(MemoryDoc);
+        const target = (state.items ?? []).find((candidate) => candidate.id === item.id);
+        if (target === undefined) return;
+        if (options.overwrite === true || target.memlogEventId === undefined) {
+          target.memlogEventId = eventId;
+        }
+      }, this.context);
+      this.memorySearch.markDirty();
+    } catch {
+      // Best-effort mirror; warmMemlog retries on the next boot.
+    }
+  }
+
+  private async retractMemoryInMemlog(eventId: string | undefined): Promise<void> {
+    const memlog = this.memlogBackend;
+    if (!memlog.enabled || eventId === undefined) return;
+    try {
+      await memlog.retract(eventId, "removed from nova memory");
+    } catch {
+      // Best-effort; a stale id simply stays in memlog's history, unreferenced.
+    }
+  }
+
+  /**
+   * Boot-time memlog maintenance: mirror memories written before the backend
+   * existed (capped per boot), then run memlog's gated sleep so new events are
+   * searchable. Never throws; never blocks the caller in practice (fire-and-
+   * forget at open()).
+   */
+  async warmMemlog(): Promise<void> {
+    const memlog = this.memlogBackend;
+    if (!memlog.enabled) return;
+    try {
+      const state = await this.harness.snapshot(MemoryDoc, this.context);
+      const items = state?.items ?? [];
+      const unmapped = items
+        .filter((item) => item.memlogEventId === undefined && item.pending !== true)
+        .slice(0, 500)
+        .map((item) => ({ ...item, tags: [...item.tags] }));
+      if (unmapped.length > 0) {
+        await memlogMapQueue(
+          unmapped,
+          async (item) => {
+            await this.mirrorMemoryToMemlog(item);
+          },
+          4,
+        );
+      }
+      await memlog.sleepAuto();
+    } catch {
+      // Index maintenance is optional; recall works without it.
+    }
   }
 
   /**
@@ -1756,7 +1877,14 @@ export class AgentHost {
    * export would resurrect it.
    */
   async decideMemoryProposal(id: string, accept: boolean): Promise<{ status: "accepted" | "rejected" | "unknown" }> {
-    let status: "accepted" | "rejected" | "unknown" = "unknown";
+    // A holder, not lets: assignments inside the commit callback are invisible
+    // to control-flow narrowing, and the post-commit branches below must see
+    // the values the callback wrote.
+    const decision: {
+      status: "accepted" | "rejected" | "unknown";
+      accepted?: MemoryItem;
+      rejectedEventId?: string;
+    } = { status: "unknown" };
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
       const items = state.items ?? [];
@@ -1768,16 +1896,24 @@ export class AgentHost {
         delete item.pending;
         item.updatedAt = Date.now();
         item.revision += 1;
-        status = "accepted";
+        decision.status = "accepted";
+        // Snapshot the live overlay: it settles when the commit ends.
+        decision.accepted = { ...item, tags: [...item.tags] };
       } else {
+        decision.rejectedEventId = item.memlogEventId;
         items.splice(index, 1);
-        status = "rejected";
+        decision.status = "rejected";
       }
     }, this.context);
+    const status = decision.status;
     if (status !== "unknown") {
       this.events.log(accept ? "memory.accepted" : "memory.rejected", { id });
       this.memorySearch.markDirty();
     }
+    if (status === "accepted" && decision.accepted !== undefined) {
+      void this.mirrorMemoryToMemlog(decision.accepted);
+    }
+    if (status === "rejected") void this.retractMemoryInMemlog(decision.rejectedEventId);
     return { status };
   }
 
@@ -1797,6 +1933,7 @@ export class AgentHost {
     if (entries.length === 0) return result;
     const now = Date.now();
     const added: MemoryItem[] = [];
+    const addedSnapshots: MemoryItem[] = [];
     await this.harness.commit(async (tx) => {
       const state = await tx.doc(MemoryDoc);
       const items = (state.items ??= []);
@@ -1823,6 +1960,7 @@ export class AgentHost {
         };
         items.push(item);
         added.push(item);
+        addedSnapshots.push({ ...item, tags: [...item.tags] });
       }
     }, this.context);
     result.imported = added.length;
@@ -1830,6 +1968,13 @@ export class AgentHost {
     if (added.length > 0) {
       this.events.log("memory.imported", { count: added.length, skipped: result.skipped });
       this.memorySearch.markDirty();
+      void memlogMapQueue(
+        addedSnapshots,
+        async (item) => {
+          await this.mirrorMemoryToMemlog(item);
+        },
+        4,
+      );
     }
     return result;
   }

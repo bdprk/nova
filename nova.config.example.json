@@ -7,5 +7,7 @@
   "allowPrivateFetch": false,
   "memoryVectors": "lexical",
   "memoryRanking": "tiered",
-  "memoryRerank": "off"
+  "memoryRerank": "off",
+  "memoryBackend": "auto",
+  "memlogBinary": "C:/path/to/memlog.exe"
 }

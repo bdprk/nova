@@ -12,6 +12,13 @@ import {
 } from "../memory/service.ts";
 import type { MemorySearch } from "../memory/search.ts";
 import type { MemoryItem, MemoryKind, MemoryScope } from "../memory/types.ts";
+import {
+  isValidMemlogEventId,
+  memlogRoleFor,
+  memlogSessionFor,
+  memlogWeightFor,
+  type MemlogBackend,
+} from "../memory/memlog.ts";
 import { resolveMemoryViewer, resolveWriteScope } from "../memory/viewer.ts";
 
 const MAX_ITEMS = 2_000;
@@ -28,11 +35,43 @@ function recentItems(items: readonly MemoryItem[]): MemoryItem[] {
   return [...items].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, SECTION_ITEMS);
 }
 
+/**
+ * Mirrors one accepted memory into memlog's L2 and stamps the event id back
+ * onto the item through the caller's commit. Best-effort by contract: every
+ * failure stays inside this function, so tool results and recall never depend
+ * on memlog being up; the boot-time warm-up retries unmapped items.
+ */
+function mirrorRememberedToMemlog(
+  memlog: MemlogBackend | undefined,
+  target: MemoryItem | undefined,
+  supersedes: string | undefined,
+  stamp: (eventId: string) => Promise<void>,
+): void {
+  if (target === undefined || memlog === undefined || !memlog.enabled) return;
+  void (async () => {
+    try {
+      const eventId = await memlog.record({
+        text: target.text,
+        role: memlogRoleFor(target),
+        weight: memlogWeightFor(target),
+        sessionId: memlogSessionFor(target),
+        ...(supersedes !== undefined && isValidMemlogEventId(supersedes) ? { supersedes } : {}),
+      });
+      if (eventId === undefined) return;
+      await stamp(eventId);
+    } catch {
+      // Best-effort mirror; warmMemlog retries on the next boot.
+    }
+  })();
+}
+
 export type MemoryExtensionOptions = {
   /** Confidence at or above which a proposal is accepted without review; 0 disables. */
   autoAcceptConfidence?: number;
   /** Optional L1/L2 SQLite history store for on-demand raw log retrieval. */
   history?: MemoryHistoryStore;
+  /** Optional memlog backend: accepted memories are mirrored into its L2 log. */
+  memlog?: MemlogBackend;
 };
 
 export function createMemoryExtension(search: MemorySearch, options: MemoryExtensionOptions = {}) {
@@ -329,9 +368,12 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
         const scope = write.scope;
         const confidence = clampConfidence(args.confidence === undefined ? undefined : args.confidence / 100);
         const now = api.now();
+        const accepted = shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0);
         let message = "";
         let id = "";
         let superseded: string[] = [];
+        let mirrorTarget: MemoryItem | undefined;
+        let supersededEventId: string | undefined;
         await api.commit(async (tx) => {
           const state = await tx.doc(MemoryDoc);
           const items = (state.items ??= []);
@@ -356,7 +398,7 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
               // and invisible to recall until approved — unless the owner has
               // set a confidence threshold, in which case it is accepted now.
               source: "agent",
-              ...(shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? {} : { pending: true }),
+              ...(accepted ? {} : { pending: true }),
               confidence,
               createdAt: now,
               updatedAt: now,
@@ -369,16 +411,30 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
             items.push(item);
             if (items.length > MAX_ITEMS) items.splice(0, items.length - MAX_ITEMS);
             id = item.id;
+            // Only accepted memories enter memlog; proposals wait for review.
+            if (accepted) mirrorTarget = { ...item, tags: [...item.tags] };
             message = write.narrowed
-              ? `Saved to long-term memory as account scope, because this chat has no ${args.scope} to attach it to.${shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? "" : " Waiting for confirmation."}`
-              : `Saved to long-term memory.${shouldAutoAccept(confidence, options.autoAcceptConfidence ?? 0) ? "" : " Waiting for confirmation."}`;
+              ? `Saved to long-term memory as account scope, because this chat has no ${args.scope} to attach it to.${accepted ? "" : " Waiting for confirmation."}`
+              : `Saved to long-term memory.${accepted ? "" : " Waiting for confirmation."}`;
           }
           if (args.supersedes !== undefined && args.supersedes.length > 0) {
             superseded = applySupersede(items, id, args.supersedes, now);
-            if (superseded.length > 0) message += ` Superseded ${superseded.length} older memory(ies).`;
+            if (superseded.length > 0) {
+              message += ` Superseded ${superseded.length} older memory(ies).`;
+              const replaced = items.find((candidate) => candidate.id === superseded[0])?.memlogEventId;
+              if (isValidMemlogEventId(replaced)) supersededEventId = replaced;
+            }
           }
         }, context);
         search.markDirty();
+        mirrorRememberedToMemlog(options.memlog, mirrorTarget, supersededEventId, async (eventId) => {
+          await api.commit(async (tx) => {
+            const state = await tx.doc(MemoryDoc);
+            const stored = (state.items ?? []).find((candidate) => candidate.id === id);
+            if (stored !== undefined && stored.memlogEventId === undefined) stored.memlogEventId = eventId;
+          }, context);
+          search.markDirty();
+        });
         return {
           output: [{ type: "text", text: `${message} id=${id}` }],
           details: { id, kind, scope, superseded: superseded as string[] },
@@ -441,10 +497,12 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
         const id = args.id.trim();
         let updated = false;
         let message = `No memory with id ${id}.`;
+        let textEdit: MemoryItem | undefined;
         await api.commit(async (tx) => {
           const state = await tx.doc(MemoryDoc);
           const item = (state.items ?? []).find((candidate) => candidate.id === id);
           if (!item) return;
+          const textChanged = args.text !== undefined && args.text.trim() !== item.text;
           if (args.text !== undefined) item.text = args.text.trim();
           if (args.kind !== undefined) item.kind = args.kind as MemoryKind;
           if (args.tags !== undefined) item.tags = cleanTags(args.tags);
@@ -459,10 +517,26 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
           }
           item.updatedAt = api.now();
           item.revision += 1;
+          if (textChanged) textEdit = { ...item, tags: [...item.tags] };
           updated = true;
           message = `Updated memory ${id}.`;
         }, context);
         if (updated) search.markDirty();
+        // A corrected text replaces its memlog event: the old one is demoted
+        // via --supersedes, the corrected one becomes the ranked record.
+        const edit = textEdit;
+        if (edit !== undefined) {
+          // The edit replaces the old event: stamp unconditionally so recall
+          // follows the corrected text.
+          mirrorRememberedToMemlog(options.memlog, edit, edit.memlogEventId, async (eventId) => {
+            await api.commit(async (tx) => {
+              const state = await tx.doc(MemoryDoc);
+              const stored = (state.items ?? []).find((candidate) => candidate.id === edit.id);
+              if (stored !== undefined) stored.memlogEventId = eventId;
+            }, context);
+            search.markDirty();
+          });
+        }
         return updated
           ? { output: [{ type: "text", text: message }], details: { updated, id } }
           : { isError: true, output: [{ type: "text", text: message }], details: { updated, id } };
@@ -488,6 +562,11 @@ export function createMemoryExtension(search: MemorySearch, options: MemoryExten
             output: [{ type: "text", text: `No memory with id ${args.id}.` }],
             details: { removed: false, id: null },
           };
+        }
+        // Forgetting retracts the memlog event too: it leaves recall while the
+        // append-only raw history stays intact for audit.
+        if (removed.memlogEventId !== undefined) {
+          void options.memlog?.retract(removed.memlogEventId, "removed from nova memory");
         }
         return {
           output: [{ type: "text", text: `Forgot: ${removed.text}` }],
