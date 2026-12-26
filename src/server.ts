@@ -21,6 +21,23 @@ import { ROUTE_MODULES, runFirstMatch } from "./routes/index.ts";
 
 const WEB_DIR = resolve(import.meta.dirname, "..", "web");
 
+/**
+ * Parse the request URL without ever throwing.
+ *
+ * `new URL` rejects a malformed request target (`GET http://[ HTTP/1.1`) or a
+ * malformed Host header, and this handler is async: an escaping throw becomes
+ * an unhandled rejection, which by default terminates the process. One
+ * unauthenticated packet would then take every account down, so the parse is
+ * answered with a 400 instead.
+ */
+export function parseRequestUrl(raw: string | undefined, hostHeader: string | undefined, fallback: string): URL | null {
+  try {
+    return new URL(raw ?? "/", `http://${hostHeader ?? fallback}`);
+  } catch {
+    return null;
+  }
+}
+
 function serveStatic(req: IncomingMessage, res: ServerResponse, pathname: string): boolean {
   const files: Record<string, string> = {
     "/": "index.html",
@@ -192,7 +209,14 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
   const authContext: AuthContext = { service: auth, trustProxy: config.trustProxy };
 
   const server = createServer(async (req, res) => {
-    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? `${config.host}:${config.port}`}`);
+    const url = parseRequestUrl(req.url, req.headers.host, `${config.host}:${config.port}`);
+    if (!url) {
+      // Malformed request target or Host header: reject without a body so a
+      // broken client cannot wedge the connection, and never throw here.
+      res.writeHead(400, { "cache-control": "no-store", "content-length": 0 });
+      res.end();
+      return;
+    }
     try {
       if (req.method === "GET" && !url.pathname.startsWith("/api/") && serveStatic(req, res, url.pathname)) return;
 
