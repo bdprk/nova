@@ -535,7 +535,10 @@ export class HandoffService {
     const queue = this.queues.get(botId);
     if (!queue || queue.length === 0) return;
     const [next, ...rest] = queue;
-    this.queues.set(botId, rest);
+    // An emptied queue should leave no empty map entry behind; a bot that is
+    // asked again simply starts a fresh queue.
+    if (rest.length === 0) this.queues.delete(botId);
+    else this.queues.set(botId, rest);
     void next();
   }
 

@@ -56,7 +56,11 @@ export const handleWorkspace: RouteHandler = async (request: RouteRequest, deps:
   }
 
   if (path === "/api/workspace/file" && method === "PUT") {
-    const body = await readJson(req);
+    // The writer accepts 2 MiB of text; JSON escaping can expand that roughly
+    // six-fold (control characters become \uXXXX), so the body limit sits
+    // above the worst case instead of silently capping the editor below the
+    // documented write limit.
+    const body = await readJson(req, 14 * 1024 * 1024);
     const file = textField(body, "path");
     const text = textField(body, "text");
     if (!file) throw new HttpError(400, "path is required");

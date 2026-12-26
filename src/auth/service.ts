@@ -70,6 +70,7 @@ export class AuthService {
     this.config = options.config;
     this.secret = this.loadSecret();
     this.store.pruneSessions();
+    this.store.pruneAudit();
   }
 
   /** The CSRF signing key lives with the identity data so restarts keep tokens valid. */

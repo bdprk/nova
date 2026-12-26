@@ -42,13 +42,22 @@ export function sendEmpty(res: ServerResponse, status: number): void {
   res.end();
 }
 
-export async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+/**
+ * JSON bodies are settings-shaped and small; the cap turns a memory-exhaustion
+ * attempt into a 413. Callers with a legitimately larger body (the workspace
+ * text writer, whose 2 MiB file can expand several-fold through JSON escaping)
+ * pass their own limit.
+ */
+export async function readJson(
+  req: IncomingMessage,
+  maxBytes: number = MAX_JSON_BYTES,
+): Promise<Record<string, unknown>> {
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
     const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     total += buffer.length;
-    if (total > MAX_JSON_BYTES) throw new HttpError(413, "Request body is too large");
+    if (total > maxBytes) throw new HttpError(413, "Request body is too large");
     chunks.push(buffer);
   }
   if (total === 0) return {};

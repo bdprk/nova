@@ -204,7 +204,10 @@ export function createComputerExtension(
             cmd = `mkdir -p "${outDir}" && pandoc ${shellQuote(inputRel)} -o ${shellQuote(outputRel)}`;
           } else {
             const baseNoExt = inputRel.split("/").pop()!.replace(/\.[^.]+$/, "");
-            cmd = `mkdir -p "${outDir}" && TMPDIR="/tmp/nova-lo-$$" && mkdir -p "$TMPDIR" && libreoffice --headless --convert-to ${shellQuote(fmt)} --outdir "$TMPDIR" ${shellQuote(inputRel)} && mv "$TMPDIR/${baseNoExt}.${fmt}" ${shellQuote(outputRel)} && rm -rf "$TMPDIR"`;
+            // The output name comes from a user-chosen file name, so it is
+            // quoted: an unquoted "$TMPDIR/${baseNoExt}.${fmt}" breaks on
+            // spaces and lets shell metacharacters in the name run.
+            cmd = `mkdir -p "${outDir}" && TMPDIR="/tmp/nova-lo-$$" && mkdir -p "$TMPDIR" && libreoffice --headless --convert-to ${shellQuote(fmt)} --outdir "$TMPDIR" ${shellQuote(inputRel)} && mv "$TMPDIR"/${shellQuote(`${baseNoExt}.${fmt}`)} ${shellQuote(outputRel)} && rm -rf "$TMPDIR"`;
           }
 
           const result = await target.run({ command: cmd, timeoutMs: 60_000 });
