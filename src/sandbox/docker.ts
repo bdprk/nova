@@ -318,7 +318,10 @@ export class DockerSandboxProvider implements SandboxProvider {
 
       // Wrap in container-side `timeout -k 5` so timed-out commands are actually
       // killed inside the persistent container rather than leaving orphan processes.
-      const innerScript = `cd ${shellQuote(cwd)} 2>/dev/null || { echo "nova: no such working directory: ${cwd}" >&2; exit 127; }\n${command}`;
+      // The message goes through printf with the whole text single-quoted: a cwd
+      // containing " or $ must not be able to break out of the echo's quoting.
+      const missingDirMsg = shellQuote(`nova: no such working directory: ${cwd}`);
+      const innerScript = `cd ${shellQuote(cwd)} 2>/dev/null || { printf '%s\\n' ${missingDirMsg} >&2; exit 127; }\n${command}`;
       const wrapped = `if command -v timeout >/dev/null 2>&1; then exec timeout -k 5 ${timeoutSec}s /bin/sh -c ${shellQuote(innerScript)}; else exec /bin/sh -c ${shellQuote(innerScript)}; fi`;
       try {
         const { stdout, stderr } = await execFileAsync(
