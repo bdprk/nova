@@ -16,7 +16,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import type { NovaConfig } from "./config.ts";
+import type { NovaConfig, ThinkingLevel } from "./config.ts";
 import {
   ChatsDoc,
   ChannelLinksDoc,
@@ -54,11 +54,11 @@ import { createFilesExtension } from "./extensions/files.ts";
 import { createCanvasExtension } from "./extensions/canvases.ts";
 import { ApprovalDecision, computeApprovalActionId } from "./extensions/approval.ts";
 import { createMemoryExtension } from "./extensions/memory.ts";
-import { createPersonaExtension } from "./extensions/persona.ts";
+import { createClockExtension, createPersonaExtension } from "./extensions/persona.ts";
 import { loadPersona, resolvePersona, savePersona, type PersonaProfile, type PersonaRef } from "./persona/store.ts";
 import { createWebExtension } from "./extensions/web.ts";
 import { RoutineExtension, RoutineTask, nextRunAt, validateSchedule, type RoutineInput } from "./extensions/routines.ts";
-import { assertModel, createAgentModelSetup, type AgentModelSetup } from "./models.ts";
+import { assertModel, createAgentModelSetup, effectiveThinkingLevel, setThinkingLevel, type AgentModelSetup } from "./models.ts";
 import { SkillRegistry } from "./skills/registry.ts";
 import { createSkillsExtension } from "./extensions/skills.ts";
 import { McpManager } from "./mcp/manager.ts";
@@ -342,13 +342,10 @@ export class AgentHost {
     const context = BACKGROUND_CONTEXT;
 
     const skills = new SkillRegistry(join(config.dataDir, "skills"));
-    await skills.ensureRoot();
     const forge = new SkillForge(join(config.dataDir, "skills-drafts"), skills);
-    await forge.ensureRoot();
     const mcp = new McpManager(join(config.dataDir, "mcp", "servers.json"));
-    await mcp.load();
     const policy = new PolicyEngine(join(config.dataDir, "policy.json"));
-    await policy.load();
+    await Promise.all([skills.ensureRoot(), forge.ensureRoot(), mcp.load(), policy.load()]);
     const sandbox = new SandboxManager({
       dataDir: config.dataDir,
       workspaceDir: config.workspaceDir,
@@ -410,7 +407,7 @@ export class AgentHost {
       createCodemodeExtension({
         sandbox: codemodeSandbox,
         models: false,
-        inlineBudget: 1_500,
+        inlineBudget: 200,
       }),
     );
     const resolveProvider = async (conversationId?: string) => {
@@ -440,6 +437,23 @@ export class AgentHost {
     registry.install(UsageExtension);
 
     let hostRef: AgentHost | undefined;
+    // Keep ordinary web chats near a small context budget. Models advertise
+    // 128k–1M windows, but a long chat's prefill then dominates every reply;
+    // summarize at ~20k and keep ~8k verbatim instead of waiting for 999k.
+    const LATENCY_CONTEXT_TOKENS = 20_000;
+    const LATENCY_KEEP_RECENT_TOKENS = 8_000;
+    const compactionOverrides = Object.fromEntries(
+      setup.modelsInfo
+        .filter((model) => model.contextWindow > LATENCY_CONTEXT_TOKENS * 2)
+        .map((model) => [
+          `${model.provider}/${model.id}`,
+          {
+            reserveTokens: Math.max(16_384, model.contextWindow - LATENCY_CONTEXT_TOKENS),
+            backgroundTokens: Math.max(4_096, LATENCY_CONTEXT_TOKENS - LATENCY_KEEP_RECENT_TOKENS - 4_000),
+            keepRecentTokens: LATENCY_KEEP_RECENT_TOKENS,
+          },
+        ]),
+    );
     const harness = await Harness.open(
       storage,
       {
@@ -447,10 +461,16 @@ export class AgentHost {
         registry,
         settings: {
           retry: { maxRetries: 2 },
-          compaction: { enabled: true },
+          compaction: {
+            enabled: true,
+            ...(Object.keys(compactionOverrides).length > 0 ? { modelOverrides: compactionOverrides } : {}),
+          },
           toolExecution: "parallel",
           steeringMode: "all",
           followUpMode: "all",
+          // Push streamed partials to the web client sooner than the 100ms
+          // default so text starts appearing right after the first model token.
+          progress: { partialIntervalMs: 40, outputIntervalMs: 80, persistWithinMs: 1_000 },
         },
         onReport: (report) => {
           hostRef?.reports.push(report);
@@ -589,15 +609,27 @@ export class AgentHost {
         requireBot: async (id) => hostRef?.requireBot(id),
       },
       groupOf: async (conversationId) => (await hostRef?.conversationGroup(conversationId))?.id,
-      setup,
+      setup: {
+        providerId: setup.providerId,
+        modelId: setup.modelId,
+        thinkingLevel: setup.thinkingLevel,
+        resolveThinkingLevel: (provider, modelId) => {
+          const model = setup.models.getModel(provider as never, modelId);
+          return model ? effectiveThinkingLevel(model, setup.thinkingLevel) : setup.thinkingLevel;
+        },
+      },
       events,
     });
     host.handoffs = handoffs;
     registry.install(createAskBotExtension(handoffs));
+    // Last: its second-precision clock must not break the cacheable prompt prefix.
+    registry.install(createClockExtension());
     await host.ensureDocs();
     await host.feedback.resumePending();
     await host.migrateMemory();
     await host.reconcileChats();
+    await host.reconcileDefaultModel();
+    await host.reconcileThinkingLevels();
     harness.resume();
     // A previous process may have died between a handoff's submit and its
     // answer. Its in-memory queue is gone, so no one will settle those rows;
@@ -608,7 +640,10 @@ export class AgentHost {
       console.warn(`[nova] handoff reconcile failed: ${error instanceof Error ? error.message : String(error)}`);
     });
     if (config.channelAutoStart) {
-      await channels.start().catch((error) => {
+      // IM adapters can take seconds to connect (WhatsApp QR, QQ, Discord).
+      // Never hold the first web request — especially the first model turn —
+      // behind that; they connect in the background and report status live.
+      void channels.start().catch((error) => {
         console.warn("[nova] channel startup failed", error);
       });
     }
@@ -712,6 +747,84 @@ export class AgentHost {
     }, this.context);
   }
 
+  /**
+   * An explicit single-model install exposes one model; when the operator
+   * changes it in the environment, existing chats would otherwise keep the
+   * old (often slower) model forever. Sync them once per model change. In a
+   * multi-model catalog the person can pick per chat, so never touch them.
+   */
+  private async reconcileDefaultModel(): Promise<void> {
+    if (this.setup.modelsInfo.length !== 1) return;
+    const key = `${this.setup.providerId}/${this.setup.modelId}`;
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    if (chats?.modelSyncedTo === key) return;
+    const page = await this.harness.commit(
+      (tx) => tx.scanConversations({ order: "ascending" }, 1_000),
+      this.context,
+    );
+    const ids = new Set<string>([String(this.root.id), ...page.items.map((conversation) => String(conversation.id))]);
+    const model = this.setup.models.getModel(this.setup.providerId as never, this.setup.modelId);
+    const thinking = effectiveThinkingLevel(model, this.setup.thinkingLevel);
+    for (const id of ids) {
+      const conv = await this.harness.conversation(asConversationId(id), this.context);
+      if (!conv) continue;
+      const agent = await conv.agent(this.context);
+      if (agent.model?.provider === this.setup.providerId && agent.model?.modelId === this.setup.modelId) continue;
+      await conv.configure(
+        { model: { provider: this.setup.providerId, modelId: this.setup.modelId }, thinkingLevel: thinking },
+        this.context,
+      );
+    }
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      doc.modelSyncedTo = key;
+    }, this.context);
+  }
+
+  /** with what the selected model accepts
+   * and with the latency-friendly default.
+   *
+   * The old nova default was `medium`; for models whose thinkingLevelMap does
+   * not support `medium` (for example Magpie's `group/ds`), pi-ai clamps that
+   * up to `high`, silently doubling reasoning time. The full sweep runs once
+   * per shard (the flag lives in `nova.chats`); later opens only re-check the
+   * root conversation, so a restart is not O(number of chats).
+   */
+  private async reconcileThinkingLevels(): Promise<void> {
+    const chats = await this.harness.snapshot(ChatsDoc, this.context);
+    const migrated = chats?.thinkingLevelMigratedAt !== undefined;
+    if (migrated) {
+      await this.clampThinkingLevel(this.root.id, false);
+      return;
+    }
+    const page = await this.harness.commit(
+      (tx) => tx.scanConversations({ order: "ascending" }, 1_000),
+      this.context,
+    );
+    const ids = new Set<string>([String(this.root.id), ...page.items.map((conversation) => String(conversation.id))]);
+    for (const id of ids) await this.clampThinkingLevel(asConversationId(id), true);
+    await this.harness.commit(async (tx) => {
+      const doc = await tx.doc(ChatsDoc);
+      doc.thinkingLevelMigratedAt = Date.now();
+    }, this.context);
+  }
+
+  /** Clamp one conversation to its model's supported levels; migrateMedium only on the one-time sweep. */
+  private async clampThinkingLevel(id: ConversationId, migrateMedium: boolean): Promise<void> {
+    const conv = await this.harness.conversation(id, this.context);
+    if (!conv) return;
+    const agent = await conv.agent(this.context);
+    const provider = agent.model?.provider ?? this.setup.providerId;
+    const modelId = agent.model?.modelId ?? this.setup.modelId;
+    const model = this.setup.models.getModel(provider as never, modelId);
+    if (!model) return;
+    const stored = setThinkingLevel(String(agent.thinkingLevel ?? "")) ?? "low";
+    const requested = migrateMedium && stored === "medium" ? this.setup.thinkingLevel : stored;
+    const effective = effectiveThinkingLevel(model, requested);
+    if (agent.thinkingLevel === effective) return;
+    await conv.configure({ model: { provider, modelId }, thinkingLevel: effective }, this.context);
+  }
+
   async listChats(includeArchived = false): Promise<ConversationSummary[]> {
     const chats = await this.harness.snapshot(ChatsDoc, this.context);
     const items = [...(chats?.items ?? [])]
@@ -719,12 +832,8 @@ export class AgentHost {
       // rail: listing one row per bot per group would bury real conversations.
       .filter((item) => !item.internal && (includeArchived || !item.archived))
       .sort((a, b) => b.updatedAt - a.updatedAt);
-    const result: ConversationSummary[] = [];
-    for (const item of items) {
-      const summary = await this.summary(item);
-      if (summary) result.push(summary);
-    }
-    return result;
+    const summaries = await Promise.all(items.map((item) => this.summary(item)));
+    return summaries.filter((summary): summary is ConversationSummary => summary !== undefined);
   }
 
   private async summary(meta: ChatMeta): Promise<ConversationSummary | undefined> {
@@ -1143,23 +1252,31 @@ export class AgentHost {
     return String(id);
   }
 
-  async configure(rawId: string, change: { modelId?: string; provider?: string; thinkingLevel?: string }): Promise<void> {
+  async configure(
+    rawId: string,
+    change: { modelId?: string; provider?: string; thinkingLevel?: string },
+  ): Promise<{ provider: string; modelId: string; thinkingLevel: ThinkingLevel }> {
     const conv = await this.conversation(rawId);
     const agent = await conv.agent(this.context);
     const provider = change.provider ?? agent.model?.provider ?? this.setup.providerId;
     const modelId = change.modelId ?? agent.model?.modelId ?? this.setup.modelId;
     assertModel(this.setup, provider, modelId);
-    const thinking = change.thinkingLevel as never | undefined;
+    let requested: ThinkingLevel | undefined;
+    if (change.thinkingLevel !== undefined) {
+      requested = setThinkingLevel(change.thinkingLevel);
+      if (!requested) throw new HttpError(400, "Unknown thinking level");
+    }
+    const model = this.setup.models.getModel(provider as never, modelId);
+    const stored = setThinkingLevel(String(agent.thinkingLevel ?? "")) ?? "low";
+    const thinking = effectiveThinkingLevel(model, requested ?? stored);
     await conv.configure(
-      {
-        model: { provider, modelId },
-        ...(thinking !== undefined ? { thinkingLevel: thinking } : {}),
-      },
+      { model: { provider, modelId }, thinkingLevel: thinking },
       this.context,
     );
     await this.updateMeta(rawId, (meta) => {
       meta.updatedAt = Date.now();
     });
+    return { provider, modelId, thinkingLevel: thinking };
   }
 
   /**

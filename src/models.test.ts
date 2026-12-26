@@ -3,7 +3,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import type { NovaConfig } from "./config.ts";
-import { probeModel } from "./models.ts";
+import { effectiveThinkingLevel, probeModel } from "./models.ts";
 
 function baseConfig(overrides: Partial<NovaConfig>): NovaConfig {
   return {
@@ -179,4 +179,45 @@ test("an unresolvable model fails without any network call", async () => {
   const result = await probeModel(baseConfig({ providerId: "unknown-provider", modelId: "x" }), 1_000);
   assert.equal(result.ok, false);
   assert.equal(result.model, "unresolved");
+});
+
+test("an unsupported thinking level clamps down instead of escalating", () => {
+  // The shape of Magpie's group/ds entry: only low, high and max are mapped.
+  const reasoning = {
+    id: "group/ds",
+    name: "ds",
+    api: "openai-completions",
+    provider: "magpie",
+    baseUrl: "http://127.0.0.1:3425/v1",
+    reasoning: true,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    thinkingLevelMap: { high: "high", low: "low", max: "max", medium: null, minimal: null, off: null, xhigh: null },
+  };
+  // pi-ai would turn medium into high; latency-sensitive callers need low.
+  assert.equal(effectiveThinkingLevel(reasoning as never, "medium"), "low");
+  assert.equal(effectiveThinkingLevel(reasoning as never, "minimal"), "low");
+  assert.equal(effectiveThinkingLevel(reasoning as never, "off"), "low");
+  assert.equal(effectiveThinkingLevel(reasoning as never, "low"), "low");
+  assert.equal(effectiveThinkingLevel(reasoning as never, "high"), "high");
+  assert.equal(effectiveThinkingLevel(reasoning as never, undefined), "low");
+});
+
+test("a model without reasoning runs at off whatever was requested", () => {
+  const plain = {
+    id: "stub-model",
+    name: "stub-model",
+    api: "openai-completions",
+    provider: "openai",
+    baseUrl: "http://127.0.0.1:1/v1",
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+  };
+  assert.equal(effectiveThinkingLevel(plain as never, "low"), "off");
+  assert.equal(effectiveThinkingLevel(plain as never, "medium"), "off");
 });

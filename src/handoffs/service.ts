@@ -48,7 +48,13 @@ export type HandoffPort = {
   /** The group this conversation belongs to, when it is a group chat. */
   readonly groupOf?: (conversationId: string) => Promise<string | undefined>;
   /** Model catalog defaults for a bot without its own model. */
-  readonly setup: { providerId: string; modelId: string; thinkingLevel?: string };
+  readonly setup: {
+    providerId: string;
+    modelId: string;
+    thinkingLevel?: string;
+    /** Effective level for a bot's own model, clamped to what that model accepts. */
+    resolveThinkingLevel?: (provider: string, modelId: string) => string | undefined;
+  };
   /** Optional audit log; absent in a bare harness test. */
   readonly events?: { log(event: string, fields?: Record<string, unknown>): void };
 };
@@ -139,6 +145,7 @@ export class HandoffService {
     if (!bot) throw new NotFoundError("Unknown bot");
     const provider = bot.provider ?? this.port.setup.providerId;
     const modelId = bot.modelId ?? this.port.setup.modelId;
+    const thinkingLevel = this.port.setup.resolveThinkingLevel?.(provider, modelId) ?? this.port.setup.thinkingLevel;
     // The map is a process cache; the document is the truth. Reusing the
     // recorded session after a restart is what makes a bot's history durable
     // rather than recreated on every boot.
@@ -159,12 +166,20 @@ export class HandoffService {
         const current = typeof handle.agent === "function"
           ? await handle.agent(this.port.context).catch(() => undefined)
           : undefined;
+        const modelChanged = current?.model?.provider !== provider || current?.model?.modelId !== modelId;
+        const levelChanged = thinkingLevel !== undefined && current?.thinkingLevel !== thinkingLevel;
         if (
           handle.configure &&
-          (current?.model?.provider !== provider || current?.model?.modelId !== modelId)
+          (modelChanged || levelChanged)
         ) {
           await handle
-            .configure({ model: { provider, modelId } }, this.port.context)
+            .configure(
+              {
+                model: { provider, modelId },
+                ...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel as never } : {}),
+              },
+              this.port.context,
+            )
             .catch(() => undefined);
         }
         await this.ensureSessionMeta(id, bot.id, bot.name, groupId);
@@ -174,7 +189,10 @@ export class HandoffService {
     const created = await this.port.harness.createConversation(
       {
         ownership: { kind: "ownerless" },
-        agent: { model: { provider, modelId } },
+        agent: {
+          model: { provider, modelId },
+          ...(thinkingLevel !== undefined ? { thinkingLevel: thinkingLevel as never } : {}),
+        },
       },
       this.port.context,
     );

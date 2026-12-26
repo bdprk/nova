@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createModels, createProvider, type Api, type Model, type Models, type ProviderId } from "@earendil-works/pi-ai";
+import { createModels, createProvider, getSupportedThinkingLevels, type Api, type Model, type Models, type ProviderId } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { googleGenerativeAIApi } from "@earendil-works/pi-ai/api/google-generative-ai.lazy";
@@ -27,7 +27,35 @@ export type ModelInfo = {
   readonly contextWindow: number;
   readonly maxTokens: number;
   readonly input: readonly string[];
+  /** Thinking levels the provider actually accepts for this model, lowest first. */
+  readonly supportedThinkingLevels: readonly ThinkingLevel[];
 };
+
+const THINKING_ORDER: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * The level a request should actually use for `model`.
+ *
+ * pi-ai clamps an unsupported level *up* (for example `medium` on a model
+ * that only lists `low` and `high` becomes `high`), which silently makes a
+ * conversation slower than the person asked for. For a latency-sensitive
+ * client we clamp down instead: take the highest supported level at or below
+ * the request, and fall back to the lowest supported level when there is none.
+ */
+export function effectiveThinkingLevel(model: Model<Api> | undefined, requested: ThinkingLevel | undefined): ThinkingLevel {
+  if (!model) return requested ?? "low";
+  const supported = getSupportedThinkingLevels(model) as ThinkingLevel[];
+  if (supported.length === 0) return "off";
+  const wanted = requested ?? "low";
+  if (supported.includes(wanted)) return wanted;
+  const index = THINKING_ORDER.indexOf(wanted);
+  if (index === -1) return supported[0] ?? "low";
+  for (let i = index; i >= 0; i--) {
+    const candidate = THINKING_ORDER[i]!;
+    if (supported.includes(candidate)) return candidate;
+  }
+  return supported[0] ?? "low";
+}
 
 export type AgentModelSetup = {
   readonly models: Models;
@@ -159,7 +187,7 @@ function fromPiConfig(config: NovaConfig): AgentModelSetup | undefined {
     models: collection,
     providerId,
     modelId,
-    thinkingLevel: config.thinkingLevel,
+    thinkingLevel: effectiveThinkingLevel(models.find((model) => model.id === modelId), config.thinkingLevel),
     modelsInfo: models.map(modelInfo),
     modelName: models.find((model) => model.id === modelId)?.name ?? modelId,
     source: config.baseUrl !== undefined || config.apiKey !== undefined
@@ -253,7 +281,7 @@ function fromExplicitConfig(config: NovaConfig): AgentModelSetup | undefined {
     models: collection,
     providerId,
     modelId,
-    thinkingLevel: config.thinkingLevel,
+    thinkingLevel: effectiveThinkingLevel(model, config.thinkingLevel),
     modelsInfo: [modelInfo(model)],
     modelName: model.name,
     source: "nova model settings",
@@ -284,7 +312,7 @@ function fromEnvironment(config: NovaConfig): AgentModelSetup | undefined {
     models: collection,
     providerId: selected.id,
     modelId,
-    thinkingLevel: config.thinkingLevel,
+    thinkingLevel: effectiveThinkingLevel(available.find((model) => model.id === modelId), config.thinkingLevel),
     modelsInfo: available.map(modelInfo),
     modelName: available.find((model) => model.id === modelId)?.name ?? modelId,
     source: `${selected.id} environment credentials`,
@@ -300,6 +328,7 @@ function modelInfo(model: Model<Api>): ModelInfo {
     contextWindow: model.contextWindow,
     maxTokens: model.maxTokens,
     input: model.input,
+    supportedThinkingLevels: getSupportedThinkingLevels(model) as ThinkingLevel[],
   };
 }
 
@@ -418,6 +447,5 @@ export async function probeModel(config: NovaConfig, timeoutMs = 15_000): Promis
 }
 
 export function setThinkingLevel(level: string): ThinkingLevel | undefined {
-  const values: readonly ThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-  return (values as readonly string[]).includes(level) ? (level as ThinkingLevel) : undefined;
+  return (THINKING_ORDER as readonly string[]).includes(level) ? (level as ThinkingLevel) : undefined;
 }
