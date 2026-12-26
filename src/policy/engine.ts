@@ -95,12 +95,22 @@ function normalizePath(value: string): string {
   return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
 }
 
+/**
+ * True when `path` is `prefix` itself or sits inside it.
+ *
+ * The boundary matters: a bare `startsWith` lets an allow rule for "safe"
+ * match "safehouse/...", so a prefix rule could quietly cover a sibling
+ * folder that was never meant to be inside it.
+ */
 function pathStartsWith(path: string, prefix: string): boolean {
-  const target = normalizePath(path);
-  const base = normalizePath(prefix);
+  let target = normalizePath(path);
+  let base = normalizePath(prefix);
   if (/^[A-Za-z]:\//.test(target) || /^[A-Za-z]:\//.test(base)) {
-    return target.toLowerCase().startsWith(base.toLowerCase());
+    target = target.toLowerCase();
+    base = base.toLowerCase();
   }
+  if (base.length === 0) return true;
+  if (!base.endsWith("/")) base = `${base}/`;
   return target.startsWith(base);
 }
 

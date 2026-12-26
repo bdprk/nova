@@ -103,6 +103,8 @@ function parsePart(segment: Buffer): UploadedPart | undefined {
 }
 
 function quoted(value: string, key: string): string | undefined {
-  const match = value.match(new RegExp(`${key}="([^"]*)"`, "i"));
+  // Anchor to a parameter boundary: an unanchored `name="..."` also matches
+  // inside `filename="..."`, which would let a file part rename itself.
+  const match = value.match(new RegExp(`(?:^|;)\\s*${key}\\s*=\\s*"([^"]*)"`, "i"));
   return match?.[1];
 }

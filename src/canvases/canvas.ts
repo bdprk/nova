@@ -72,9 +72,16 @@ function escapeHtml(text: string): string {
 }
 
 function decodeEntities(text: string): string {
+  // Out-of-range or surrogate entities stay literal instead of throwing:
+  // a malformed <title> must not break the canvas list or the preview.
+  const numeric = (value: string, radix: number): string | undefined => {
+    const point = Number.parseInt(value, radix);
+    if (!Number.isInteger(point) || point < 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return undefined;
+    return String.fromCodePoint(point);
+  };
   return text
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number.parseInt(dec, 10)))
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex: string) => numeric(hex, 16) ?? match)
+    .replace(/&#(\d+);/g, (match, dec: string) => numeric(dec, 10) ?? match)
     .replace(/&(amp|lt|gt|quot|apos|#39);/gi, (_, name: string) => {
       const lower = name.toLowerCase();
       if (lower === "amp") return "&";

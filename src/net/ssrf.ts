@@ -3,7 +3,7 @@ import http from "node:http";
 import https from "node:https";
 import { BlockList, isIP } from "node:net";
 
-const privateRanges = new BlockList();
+const ipv4Ranges = new BlockList();
 for (const [network, prefix] of [
   ["0.0.0.0", 8],
   ["10.0.0.0", 8],
@@ -17,28 +17,34 @@ for (const [network, prefix] of [
   ["224.0.0.0", 4],
   ["240.0.0.0", 4],
 ] as const) {
-  privateRanges.addSubnet(network, prefix, "ipv4");
+  ipv4Ranges.addSubnet(network, prefix, "ipv4");
 }
+
+const ipv6Ranges = new BlockList();
 for (const [network, prefix] of [
   ["::", 128],
   ["::1", 128],
+  // IPv4-compatible (::127.0.0.1) and IPv4-mapped (::ffff:7f00:1) forms cover
+  // every spelling of an embedded IPv4 address, including the fully expanded
+  // `0:0:0:0:0:ffff:7f00:1` that a literal prefix check would miss.
+  ["::", 96],
+  ["::ffff:0:0", 96],
   ["fc00::", 7],
   ["fe80::", 10],
   ["ff00::", 8],
 ] as const) {
-  privateRanges.addSubnet(network, prefix, "ipv6");
+  ipv6Ranges.addSubnet(network, prefix, "ipv6");
 }
 
 export function isPrivateAddress(address: string): boolean {
   const normalized = address.trim().toLowerCase();
-  // Check IPv4-mapped IPv6 addresses like ::ffff:127.0.0.1
-  if (normalized.startsWith("::ffff:")) {
-    const mapped = normalized.slice("::ffff:".length);
-    if (isIP(mapped) === 4) return privateRanges.check(mapped, "ipv4");
-  }
   const family = isIP(normalized);
-  if (family === 4) return privateRanges.check(normalized, "ipv4");
-  if (family === 6) return privateRanges.check(normalized, "ipv6");
+  // Two lists on purpose: a BlockList holding ::ffff:0:0/96 also matches
+  // plain IPv4 queries (Node treats every IPv4 address as its mapped form),
+  // so IPv4 literals must never be checked against the IPv6 list.
+  if (family === 4) return ipv4Ranges.check(normalized, "ipv4");
+  if (family === 6) return ipv6Ranges.check(normalized, "ipv6");
+  // Anything that is not a clean IP literal is treated as private.
   return true;
 }
 

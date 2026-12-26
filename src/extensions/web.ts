@@ -6,6 +6,15 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const MAX_TEXT_CHARS = 30_000;
 const USER_AGENT = "nova/0.1 (personal agent)";
 
+/** A code point a page is allowed to ask for; anything else stays literal. */
+function entityCodePoint(value: string, radix: number): string | undefined {
+  const point = Number.parseInt(value, radix);
+  if (!Number.isInteger(point) || point < 0 || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) {
+    return undefined;
+  }
+  return String.fromCodePoint(point);
+}
+
 function decodeEntities(text: string): string {
   const named: Record<string, string> = {
     amp: "&",
@@ -24,8 +33,10 @@ function decodeEntities(text: string): string {
     rdquo: "”",
   };
   return text
-    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_match, decimal: string) => String.fromCodePoint(Number.parseInt(decimal, 10)))
+    // A crafted page can carry `&#x7fffffff;`; an unguarded fromCodePoint
+    // would throw and fail the whole fetch instead of decoding around it.
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex: string) => entityCodePoint(hex, 16) ?? match)
+    .replace(/&#(\d+);/g, (match, decimal: string) => entityCodePoint(decimal, 10) ?? match)
     .replace(/&([a-z]+);/gi, (match, name: string) => named[name.toLowerCase()] ?? match);
 }
 
