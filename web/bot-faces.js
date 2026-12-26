@@ -248,6 +248,15 @@
     return luma > 186;
   }
 
+  // faceSvg interpolates the paint into a style attribute and the SVG is
+  // assigned via innerHTML, so a color that escaped the hex whitelist could
+  // break out of the attribute. The server validates bot colors on write,
+  // but this sink must not depend on that staying true.
+  function safePaint(value, fallback) {
+    var raw = String(value == null ? "" : value).trim();
+    return /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.test(raw) ? raw : fallback;
+  }
+
   function renderEyes(face, featureColor) {
     var y = face.eyeY || 49;
     var style = face.eyeStyle || "pill";
@@ -289,7 +298,7 @@
 
   function faceSvg(faceOrId, color) {
     var face = typeof faceOrId === "string" ? faceById(faceOrId) : (faceOrId || BOT_FACES[0]);
-    var paint = color || face.color;
+    var paint = safePaint(color, face.color);
     var light = isLightColor(paint);
     var featureColor = light ? "#141414" : "#ffffff";
     return (
@@ -310,5 +319,6 @@
     isFaceId: isFaceId,
     faceIdForName: faceIdForName,
     faceSvg: faceSvg,
+    safePaint: safePaint,
   };
 })(typeof window !== "undefined" ? window : globalThis);
