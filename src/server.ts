@@ -262,7 +262,10 @@ export async function startServer(config: NovaConfig): Promise<NovaServer> {
     }
   });
 
-  server.requestTimeout = 0;
+  // Node's 300 s request timeout covers *receiving* a request, not streaming
+  // a response, so SSE streams are unaffected; zeroing it only invited
+  // slow-body clients that drip a request forever.
+  server.requestTimeout = 300_000;
   server.headersTimeout = 60_000;
   await new Promise<void>((resolveListen, rejectListen) => {
     server.once("error", rejectListen);

@@ -605,6 +605,13 @@ export class ChannelManager {
     }
   }
 
+  /** Keep notice/deny bookkeeping maps bounded on long-lived processes. */
+  private evictOldest(map: Map<string, number>, limit: number): void {
+    if (map.size <= limit) return;
+    const oldest = map.keys().next();
+    if (!oldest.done) map.delete(oldest.value);
+  }
+
   private enqueueInbound(id: ChannelId, message: InboundMessage): Promise<void> {
     if (this.dedupe.isDuplicate(`${id}:${message.messageId}`)) return Promise.resolve();
     if (message.text.trim().length === 0 && (message.attachments?.length ?? 0) === 0) return Promise.resolve();
@@ -639,6 +646,7 @@ export class ChannelManager {
     const last = this.throttledNotice.get(key) ?? 0;
     if (Date.now() - last < 10 * 60_000) return;
     this.throttledNotice.set(key, Date.now());
+    this.evictOldest(this.throttledNotice, 1_000);
     this.logger("warn", "Channel message rate limited", {
       channel: id,
       chatId: message.chatId,
@@ -664,6 +672,7 @@ export class ChannelManager {
         const lastDenied = this.deniedAt.get(key) ?? 0;
         if (Date.now() - lastDenied > 10 * 60_000) {
           this.deniedAt.set(key, Date.now());
+          this.evictOldest(this.deniedAt, 1_000);
           await adapter.sendText(target, "This bot is configured for a single user. Access denied.").catch(() => undefined);
         }
         return;

@@ -127,6 +127,10 @@ export function createWeChatAdapter(config: Record<string, unknown>, dataDir: st
   let qrExpiresAt: number | undefined;
   let qrPolling = false;
   const contextTokens = new Map<string, string>();
+  // Peers come and go; without a cap a long-lived process would keep every
+  // context token it has ever seen. Evicting the oldest matches the bounded
+  // reply-context maps in the dingtalk and qq adapters.
+  const CONTEXT_TOKEN_LIMIT = 500;
   const uin = wechatUin();
 
   async function loadAuth(): Promise<void> {
@@ -268,7 +272,13 @@ export function createWeChatAdapter(config: Record<string, unknown>, dataDir: st
           if (!fromUserId || messageId === undefined) continue;
           const textContent = messageText(message);
           if (!textContent) continue;
-          if (message.context_token) contextTokens.set(fromUserId, message.context_token);
+          if (message.context_token) {
+            contextTokens.set(fromUserId, message.context_token);
+            if (contextTokens.size > CONTEXT_TOKEN_LIMIT) {
+              const oldest = contextTokens.keys().next();
+              if (!oldest.done) contextTokens.delete(oldest.value);
+            }
+          }
           await handler?.({
             channel: "wechat",
             messageId: String(messageId),

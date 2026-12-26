@@ -328,6 +328,17 @@ export class AuthStore {
     this.db.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
   }
 
+  /**
+   * The audit table grows with every login, failure and admin action; on a
+   * public registration that is unbounded. Keep the newest rows and drop the
+   * rest at boot, the same way expired sessions are pruned.
+   */
+  pruneAudit(keep = 5_000): void {
+    this.db
+      .prepare("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id), 0) - ?)")
+      .run(keep);
+  }
+
   // ------------------------------------------------------------------- login
 
   async login(
