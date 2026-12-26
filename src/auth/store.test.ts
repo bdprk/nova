@@ -206,6 +206,31 @@ test("sliding window throttles and resets", () => {
   assert.equal(window.hit("k", 2_001), 0);
 });
 
+test("pruneAudit keeps only the newest rows and survives an empty table", () => {
+  const { store, dir } = tempStore();
+  try {
+    // The DELETE spelling used to be malformed ("misuse of aggregate"), and
+    // pruneAudit runs from the AuthService constructor, so the server could
+    // not boot at all. An empty table must also prune without error.
+    store.pruneAudit();
+    for (let i = 0; i < 120; i += 1) {
+      store.audit(null, "login", `user-${i}`, null);
+    }
+    assert.equal(store.recentAudit(200).length, 120);
+    store.pruneAudit(50);
+    const kept = store.recentAudit(200);
+    // The rows share a millisecond, so order among ties is unspecified; the
+    // surviving set is what matters: ids 71..120 (the newest 50).
+    assert.equal(kept.length, 50);
+    const ids = kept.map((row) => row.id).sort((a, b) => a - b);
+    assert.deepEqual(ids, Array.from({ length: 50 }, (_, i) => i + 71));
+    assert.ok(kept.every((row) => row.action === "login"));
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("cookies round-trip and forwarded IPs are only trusted when enabled", () => {
   const header = serializeCookie("nova_session", "abc", { maxAgeSeconds: 60, secure: true });
   assert.match(header, /HttpOnly/);

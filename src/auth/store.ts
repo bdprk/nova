@@ -334,8 +334,12 @@ export class AuthStore {
    * rest at boot, the same way expired sessions are pruned.
    */
   pruneAudit(keep = 5_000): void {
+    // SQLite rejects an aggregate wrapped in COALESCE inside a DELETE's
+    // subquery ("misuse of aggregate"), and this runs from the AuthService
+    // constructor — a bad spelling here would stop the server at boot. An
+    // empty table makes the subquery NULL, which deletes nothing anyway.
     this.db
-      .prepare("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id), 0) - ?)")
+      .prepare("DELETE FROM audit WHERE id <= (SELECT MAX(id) FROM audit) - ?")
       .run(keep);
   }
 
