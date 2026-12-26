@@ -119,7 +119,10 @@ export class MicrosandboxProvider implements SandboxProvider {
       await sandbox.fs().write(target, file.data);
     }
 
-    const script = `cd ${shellQuote(cwd)} 2>/dev/null || { echo "nova: no such working directory: ${cwd}" >&2; exit 127; }\n${command}`;
+    // The message goes through printf with the whole text single-quoted: a cwd
+    // containing " or $ must not be able to break out of the echo's quoting.
+    const missingDirMsg = shellQuote(`nova: no such working directory: ${cwd}`);
+    const script = `cd ${shellQuote(cwd)} 2>/dev/null || { printf '%s\\n' ${missingDirMsg} >&2; exit 127; }\n${command}`;
     let handle: ExecHandle | undefined;
     let timedOut = false;
     try {
